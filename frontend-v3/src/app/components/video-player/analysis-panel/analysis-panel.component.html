@@ -156,7 +156,12 @@
       <!-- A row's time line: its range, category and (on a rejected passage) the verdict -->
       <ng-template #sectionTime let-section>
         <div class="section-time">
-          {{ formatTimeRange(section.startTime, section.endTime) }}
+          <span class="section-range">
+            {{ formatTimeRange(section.startTime, section.endTime) }}
+            @if (spanLength(section.startTime, section.endTime); as length) {
+              <span class="section-length" title="How long it is">· {{ length }}</span>
+            }
+          </span>
           <span class="section-category-badge" [style.backgroundColor]="section.color">{{ section.category }}</span>
           @if (isGhostSection(section)) {
             <span class="section-verdict-badge">{{ ghostCaption(section) }}</span>
@@ -282,7 +287,7 @@
                     @if (row.hasChildren) {
                       {{ storyMeta(row) }}
                     } @else {
-                      {{ formatTime(row.chapter.startTime) }} - {{ formatChapterDuration(row.chapter) }}
+                      {{ formatTimeRange(row.chapter.startTime, row.chapter.endTime) }} · {{ formatSpanLength(row.chapter.startTime, row.chapter.endTime) }}
                     }
                   </span>
                   @if (row.hasChildren && row.expanded && row.chapter.description) {

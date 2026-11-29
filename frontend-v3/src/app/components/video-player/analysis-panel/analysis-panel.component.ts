@@ -18,6 +18,7 @@ import { highlightPieces } from '../../../models/library-search.model';
 import { ChapterRow, chapterRows, leafChapters } from './chapter-outline';
 import { AskPanelComponent } from './ask-panel/ask-panel.component';
 import { ChatMarker } from '../../../models/video-chat.model';
+import { formatHms, formatSpanLength } from '../../../core/format';
 
 const EXPANDED_KEY = 'briefcase-transcript-expanded-search';
 
@@ -318,13 +319,6 @@ export class AnalysisPanelComponent implements OnChanges {
       `(replaces this ${what}'s flags; the rest of the video is kept)`;
   }
 
-  formatChapterDuration(chapter: TimelineChapter): string {
-    const duration = chapter.endTime - chapter.startTime;
-    const mins = Math.floor(duration / 60);
-    const secs = Math.floor(duration % 60);
-    return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
-  }
-
   onTranscriptSearchChange(value: string): void {
     this.transcriptSearch.set(value);
     clearTimeout(this.searchTimer);
@@ -535,13 +529,18 @@ export class AnalysisPanelComponent implements OnChanges {
   }
 
   formatTime(seconds: number): string {
-    const hours = Math.floor(seconds / 3600);
-    const mins = Math.floor((seconds % 3600) / 60);
-    const secs = Math.floor(seconds % 60);
-    return `${hours.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+    return formatHms(seconds);
   }
 
   formatTimeRange(start: number, end: number): string {
     return `${this.formatTime(start)} - ${this.formatTime(end)}`;
+  }
+
+  /** How long a span is, HH:MM:SS (a chapter row's length). */
+  readonly formatSpanLength = formatSpanLength;
+
+  /** How long a row's range is (HH:MM:SS, matching the range shown), or null for a point marker. */
+  spanLength(start: number, end: number): string | null {
+    return Math.floor(end) > Math.floor(start) ? formatSpanLength(start, end) : null;
   }
 }

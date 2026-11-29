@@ -15,3 +15,21 @@ export function formatDate(date: Date | string | undefined): string {
   if (isNaN(d.getTime())) return '—';
   return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }
+
+/** HH:MM:SS, always with hours (CLAUDE.md's time format). Negative and non-finite read as 0. */
+export function formatHms(seconds: number): string {
+  const s = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
+  const hours = Math.floor(s / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  const secs = Math.floor(s % 60);
+  return `${hours.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+}
+
+/**
+ * How long a span is, in HH:MM:SS. Taken between the whole seconds its ends
+ * show as, so it always agrees with the range printed beside it:
+ * 00:02:56 - 00:04:59 is 00:02:03 even when the ends are 176.7 s and 299.2 s.
+ */
+export function formatSpanLength(start: number, end: number): string {
+  return formatHms(Math.floor(Math.max(0, end)) - Math.floor(Math.max(0, start)));
+}
