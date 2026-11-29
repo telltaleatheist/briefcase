@@ -64,19 +64,26 @@
     </app-timeline-sections-layer>
 
     <!-- Selection overlay - positioned within waveform container -->
-    @if (selection) {
+    @if (selectionSpan; as span) {
       <div class="selection-overlay"
-           [style.left.%]="getSelectionLeft()"
-           [style.width.%]="getSelectionWidth()">
-        <div class="selection-handle left"
-             (mousedown)="onSelectionHandleMouseDown($event, 'left')">
-        </div>
+           [class.clipped-left]="span.clippedLeft"
+           [class.clipped-right]="span.clippedRight"
+           [style.left.%]="span.left"
+           [style.width.%]="span.width">
+        <!-- An edge scrolled out of view isn't the real edge: no handle on it -->
+        @if (!span.clippedLeft) {
+          <div class="selection-handle left"
+               (mousedown)="onSelectionHandleMouseDown($event, 'left')">
+          </div>
+        }
         <div class="selection-drag-area"
              (mousedown)="onSelectionDragMouseDown($event)">
         </div>
-        <div class="selection-handle right"
-             (mousedown)="onSelectionHandleMouseDown($event, 'right')">
-        </div>
+        @if (!span.clippedRight) {
+          <div class="selection-handle right"
+               (mousedown)="onSelectionHandleMouseDown($event, 'right')">
+          </div>
+        }
       </div>
     }
   </div>

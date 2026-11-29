@@ -113,6 +113,15 @@
     display: flex;
     align-items: stretch;
 
+    // An edge past the visible window runs on off the track: no border there.
+    &.clipped-left {
+      border-left: none;
+    }
+
+    &.clipped-right {
+      border-right: none;
+    }
+
     // Selection handles for resizing - smaller and less obtrusive
     .selection-handle {
       width: 6px;

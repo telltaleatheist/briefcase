@@ -2,6 +2,7 @@ import { Component, Input, Output, EventEmitter, OnChanges, SimpleChanges } from
 import { CommonModule } from '@angular/common';
 import { TimelineSection, ZoomState } from '../../../../models/video-editor.model';
 import { VERIFIER_REJECTION_LABEL, ghostLabel, isGhosted } from '../../../../models/flag-filter';
+import { visibleSpan } from '../visible-span';
 
 export interface SectionResizeEvent {
   section: TimelineSection;
@@ -77,44 +78,21 @@ export class TimelineSectionsLayerComponent implements OnChanges {
 
     if (this.duration <= 0) return;
 
-    const visibleStart = this.zoomState.offset;
-    const visibleDuration = this.duration / this.zoomState.level;
-    const visibleEnd = visibleStart + visibleDuration;
-
-    // Guard against invalid visibleDuration
-    if (visibleDuration <= 0 || !isFinite(visibleDuration)) {
-      return;
-    }
-
     for (const section of this.sections) {
-      // If section is completely outside visible range, hide it
-      if (section.endTime < visibleStart || section.startTime > visibleEnd) {
-        this.sectionStyles.set(section.id, {
-          left: '0',
-          width: '0',
-          backgroundColor: this.adjustColorOpacity(section.color, this.SECTION_BACKGROUND_OPACITY),
-          borderColor: this.adjustColorOpacity(section.color, this.SECTION_BORDER_OPACITY),
-          display: 'none'
-        });
-        continue;
-      }
-
-      // Calculate visible portion of section
-      const sectionStart = Math.max(section.startTime, visibleStart);
-      const sectionEnd = Math.min(section.endTime, visibleEnd);
-
-      const startPercentage = ((sectionStart - visibleStart) / visibleDuration) * 100;
-      const endPercentage = ((sectionEnd - visibleStart) / visibleDuration) * 100;
-
-      this.sectionStyles.set(section.id, {
-        left: `${startPercentage}%`,
-        width: `${endPercentage - startPercentage}%`,
-        backgroundColor: this.adjustColorOpacity(section.color, this.SECTION_BACKGROUND_OPACITY),
-        borderColor: this.adjustColorOpacity(section.color, this.SECTION_BORDER_OPACITY),
-        display: 'block',
-        clippedLeft: section.startTime < visibleStart,
-        clippedRight: section.endTime > visibleEnd
-      });
+      const backgroundColor = this.adjustColorOpacity(section.color, this.SECTION_BACKGROUND_OPACITY);
+      const borderColor = this.adjustColorOpacity(section.color, this.SECTION_BORDER_OPACITY);
+      const span = visibleSpan(section.startTime, section.endTime, this.duration, this.zoomState);
+      this.sectionStyles.set(section.id, span
+        ? {
+            left: `${span.left}%`,
+            width: `${span.width}%`,
+            backgroundColor,
+            borderColor,
+            display: 'block',
+            clippedLeft: span.clippedLeft,
+            clippedRight: span.clippedRight
+          }
+        : { left: '0', width: '0', backgroundColor, borderColor, display: 'none' });
     }
   }
 

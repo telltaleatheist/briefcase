@@ -2617,31 +2617,6 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
     window.dispatchEvent(new CustomEvent('navigate-to-queue'));
   }
 
-  // Calculate selection overlay left position
-  getSelectionLeft(): number {
-    const selection = this.highlightSelection();
-    if (!selection) return 0;
-
-    const state = this.editorState();
-    const visibleStart = state.zoomState.offset;
-    const visibleDuration = state.duration / state.zoomState.level;
-
-    const relativeStart = selection.startTime - visibleStart;
-    return (relativeStart / visibleDuration) * 100;
-  }
-
-  // Calculate selection overlay width
-  getSelectionWidth(): number {
-    const selection = this.highlightSelection();
-    if (!selection) return 0;
-
-    const state = this.editorState();
-    const visibleDuration = state.duration / state.zoomState.level;
-
-    const duration = selection.endTime - selection.startTime;
-    return (duration / visibleDuration) * 100;
-  }
-
   // Get playhead position as percentage for fullscreen timeline
   getPlayheadPosition(): number {
     const state = this.editorState();

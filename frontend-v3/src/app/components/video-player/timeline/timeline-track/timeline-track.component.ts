@@ -6,6 +6,7 @@ import { TimelineMuteLayerComponent, MuteResizeEvent } from '../timeline-mute-la
 import { TimelineWaveformComponent } from '../timeline-waveform/timeline-waveform.component';
 import { TimelineProposalsLayerComponent } from '../timeline-proposals-layer/timeline-proposals-layer.component';
 import { ChatMarker } from '../../../../models/video-chat.model';
+import { VisibleSpan, visibleSpan } from '../visible-span';
 import { TimelineSection, TimelineChapter, MuteSection, ZoomState, WaveformData, TimelineSelection } from '../../../../models/video-editor.model';
 
 @Component({
@@ -92,31 +93,14 @@ export class TimelineTrackComponent {
     this.selectionDragStart.emit(event);
   }
 
-  // Calculate selection position based on zoom state
-  getSelectionLeft(): number {
-    if (!this.selection || this.duration === 0) return 0;
-
-    const visibleStart = this.zoomState.offset;
-    const visibleDuration = this.duration / this.zoomState.level;
-
-    // Guard against invalid visibleDuration
-    if (!isFinite(visibleDuration) || visibleDuration <= 0) return 0;
-
-    // Calculate position relative to visible area
-    const relativeStart = (this.selection.startTime - visibleStart) / visibleDuration;
-    return Math.max(0, relativeStart * 100);
-  }
-
-  getSelectionWidth(): number {
-    if (!this.selection || this.duration === 0) return 0;
-
-    const visibleDuration = this.duration / this.zoomState.level;
-
-    // Guard against invalid visibleDuration
-    if (!isFinite(visibleDuration) || visibleDuration <= 0) return 0;
-
-    const selectionDuration = this.selection.endTime - this.selection.startTime;
-
-    return (selectionDuration / visibleDuration) * 100;
+  /**
+   * Where the highlight is drawn: anchored to its video time, so scrolling or
+   * zooming moves the view past it rather than dragging it along. Null when it
+   * is out of view or has no length yet (a press that hasn't become a drag).
+   */
+  get selectionSpan(): VisibleSpan | null {
+    const selection = this.selection;
+    if (!selection || selection.endTime <= selection.startTime) return null;
+    return visibleSpan(selection.startTime, selection.endTime, this.duration, this.zoomState);
   }
 }
