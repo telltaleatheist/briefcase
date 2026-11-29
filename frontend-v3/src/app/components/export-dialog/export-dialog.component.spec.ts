@@ -111,4 +111,38 @@ describe('ExportDialogComponent: the clip list', () => {
     tick();
     expect(dialog.getSelectedCount()).toBe(5);
   }));
+
+  describe('Escape', () => {
+    let closed: Array<{ exported: boolean }>;
+    beforeEach(() => {
+      closed = [];
+      dialog.close.subscribe((e) => closed.push(e));
+    });
+    const escape = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+    it('closes the dialog, as its close button does', () => {
+      escape();
+      expect(closed).toEqual([{ exported: false }]);
+    });
+
+    it('closes it from the search box too', () => {
+      (fixture.nativeElement.querySelector('.search-input') as HTMLInputElement)
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(closed).toEqual([{ exported: false }]);
+    });
+
+    it('on the "Ready to Export" screen it cancels, like its Cancel button (nothing was submitted)', () => {
+      dialog.exportQueued = true;
+      escape();
+      expect(closed).toEqual([{ exported: false }]);
+    });
+
+    it('does nothing while the jobs are being submitted, when the close controls are disabled too', () => {
+      dialog.isExporting = true;
+      escape();
+      dialog.exportQueued = true;
+      escape();
+      expect(closed).toEqual([]);
+    });
+  });
 });

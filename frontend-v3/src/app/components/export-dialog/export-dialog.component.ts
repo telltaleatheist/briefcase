@@ -1,4 +1,4 @@
-import { Component, Input, Output, EventEmitter, OnInit, OnDestroy, inject } from '@angular/core';
+import { Component, Input, Output, EventEmitter, OnInit, OnDestroy, HostListener, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
@@ -259,6 +259,23 @@ export class ExportDialogComponent implements OnInit, OnDestroy {
   categoryColor(category: string): string {
     const row = this.sections.find(r => r.category === category);
     return row ? this.rowColor(row) : DEFAULT_COLOR;
+  }
+
+  /**
+   * Escape closes the dialog the way its visible close control does: the
+   * header's close (Cancel) while choosing clips, Cancel on the "Ready to
+   * Export" screen (nothing is submitted yet). While the jobs are being
+   * submitted both are disabled, and so is Escape.
+   */
+  @HostListener('document:keydown.escape', ['$event'])
+  onEscape(event: Event) {
+    if (this.isExporting) return;
+    event.preventDefault();
+    if (this.exportQueued) {
+      this.cancelQueue();
+    } else {
+      this.cancel();
+    }
   }
 
   onOverlayClick(event: MouseEvent) {
