@@ -1,14 +1,13 @@
-import { Component, Input, Output, EventEmitter, OnInit, OnDestroy, signal, inject } from '@angular/core';
+import { Component, Input, Output, EventEmitter, OnInit, OnDestroy, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { NotificationService } from '../../services/notification.service';
 import { TourService } from '../../services/tour.service';
-
-import { CascadeComponent } from '../cascade/cascade.component';
-import { VideoWeek, VideoItem } from '../../models/video.model';
 import { getApiBase } from '../../core/runtime-url';
+import { formatHms, formatSpanLength } from '../../core/format';
+import { shownRows } from './export-list';
 
 export interface ExportSection {
   id: string;
@@ -16,9 +15,16 @@ export interface ExportSection {
   description: string;
   startSeconds: number;
   endSeconds: number;
-  timeRange: string;
-  icon?: string;
+  /** The category's color on the timeline and in the side panel. */
+  color?: string;
 }
+
+/** The two rows that aren't a marker or section: the whole video, and the timeline's highlight. */
+const FULL_VIDEO_ID = '__full_video__';
+const SELECTION_ID = '__selection__';
+const FULL_VIDEO_COLOR = '#22c55e';
+const SELECTION_COLOR = '#ff6b35';
+const DEFAULT_COLOR = '#6c757d';
 
 export interface MuteSectionExport {
   id: string;
@@ -27,6 +33,7 @@ export interface MuteSectionExport {
 }
 
 export interface ExportDialogData {
+  /** The markers and sections, in the side panel's order (inSidePanelOrder). */
   sections: ExportSection[];
   muteSections?: MuteSectionExport[];
   selectionStart?: number;
@@ -38,27 +45,10 @@ export interface ExportDialogData {
   cropAspectRatio?: string;  // Target crop aspect ratio (e.g. '16:9', '4:3', '9:16')
 }
 
-// Category colors for consistent styling
-const CATEGORY_COLORS: Record<string, string> = {
-  'export changes': '#22c55e',      // Green
-  'current selection': '#ff6b35',   // Orange
-  'shocking': '#f59e0b',            // Amber
-  'political-violence': '#b91c1c',  // Dark Red
-  'hate': '#dc2626',                // Red
-  'violence': '#ef4444',            // Red
-  'extremism': '#f97316',           // Orange
-  'misinformation': '#eab308',      // Yellow
-  'conspiracy': '#a855f7',          // Purple
-  'christian-nationalism': '#ec4899', // Pink
-  'false-prophecy': '#8b5cf6',      // Violet
-  'marker': '#6b7280',              // Gray
-  'default': '#6c757d'
-};
-
 @Component({
   selector: 'app-export-dialog',
   standalone: true,
-  imports: [CommonModule, FormsModule, CascadeComponent],
+  imports: [CommonModule, FormsModule],
   templateUrl: './export-dialog.component.html',
   styleUrls: ['./export-dialog.component.scss']
 })
@@ -66,11 +56,6 @@ export class ExportDialogComponent implements OnInit, OnDestroy {
   @Input() data!: ExportDialogData;
   @Output() close = new EventEmitter<{ exported: boolean; navigateToQueue?: boolean }>();
 
-  // Selection state
-  hasSelection = false;
-  selectionStart = 0;
-  selectionEnd = 0;
-  selectionDuration = '';
   isExporting = false;
 
   // Export options
@@ -99,20 +84,20 @@ export class ExportDialogComponent implements OnInit, OnDestroy {
   // Pending jobs (built on "Export" click, submitted on "Start"/"Take Me There`)
   private pendingJobs: any[] = [];
 
-  // Sections list configuration
+  /**
+   * Every row: the whole video, the highlight (when there is one), then the
+   * markers and sections in the side panel's order. One flat list, each row
+   * carrying its own category, so a clip is where the side panel has it.
+   */
   sections: ExportSection[] = [];
   selectedSectionIds = new Set<string>();
 
-  // Cascade weeks data (sections grouped by category)
-  cascadeWeeks = signal<VideoWeek[]>([]);
-  allCascadeWeeks = signal<VideoWeek[]>([]);  // Store unfiltered weeks
-
-  // Filter chips for categories
-  availableCategories = signal<string[]>([]);
-  selectedCategories = signal<Set<string>>(new Set());
-
-  // Map section IDs to ExportSection for lookup
-  private sectionMap = new Map<string, ExportSection>();
+  /** The search box: rows whose text has every word typed. */
+  search = '';
+  /** Category chips that are on; none on shows every category. */
+  selectedCategories = new Set<string>();
+  /** The categories present, for the chips (the special rows first, then A-Z). */
+  availableCategories: string[] = [];
 
   private readonly API_BASE = getApiBase();
 
@@ -125,65 +110,39 @@ export class ExportDialogComponent implements OnInit, OnDestroy {
 
 
   ngOnInit() {
-    // Prepare sections for cascade list
-    const cascadeSections: ExportSection[] = [];
-
-    // Always add `Export Changes" option at the top (for scale/other changes to full video)
-    // Use 0 as start and a very large number as end to represent full video
-    cascadeSections.push({
-      id: '__full_video__',
+    const rows: ExportSection[] = [{
+      id: FULL_VIDEO_ID,
       category: 'Export Changes',
       description: 'Export with changes',
       startSeconds: 0,
       endSeconds: Number.MAX_SAFE_INTEGER, // Will be replaced with actual duration in backend
-      timeRange: 'Full Video',
-      icon: 'video'
-    });
+      color: FULL_VIDEO_COLOR
+    }];
 
-    // Check if there's a valid selection and add it as the first item
-    if (this.data.selectionStart !== undefined && this.data.selectionEnd !== undefined) {
-      const duration = this.data.selectionEnd - this.data.selectionStart;
-      if (duration >= 1) {
-        this.hasSelection = true;
-        this.selectionStart = this.data.selectionStart;
-        this.selectionEnd = this.data.selectionEnd;
-        this.selectionDuration = this.formatTime(duration);
-
-        // Check if selection matches an existing marker/section (within 1s tolerance)
-        const matchingSection = this.data.sections.find(s =>
-          Math.abs(s.startSeconds - this.selectionStart) < 1 &&
-          Math.abs(s.endSeconds - this.selectionEnd) < 1
-        );
-        const selectionDescription = matchingSection?.description || 'Current timeline selection';
-
-        // Add selection as a cascade list item at the top
-        cascadeSections.push({
-          id: '__selection__',
-          category: 'Current Selection',
-          description: selectionDescription,
-          startSeconds: this.selectionStart,
-          endSeconds: this.selectionEnd,
-          timeRange: `${this.formatTime(this.selectionStart)} - ${this.formatTime(this.selectionEnd)} (${this.selectionDuration})`,
-          icon: 'highlight'
-        });
-      }
+    // The timeline's highlight, when it is at least a second long
+    const { selectionStart, selectionEnd } = this.data;
+    if (selectionStart !== undefined && selectionEnd !== undefined && selectionEnd - selectionStart >= 1) {
+      // Named after the marker it covers (within 1s), when there is one
+      const matchingSection = this.data.sections.find(s =>
+        Math.abs(s.startSeconds - selectionStart) < 1 &&
+        Math.abs(s.endSeconds - selectionEnd) < 1
+      );
+      rows.push({
+        id: SELECTION_ID,
+        category: 'Current Selection',
+        description: matchingSection?.description || 'Current timeline selection',
+        startSeconds: selectionStart,
+        endSeconds: selectionEnd,
+        color: SELECTION_COLOR
+      });
     }
 
-    // Add marker sections
-    cascadeSections.push(...this.data.sections.map(section => ({
-      ...section,
-      icon: 'bookmark'
-    })));
+    rows.push(...this.data.sections);
+    this.sections = rows;
 
-    this.sections = cascadeSections;
-
-    // Build section map for lookup
-    cascadeSections.forEach(section => {
-      this.sectionMap.set(section.id, section);
-    });
-
-    // Build cascadeWeeks by grouping sections by category
-    this.buildCascadeWeeks(cascadeSections);
+    const special = rows.slice(0, rows.length - this.data.sections.length).map(r => r.category);
+    const others = [...new Set(this.data.sections.map(r => r.category))].sort((a, b) => a.localeCompare(b));
+    this.availableCategories = [...special, ...others.filter(c => !special.includes(c))];
 
     // Initialize mute sections from dialog data
     this.muteSections = this.data.muteSections || [];
@@ -230,189 +189,76 @@ export class ExportDialogComponent implements OnInit, OnDestroy {
     return this.formatTime(totalSeconds);
   }
 
-  /**
-   * Build VideoWeek[] grouped by category for the cascade component
-   */
-  private buildCascadeWeeks(sections: ExportSection[]) {
-    // Group sections by category
-    const categoryMap = new Map<string, ExportSection[]>();
-
-    // Define the order of categories (special ones first)
-    const categoryOrder = ['Export Changes', 'Current Selection'];
-
-    sections.forEach(section => {
-      const category = section.category;
-      if (!categoryMap.has(category)) {
-        categoryMap.set(category, []);
-      }
-      categoryMap.get(category)!.push(section);
-    });
-
-    // Sort categories: special ones first, then alphabetically
-    const sortedCategories = Array.from(categoryMap.keys()).sort((a, b) => {
-      const aIndex = categoryOrder.indexOf(a);
-      const bIndex = categoryOrder.indexOf(b);
-
-      if (aIndex !== -1 && bIndex !== -1) return aIndex - bIndex;
-      if (aIndex !== -1) return -1;
-      if (bIndex !== -1) return 1;
-      return a.localeCompare(b);
-    });
-
-    // Store available categories for filter chips
-    this.availableCategories.set(sortedCategories);
-
-    // Build weeks array
-    const weeks: VideoWeek[] = sortedCategories.map(category => {
-      const categorySections = categoryMap.get(category)!;
-      const categoryColor = this.getCategoryColor(category);
-
-      // Convert ExportSections to VideoItems
-      const videos: VideoItem[] = categorySections.map(section => {
-        // Calculate actual clip duration
-        const clipDurationSeconds = section.endSeconds - section.startSeconds;
-        const clipDuration = section.id === '__full_video__'
-          ? 'Full'
-          : this.formatTime(clipDurationSeconds);
-
-        // Build time range for display under title
-        const timeRange = section.id === '__full_video__'
-          ? 'Entire video with changes applied'
-          : `${this.formatTime(section.startSeconds)} - ${this.formatTime(section.endSeconds)}`;
-
-        return {
-          id: section.id,
-          name: section.description,
-          duration: clipDuration,  // Clip length on the right
-          tags: [`category:${section.category}`, `color:${categoryColor}`],
-          suggestedTitle: timeRange  // Timestamps under the title
-        };
-      });
-
-      // Get icon for category
-      const icon = this.getCategoryIcon(category);
-
-      return {
-        weekLabel: `${icon} ${category}`,
-        videos,
-        // Every category starts expanded. This dialog is a picker, so a collapsed
-        // category hides the very markers the user opened it to choose — and with
-        // the "no sections" message gated on sections.length (never 0, since
-        // __full_video__ is always pushed), a collapsed list reads as "I have no
-        // markers" rather than "your markers are one click away". The collapsed
-        // default was inert until the cascade began honouring this hint (e7d4fa8);
-        // before that it forced every week open.
-        expanded: true
-      };
-    });
-
-    // Store all weeks and set as current
-    this.allCascadeWeeks.set(weeks);
-    this.cascadeWeeks.set(weeks);
+  /** The rows the search and the category chips leave showing, in list order. */
+  get shownSections(): ExportSection[] {
+    return shownRows(this.sections, this.search, this.selectedCategories);
   }
 
-  /**
-   * Toggle category filter chip
-   */
+  /** True while the search or a chip hides some rows. */
+  get isFiltered(): boolean {
+    return this.search.trim() !== '' || this.selectedCategories.size > 0;
+  }
+
+  /** Selected rows the search or the chips are hiding (they still export). */
+  get hiddenSelectedCount(): number {
+    const shown = new Set(this.shownSections.map(r => r.id));
+    let hidden = 0;
+    this.selectedSectionIds.forEach(id => { if (!shown.has(id)) hidden++; });
+    return hidden;
+  }
+
   toggleCategoryFilter(category: string) {
-    const selected = new Set(this.selectedCategories());
-
-    if (selected.has(category)) {
-      selected.delete(category);
+    if (this.selectedCategories.has(category)) {
+      this.selectedCategories.delete(category);
     } else {
-      selected.add(category);
+      this.selectedCategories.add(category);
     }
-
-    this.selectedCategories.set(selected);
-    this.applyFilters();
+    this.selectedCategories = new Set(this.selectedCategories);
   }
 
-  /**
-   * Check if a category is selected
-   */
   isCategorySelected(category: string): boolean {
-    const selected = this.selectedCategories();
-    return selected.size === 0 || selected.has(category);
+    return this.selectedCategories.size === 0 || this.selectedCategories.has(category);
   }
 
-  /**
-   * Apply category filters to cascade weeks
-   */
-  private applyFilters() {
-    const selected = this.selectedCategories();
-    const allWeeks = this.allCascadeWeeks();
-
-    if (selected.size === 0) {
-      // No filters - show all
-      this.cascadeWeeks.set(allWeeks);
-    } else {
-      // Filter to only show selected categories
-      const filtered = allWeeks.filter(week => {
-        // Extract category from weekLabel (format: "icon Category")
-        const parts = week.weekLabel.split(' ');
-        const category = parts.slice(1).join(' ');
-        return selected.has(category);
-      });
-      this.cascadeWeeks.set(filtered);
-    }
-  }
-
-  /**
-   * Clear all category filters
-   */
   clearCategoryFilters() {
-    this.selectedCategories.set(new Set());
-    this.cascadeWeeks.set(this.allCascadeWeeks());
+    this.selectedCategories = new Set();
   }
 
-  /**
-   * Get icon for category
-   */
-  getCategoryIcon(category: string): string {
-    const icons: Record<string, string> = {
-      'export changes': '📹',
-      'current selection': '✂️',
-      'hate': '🚫',
-      'violence': '⚠️',
-      'extremism': '🔥',
-      'misinformation': '❌',
-      'conspiracy': '🔮',
-      'marker': '📍',
-      'shocking': '⚡'
-    };
-    return icons[category.toLowerCase()] || '📍';
+  clearSearch() {
+    this.search = '';
   }
 
-  /**
-   * Handle selection changes from cascade component
-   * Note: Cascade uses composite itemIds like "weekLabel|videoId", we need to extract just the videoId
-   */
-  onCascadeSelectionChanged(event: { count: number; ids: Set<string> }) {
-    // Extract the actual section IDs from the composite itemIds
-    const extractedIds = new Set<string>();
-    event.ids.forEach(itemId => {
-      // itemId format is "weekLabel|sectionId" - extract the sectionId part
-      const parts = itemId.split('|');
-      const sectionId = parts.length > 1 ? parts[parts.length - 1] : itemId;
-      extractedIds.add(sectionId);
-    });
-    this.selectedSectionIds = extractedIds;
-  }
-
-  /**
-   * Handle video actions from cascade (like double-click)
-   */
-  onCascadeVideoAction(event: { action: string; videos: VideoItem[] }) {
-    // Toggle selection on action
-    if (event.action === 'open' || event.action === 'edit') {
-      event.videos.forEach(video => {
-        if (this.selectedSectionIds.has(video.id)) {
-          this.selectedSectionIds.delete(video.id);
-        } else {
-          this.selectedSectionIds.add(video.id);
-        }
-      });
+  /** The whole row is the checkbox: a click anywhere on it toggles it. */
+  toggleSection(section: ExportSection) {
+    if (this.selectedSectionIds.has(section.id)) {
+      this.selectedSectionIds.delete(section.id);
+    } else {
+      this.selectedSectionIds.add(section.id);
     }
+  }
+
+  isSectionSelected(section: ExportSection): boolean {
+    return this.selectedSectionIds.has(section.id);
+  }
+
+  /** The row's range and length, or what the whole-video row exports. */
+  rowRange(section: ExportSection): string {
+    if (section.id === FULL_VIDEO_ID) return 'Entire video with changes applied';
+    return `${this.formatTime(section.startSeconds)} - ${this.formatTime(section.endSeconds)}`;
+  }
+
+  rowLength(section: ExportSection): string {
+    return section.id === FULL_VIDEO_ID ? 'Full' : formatSpanLength(section.startSeconds, section.endSeconds);
+  }
+
+  rowColor(section: ExportSection): string {
+    return section.color || DEFAULT_COLOR;
+  }
+
+  /** A chip's color: the color its rows carry. */
+  categoryColor(category: string): string {
+    const row = this.sections.find(r => r.category === category);
+    return row ? this.rowColor(row) : DEFAULT_COLOR;
   }
 
   onOverlayClick(event: MouseEvent) {
@@ -422,16 +268,8 @@ export class ExportDialogComponent implements OnInit, OnDestroy {
     }
   }
 
-  getCategoryColor(category: string): string {
-    return CATEGORY_COLORS[category.toLowerCase()] || CATEGORY_COLORS['default'];
-  }
-
   formatTime(seconds: number): string {
-    const hours = Math.floor(seconds / 3600);
-    const mins = Math.floor((seconds % 3600) / 60);
-    const secs = Math.floor(seconds % 60);
-
-    return `${hours.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+    return formatHms(seconds);
   }
 
   getSelectedCount(): number {
@@ -448,21 +286,24 @@ export class ExportDialogComponent implements OnInit, OnDestroy {
     // 1. The full video export (for scale-only changes)
     // 2. The current selection
     return selectedSections.length === 1 && (
-      selectedSections[0].id === '__full_video__' ||
-      selectedSections[0].id === '__selection__'
+      selectedSections[0].id === FULL_VIDEO_ID ||
+      selectedSections[0].id === SELECTION_ID
     );
   }
 
+  /** Select every row showing (with a search or chips on, only the rows they leave). */
   selectAll() {
-    this.sections.forEach(section => this.selectedSectionIds.add(section.id));
+    this.shownSections.forEach(section => this.selectedSectionIds.add(section.id));
   }
 
+  /** Deselect every row showing; selected rows the search hides stay selected. */
   deselectAll() {
-    this.selectedSectionIds.clear();
+    this.shownSections.forEach(section => this.selectedSectionIds.delete(section.id));
   }
 
   areAllSelected(): boolean {
-    return this.sections.length > 0 && this.selectedSectionIds.size === this.sections.length;
+    const shown = this.shownSections;
+    return shown.length > 0 && shown.every(section => this.selectedSectionIds.has(section.id));
   }
 
   getSelectedDuration(): string {
@@ -470,7 +311,7 @@ export class ExportDialogComponent implements OnInit, OnDestroy {
       (total, section) => {
         // The full-video sentinel has no real end (endSeconds = MAX_SAFE_INTEGER);
         // adding its span would render a badge of trillions of hours. Skip it.
-        if (section.id === '__full_video__') return total;
+        if (section.id === FULL_VIDEO_ID) return total;
         return total + (section.endSeconds - section.startSeconds);
       },
       0
@@ -547,7 +388,7 @@ export class ExportDialogComponent implements OnInit, OnDestroy {
     const needsReEncode = this.reEncode || hasScale || hasMutesToApply;
 
     this.pendingJobs = sections.map(section => {
-      const isFullVideo = section.id === '__full_video__';
+      const isFullVideo = section.id === FULL_VIDEO_ID;
       const sectionLabel = section.description || 'Unnamed';
       // Use marker/section text as the primary name when available
       const isGenericLabel = !section.description || section.description === 'Current timeline selection';
@@ -586,7 +427,7 @@ export class ExportDialogComponent implements OnInit, OnDestroy {
    * Build overwrite job payload (does NOT submit to backend)
    */
   private buildOverwriteJobs(section: ExportSection) {
-    const isFullVideo = section.id === '__full_video__';
+    const isFullVideo = section.id === FULL_VIDEO_ID;
 
     const muteSectionsForRequest = this.applyMutes && this.hasMuteSections()
       ? this.muteSections.map(s => ({ startSeconds: s.startSeconds, endSeconds: s.endSeconds }))

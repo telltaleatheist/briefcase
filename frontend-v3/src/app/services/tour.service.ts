@@ -397,7 +397,7 @@ export class TourService {
         {
           element: '.categories-container',
           title: 'Select Clips',
-          description: 'Check the clips you want to export. Clips are organized by category (markers, chapters, etc.).',
+          description: 'Check the clips you want to export. They are listed in the side panel\'s order, each with its category; search by their text, or filter by category.',
           side: 'top',
         },
         {

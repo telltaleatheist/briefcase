@@ -449,51 +449,90 @@
   .export-header {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    gap: 12px;
     padding: 12px 20px;
     border-bottom: 1px solid var(--border-color, #333);
     flex-shrink: 0;
 
-    .hint-text {
-      margin: 0;
-      color: var(--text-secondary, #999);
+    .select-toggle {
+      flex-shrink: 0;
+      padding: 4px 8px;
+      font-size: 11px;
+      background: none;
+      border: none;
+      color: var(--text-muted, #999);
+      cursor: pointer;
+      white-space: nowrap;
+
+      &:hover:not(:disabled) {
+        color: var(--primary-orange, #ff6b35);
+      }
+
+      &:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+    }
+  }
+
+  // Search box: filters the rows by what they say
+  .export-search {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+
+    .search-icon {
+      position: absolute;
+      left: 10px;
+      color: var(--text-muted, #999);
+      pointer-events: none;
+    }
+
+    .search-input {
+      width: 100%;
+      padding: 7px 30px 7px 30px;
       font-size: 12px;
+      color: var(--text-primary, #ccc);
+      background: var(--bg-input, #2a2a2a);
+      border: 1px solid var(--border-color, #444);
+      border-radius: 6px;
+      outline: none;
+
+      &:focus {
+        border-color: var(--primary-orange, #ff6b35);
+      }
+
+      // The clear button below replaces WebKit's own
+      &::-webkit-search-cancel-button {
+        -webkit-appearance: none;
+      }
     }
 
-    .header-controls {
+    .clear-search {
+      position: absolute;
+      right: 6px;
       display: flex;
-      align-items: center;
-      gap: 8px;
+      padding: 4px;
+      background: none;
+      border: none;
+      color: var(--text-muted, #999);
+      cursor: pointer;
 
-      .select-toggle {
-        padding: 4px 8px;
-        font-size: 11px;
-        background: none;
-        border: none;
-        color: var(--text-muted, #999);
-        cursor: pointer;
-
-        &:hover {
-          color: var(--primary-orange, #ff6b35);
-        }
-      }
-
-      .collapse-toggle {
-        padding: 4px;
-        background: none;
-        border: none;
-        color: var(--text-muted, #999);
-        cursor: pointer;
-        border-radius: 4px;
-        display: flex;
-        align-items: center;
-
-        &:hover {
-          color: var(--primary-orange, #ff6b35);
-          background: var(--bg-tertiary, #333);
-        }
+      &:hover {
+        color: var(--primary-orange, #ff6b35);
       }
     }
+  }
+
+  .hidden-selected-note {
+    margin: 0;
+    padding: 6px 20px;
+    font-size: 11px;
+    color: var(--text-secondary, #999);
+    border-bottom: 1px solid var(--border-color, #333);
+    flex-shrink: 0;
   }
 
   // Category filter chips
@@ -541,6 +580,13 @@
         }
       }
 
+      .chip-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        flex-shrink: 0;
+      }
+
       &.clear-chip {
         background: transparent;
         border-color: transparent;
@@ -557,235 +603,104 @@
   }
 }
 
-.sections-list {
-  flex: 1;
-  overflow-y: auto;
-  padding: 8px 0;
-}
-
-// Cascade wrapper for proper sizing
-.cascade-wrapper {
+// The clips: one flat list, each row a whole-card checkbox (the house card
+// toggle, as in process-config's .part-card): orange border when on.
+.clip-list {
   flex: 1 1 0;
   min-height: 0;
-  height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
-  background: var(--bg-card, #1e1e1e);
-  border-radius: 4px;
-  margin: 0;
-  // Ensure content doesn't overflow horizontally
-  width: 100%;
-  max-width: 100%;
+  gap: 6px;
+  padding: 10px 20px;
 
-  app-cascade {
-    flex: 1 1 0;
-    min-height: 0;
-    height: 0;
-    width: 100%;
-    max-width: 100%;
-    overflow: hidden;
-  }
-
-  // Override cascade video items to fit within modal
-  ::ng-deep {
-    .cascade,
-    .library-content {
-      width: 100%;
-      max-width: 100%;
-      overflow-x: hidden;
-    }
-
-    .video-item {
-      max-width: 100%;
-      overflow: hidden;
-    }
-
-    .video-content {
-      min-width: 0;
-      flex: 1 1 0;
-      overflow: hidden;
-    }
-
-    .video-title {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    .video-meta {
-      overflow: hidden;
-
-      .meta-filename {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        max-width: 100%;
-      }
-    }
+  .no-matches {
+    margin: 12px 0;
+    text-align: center;
+    font-size: 12px;
+    color: var(--text-muted, #999);
   }
 }
 
-.category-group {
-  margin-bottom: 4px;
+.clip-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border-color, #444);
+  border-radius: 8px;
+  background: var(--bg-input, #2a2a2a);
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 120ms ease;
 
-  .category-header {
+  &:hover {
+    border-color: var(--primary-orange, #ff6b35);
+  }
+
+  &.on {
+    border-color: rgba(255, 107, 53, 0.5);
+  }
+
+  .clip-box {
+    flex: none;
+    margin: 0;
+    accent-color: var(--primary-orange, #ff6b35);
+    cursor: pointer;
+  }
+
+  .clip-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .clip-title {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-primary, #ccc);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .clip-meta {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 8px 20px;
-    cursor: pointer;
-    transition: background 0.15s ease;
-
-    &:hover {
-      background: var(--bg-secondary, #2a2a2a);
-    }
-
-    .collapse-icon {
-      color: var(--text-muted, #666);
-      flex-shrink: 0;
-    }
-
-    .category-label {
-      flex: 1;
-      font-size: 12px;
-      font-weight: 600;
-      text-transform: capitalize;
-      color: var(--text-primary, #ccc);
-      padding-left: 8px;
-      border-left: 3px solid;
-    }
-
-    .category-count {
-      font-size: 11px;
-      color: var(--text-muted, #666);
-      padding: 2px 6px;
-      background: var(--bg-tertiary, #333);
-      border-radius: 10px;
-    }
-  }
-
-  .category-sections {
-    padding: 0;
-  }
-}
-
-// Cascade-style section items (matching media library)
-.section-item {
-  display: grid;
-  grid-template-columns: 8px 1fr auto;
-  gap: 12px;
-  padding: 0 20px;
-  height: 56px;
-  background: var(--bg-card, #1e1e1e);
-  border-bottom: 1px solid var(--border-color, #333);
-  cursor: pointer;
-  transition: all 0.15s ease;
-  align-items: center;
-  user-select: none;
-  box-sizing: border-box;
-
-  &:last-child {
-    border-bottom: none;
-  }
-
-  &:hover {
-    background: var(--bg-secondary, #2a2a2a);
-  }
-
-  &.selected {
-    background-color: rgba(255, 102, 0, 0.12);
-    box-shadow: inset 2px 0 0 rgba(255, 102, 0, 0.6),
-                inset -2px 0 0 rgba(255, 102, 0, 0.6);
-    transition: background-color 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-
-    .selection-indicator {
-      box-shadow: 0 0 8px rgba(255, 107, 53, 0.5);
-    }
-  }
-
-  .selection-indicator {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--border-color, #333);
-    transition: all 0.15s ease;
-    justify-self: center;
-  }
-
-  .section-info {
     min-width: 0;
-
-    .section-description {
-      font-size: 13px;
-      font-weight: 500;
-      color: var(--text-primary, #ccc);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      line-height: 1.4;
-    }
   }
 
-  .section-time {
+  .clip-range {
+    font-size: 11px;
+    font-family: monospace;
+    color: var(--text-secondary, #999);
+    white-space: nowrap;
+  }
+
+  // The row's own category, in its timeline color
+  .clip-category {
+    padding: 1px 7px;
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: capitalize;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: #fff;
+    background: var(--chip-color);
+    border-radius: 8px;
+  }
+
+  .clip-length {
+    flex-shrink: 0;
     font-size: 12px;
     font-weight: 600;
     font-family: monospace;
     color: var(--text-secondary, #999);
-    white-space: nowrap;
-    text-align: right;
-    min-width: 50px;
-  }
-}
-
-// Custom checkbox styles
-.checkbox-wrapper {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  flex-shrink: 0;
-
-  input {
-    position: absolute;
-    opacity: 0;
-    cursor: pointer;
-    height: 0;
-    width: 0;
-  }
-
-  .checkmark {
-    width: 16px;
-    height: 16px;
-    border: 2px solid var(--border-color, #555);
-    border-radius: 3px;
-    background: transparent;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: all 0.15s ease;
-
-    &::after {
-      content: '';
-      display: none;
-      width: 4px;
-      height: 8px;
-      border: solid #fff;
-      border-width: 0 2px 2px 0;
-      transform: rotate(45deg);
-      margin-bottom: 2px;
-    }
-  }
-
-  input:checked ~ .checkmark {
-    background: var(--primary-orange, #ff6b35);
-    border-color: var(--primary-orange, #ff6b35);
-
-    &::after {
-      display: block;
-    }
   }
 }
 
@@ -849,38 +764,6 @@
       &::-moz-range-thumb {
         cursor: not-allowed;
       }
-    }
-  }
-}
-
-.no-sections {
-  text-align: center;
-  padding: 48px 24px;
-  color: var(--text-muted, #999);
-
-  svg {
-    opacity: 0.5;
-    margin-bottom: 16px;
-  }
-
-  p {
-    margin: 8px 0;
-    font-size: 14px;
-  }
-
-  .hint {
-    font-size: 12px;
-    color: var(--text-muted, #666);
-
-    kbd {
-      display: inline-block;
-      padding: 2px 6px;
-      background: var(--bg-tertiary, #333);
-      border: 1px solid var(--border-color, #555);
-      border-radius: 3px;
-      font-family: monospace;
-      font-size: 11px;
-      margin: 0 2px;
     }
   }
 }

@@ -19,6 +19,7 @@ import { ChapterRow, chapterRows, leafChapters } from './chapter-outline';
 import { AskPanelComponent } from './ask-panel/ask-panel.component';
 import { ChatMarker } from '../../../models/video-chat.model';
 import { formatHms, formatSpanLength } from '../../../core/format';
+import { inSidePanelOrder } from './side-panel-order';
 
 const EXPANDED_KEY = 'briefcase-transcript-expanded-search';
 
@@ -398,9 +399,7 @@ export class AnalysisPanelComponent implements OnChanges {
 
   // Get sections sorted chronologically and filtered by enabled categories
   get filteredSections(): TimelineSection[] {
-    return this.sections
-      .filter(section => this.isCategoryEnabled(section.category))
-      .sort((a, b) => a.startTime - b.startTime);
+    return inSidePanelOrder(this.sections.filter(section => this.isCategoryEnabled(section.category)));
   }
 
   // Group sections by category (kept for category filter chips)

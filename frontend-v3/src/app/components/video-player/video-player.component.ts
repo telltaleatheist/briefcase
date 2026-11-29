@@ -58,6 +58,7 @@ import { CrucibleReadinessService } from '../../services/crucible-readiness.serv
 import { PipelinePresetsService } from '../../core/stores/pipeline-presets.service';
 import { splitAiModelValue } from '../../models/ai-model-value';
 import { leafChapters, storyStarts } from './analysis-panel/chapter-outline';
+import { inSidePanelOrder } from './analysis-panel/side-panel-order';
 
 // Tool types for editor
 export enum EditorTool {
@@ -2565,13 +2566,16 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
     // own category. The customMarkers signal this used to merge was never
     // written to, so it contributed an empty array and made the marker path look
     // like it lived somewhere it doesn't.
-    const sections = this.filteredSections().map(section => ({
+    //
+    // Listed in the side panel's order, each with its timeline color, so a clip
+    // is found by eye where the panel has it.
+    const sections = inSidePanelOrder(this.filteredSections()).map(section => ({
       id: section.id,
       category: section.category,
       description: section.description,
       startSeconds: section.startTime,
       endSeconds: section.endTime,
-      timeRange: `${this.formatTime(section.startTime)} - ${this.formatTime(section.endTime)}`
+      color: section.color
     }));
 
     // Get current selection if any

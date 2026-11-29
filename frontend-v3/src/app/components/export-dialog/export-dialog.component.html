@@ -115,67 +115,90 @@
             </div>
           }
 
-          <!-- Category Sections using Cascade Component -->
-          @if (cascadeWeeks().length > 0 || allCascadeWeeks().length > 0) {
-            <div class="categories-container">
-              <div class="export-header">
-                <p class="hint-text">Select clips to export:</p>
-                <div class="header-controls">
-                  <button class="select-toggle" (click)="areAllSelected() ? deselectAll() : selectAll()">
-                    {{ areAllSelected() ? 'Deselect All' : 'Select All' }}
+          <!-- The clips: one list in the side panel's order, each row with its own category -->
+          <div class="categories-container">
+            <div class="export-header">
+              <div class="export-search">
+                <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="11" cy="11" r="8"/>
+                  <path d="M21 21l-4.35-4.35"/>
+                </svg>
+                <input
+                  type="search"
+                  class="search-input"
+                  placeholder="Search clips by their text"
+                  aria-label="Search clips"
+                  [(ngModel)]="search">
+                @if (search) {
+                  <button class="clear-search" (click)="clearSearch()" title="Clear search">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M18 6L6 18M6 6l12 12"/>
+                    </svg>
                   </button>
-                </div>
+                }
               </div>
+              <button class="select-toggle" (click)="areAllSelected() ? deselectAll() : selectAll()"
+                [disabled]="shownSections.length === 0"
+                [title]="isFiltered ? 'Applies to the clips shown' : ''">
+                {{ areAllSelected() ? 'Deselect' : 'Select' }} {{ isFiltered ? 'all shown (' + shownSections.length + ')' : 'all' }}
+              </button>
+            </div>
 
-              <!-- Category Filter Chips -->
-              @if (availableCategories().length > 1) {
-                <div class="category-filters">
-                  @for (category of availableCategories(); track category) {
-                    <button
-                      class="filter-chip"
-                      [class.active]="isCategorySelected(category) && selectedCategories().size > 0"
-                      [class.inactive]="!isCategorySelected(category)"
-                      (click)="toggleCategoryFilter(category)"
-                    >
-                      {{ getCategoryIcon(category) }} {{ category }}
-                    </button>
-                  }
-                  @if (selectedCategories().size > 0) {
-                    <button class="filter-chip clear-chip" (click)="clearCategoryFilters()">
-                      Clear
-                    </button>
-                  }
-                </div>
+            <!-- Category filter chips -->
+            @if (availableCategories.length > 1) {
+              <div class="category-filters">
+                @for (category of availableCategories; track category) {
+                  <button
+                    class="filter-chip"
+                    [class.active]="isCategorySelected(category) && selectedCategories.size > 0"
+                    [class.inactive]="!isCategorySelected(category)"
+                    (click)="toggleCategoryFilter(category)">
+                    <span class="chip-dot" [style.backgroundColor]="categoryColor(category)"></span>
+                    {{ category }}
+                  </button>
+                }
+                @if (selectedCategories.size > 0) {
+                  <button class="filter-chip clear-chip" (click)="clearCategoryFilters()">
+                    Clear
+                  </button>
+                }
+              </div>
+            }
+
+            @if (hiddenSelectedCount > 0) {
+              <p class="hidden-selected-note">
+                {{ hiddenSelectedCount }} selected {{ hiddenSelectedCount === 1 ? 'clip is' : 'clips are' }} hidden by the
+                filter and will still export.
+              </p>
+            }
+
+            <div class="clip-list" role="list">
+              @for (section of shownSections; track section.id) {
+                <!-- The whole card is the checkbox: orange border when on -->
+                <label class="clip-card" role="listitem" [class.on]="isSectionSelected(section)">
+                  <input
+                    type="checkbox"
+                    class="clip-box"
+                    [checked]="isSectionSelected(section)"
+                    (change)="toggleSection(section)">
+                  <span class="clip-text">
+                    <span class="clip-title">{{ section.description || 'Unnamed' }}</span>
+                    <span class="clip-meta">
+                      <span class="clip-range">{{ rowRange(section) }}</span>
+                      <span class="clip-category" [style.--chip-color]="rowColor(section)">{{ section.category }}</span>
+                    </span>
+                  </span>
+                  <span class="clip-length">{{ rowLength(section) }}</span>
+                </label>
+              } @empty {
+                <p class="no-matches">No clips match{{ search ? ' "' + search + '"' : '' }}.</p>
               }
-
-              <div class="cascade-wrapper">
-                <app-cascade
-                  [weeks]="cascadeWeeks()"
-                  [showDuration]="true"
-                  [showEditButton]="false"
-                  [showDeleteButton]="false"
-                  [showStatusIndicator]="false"
-                  [showSuggestedTitle]="true"
-                  [suggestedTitleLabel]="''"
-                  (selectionChanged)="onCascadeSelectionChanged($event)"
-                  (videoAction)="onCascadeVideoAction($event)"
-                />
-              </div>
+              @if (data.sections.length === 0) {
+                <p class="no-matches">No markers or sections yet: drag a range on the timeline, or press M.</p>
+              }
             </div>
-          }
+          </div>
 
-          <!-- No Sections Message -->
-          @if (sections.length === 0) {
-            <div class="no-sections">
-              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                <circle cx="12" cy="12" r="10"/>
-                <line x1="12" y1="16" x2="12" y2="12"/>
-                <line x1="12" y1="8" x2="12.01" y2="8"/>
-              </svg>
-              <p>No markers or sections available to export.</p>
-              <p class="hint">Add markers using <kbd>M</kbd> or right-click on the timeline.</p>
-            </div>
-          }
         </div>
       }
     </div>
