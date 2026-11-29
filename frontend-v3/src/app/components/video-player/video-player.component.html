@@ -293,62 +293,65 @@
             </div>
           </div>
 
-          <!-- Timeline ruler -->
-          <app-timeline-ruler
-            [duration]="editorState().duration"
-            [zoomState]="editorState().zoomState"
-            (seek)="seekTo($event)">
-          </app-timeline-ruler>
-
-          <!-- Timeline tracks -->
-          <div class="timeline-tracks">
-            <!-- Track content -->
-            <div class="track-content"
-                 (mousedown)="onTimelineMouseDown($event)"
-                 (click)="onTimelineClick($event)"
-                 (contextmenu)="onTimelineClick($event)">
-              <!-- Track wrapper for vertical centering -->
-              <div class="track-wrapper">
-                <!-- Unified timeline track component -->
-                <app-timeline-track
-                  [sections]="filteredSections()"
-                  [chapters]="timelineChapters()"
-                  [storyStarts]="timelineStoryStarts()"
-                  [muteSections]="muteSections()"
-                  [proposals]="askProposals()"
-                  (proposalClick)="onAskProposalClick($event)"
-                  [duration]="editorState().duration"
-                  [currentTime]="editorState().currentTime"
-                  [zoomState]="editorState().zoomState"
-                  [selectedSection]="editorState().selectedSection"
-                  [selectedChapterId]="selectedChapterId()"
-                  [selectedMuteSection]="selectedMuteSection()"
-                  [waveformData]="waveformData()"
-                  [waveformColor]="settings().waveformColor"
-                  [selection]="highlightSelection()"
-                  (sectionClick)="onSectionClick($event)"
-                  (sectionHover)="onSectionHover($event)"
-                  (sectionResizeStart)="onSectionResizeStart($event)"
-                  (chapterClick)="onChapterClick($event)"
-                  (chapterHover)="onChapterHover($event)"
-                  (muteSectionClick)="onMuteSectionClick($event)"
-                  (muteSectionDelete)="onMuteSectionDelete($event)"
-                  (muteSectionResizeStart)="onMuteSectionResizeStart($event)"
-                  (selectionHandleStart)="onSelectionHandleStart($event.event, $event.handle)"
-                  (selectionDragStart)="onSelectionDragStart($event)">
-                </app-timeline-track>
-              </div>
-            </div>
-          </div>
-
-          <!-- Playhead wrapper with proper margins -->
-          <div class="playhead-wrapper">
-            <app-timeline-playhead
-              [currentTime]="editorState().currentTime"
+          <!-- The ruler and the tracks, with the playhead over both -->
+          <div class="timeline-lanes">
+            <!-- Timeline ruler -->
+            <app-timeline-ruler
               [duration]="editorState().duration"
               [zoomState]="editorState().zoomState"
               (seek)="seekTo($event)">
-            </app-timeline-playhead>
+            </app-timeline-ruler>
+
+            <!-- Timeline tracks -->
+            <div class="timeline-tracks">
+              <!-- Track content -->
+              <div class="track-content"
+                   (mousedown)="onTimelineMouseDown($event)"
+                   (click)="onTimelineClick($event)"
+                   (contextmenu)="onTimelineClick($event)">
+                <!-- Track wrapper for vertical centering -->
+                <div class="track-wrapper">
+                  <!-- Unified timeline track component -->
+                  <app-timeline-track
+                    [sections]="filteredSections()"
+                    [chapters]="timelineChapters()"
+                    [storyStarts]="timelineStoryStarts()"
+                    [muteSections]="muteSections()"
+                    [proposals]="askProposals()"
+                    (proposalClick)="onAskProposalClick($event)"
+                    [duration]="editorState().duration"
+                    [currentTime]="editorState().currentTime"
+                    [zoomState]="editorState().zoomState"
+                    [selectedSection]="editorState().selectedSection"
+                    [selectedChapterId]="selectedChapterId()"
+                    [selectedMuteSection]="selectedMuteSection()"
+                    [waveformData]="waveformData()"
+                    [waveformColor]="settings().waveformColor"
+                    [selection]="highlightSelection()"
+                    (sectionClick)="onSectionClick($event)"
+                    (sectionHover)="onSectionHover($event)"
+                    (sectionResizeStart)="onSectionResizeStart($event)"
+                    (chapterClick)="onTimelineChapterClick($event)"
+                    (chapterHover)="onChapterHover($event)"
+                    (muteSectionClick)="onMuteSectionClick($event)"
+                    (muteSectionDelete)="onMuteSectionDelete($event)"
+                    (muteSectionResizeStart)="onMuteSectionResizeStart($event)"
+                    (selectionHandleStart)="onSelectionHandleStart($event.event, $event.handle)"
+                    (selectionDragStart)="onSelectionDragStart($event)">
+                  </app-timeline-track>
+                </div>
+              </div>
+            </div>
+
+            <!-- Playhead: from the top of the ruler to the bottom of the tracks -->
+            <div class="playhead-wrapper">
+              <app-timeline-playhead
+                [currentTime]="editorState().currentTime"
+                [duration]="editorState().duration"
+                [zoomState]="editorState().zoomState"
+                (seek)="seekTo($event)">
+              </app-timeline-playhead>
+            </div>
           </div>
 
           <!-- Zoom bar -->

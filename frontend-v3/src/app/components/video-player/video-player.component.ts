@@ -2765,11 +2765,20 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
     // Could show tooltip or highlight
   }
 
-  // Chapter interaction
+  // Chapter interaction: the side panel's "go to chapter" (select it, seek to its start)
   onChapterClick(chapter: TimelineChapter) {
     this.selectedChapterId.set(chapter.id);
-    // Seek to chapter start
     this.seekTo(chapter.startTime);
+  }
+
+  /**
+   * A click on a chapter in the timeline's chapter strip selects it and seeks
+   * to the point clicked, like the rest of the timeline: the press already
+   * sought there (onTimelineMouseDown), and jumping on to the chapter's start
+   * would lose your place.
+   */
+  onTimelineChapterClick(chapter: TimelineChapter) {
+    this.selectedChapterId.set(chapter.id);
   }
 
   onChapterHover(chapter: TimelineChapter | null) {

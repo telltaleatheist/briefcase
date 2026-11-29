@@ -715,13 +715,23 @@
   // Height is controlled by [style.height.px] binding in template
 }
 
-// Playhead wrapper with proper margins
+// The ruler and the tracks, stacked; the playhead is drawn over both
+.timeline-lanes {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative; // The playhead wrapper spans exactly this box
+}
+
+// Playhead: from the top of the ruler (where a click seeks) to the bottom of
+// the tracks, whatever their heights
 .playhead-wrapper {
   position: absolute;
-  top: 64px; // After toolbar (40px) + ruler (24px)
+  top: 0;
   left: 24px; // Match track-lane margin
   right: 0; // Track lane reaches the right edge
-  bottom: 56px; // Before zoom bar
+  bottom: 0;
   z-index: 10000; // Above everything
   pointer-events: none;
 
