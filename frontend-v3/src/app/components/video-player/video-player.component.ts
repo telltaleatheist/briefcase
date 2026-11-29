@@ -2990,6 +2990,9 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
     event.preventDefault(); // Prevent text selection
 
     if (this.currentTool() === EditorTool.HIGHLIGHT) {
+      // Only the main button draws (and so saves) a highlight. A right press
+      // is for the context menu, which acts on the highlight already there.
+      if (event.button !== 0) return;
       // Start selection for highlight tool
       const time = this.getTimeFromMousePosition(event);
       if (time !== null) {
