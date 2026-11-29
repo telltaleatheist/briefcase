@@ -89,6 +89,31 @@ suite('editor rows: remove returns the rows, restore puts them back exactly', ()
     expect(dump(db).custom_markers.map((r: any) => [r.id, r.video_id, r.marker_set])).toEqual([['m1', 'v1', 'set-a']]);
   });
 
+  it('renaming writes the shown text where it lives, and restoring the returned row undoes it exactly', async () => {
+    const { svc, db } = await library();
+    const before = dump(db);
+
+    const marker = svc.updateSectionText('v1', 'm1', 'The good bit', 'highlight');
+    expect(marker.customMarkers?.map((r) => [r.id, r.title, r.category])).toEqual([['m1', 'mine', 'marker']]);
+    const m1 = dump(db).custom_markers[0];
+    expect([m1.title, m1.description, m1.category, m1.marker_set]).toEqual(['The good bit', 'The good bit', 'highlight', 'set-a']);
+
+    // An AI section's text is its description; its title and category stay unless asked.
+    const section = svc.updateSectionText('v1', 's1', 'what was said');
+    const s1 = dump(db).analysis_sections[0];
+    expect([s1.title, s1.description, s1.category, s1.verdict]).toEqual(['Hate', 'what was said', 'hate', 'flag']);
+
+    svc.restoreEditorRows('v1', JSON.parse(JSON.stringify({ ...marker, ...section })));
+    expect(dump(db)).toEqual(before);
+  });
+
+  it('renaming an id that is not on this video throws and changes nothing', async () => {
+    const { svc, db } = await library();
+    const before = dump(db);
+    expect(() => svc.updateSectionText('v2', 'm1', 'x')).toThrow(/not found/);
+    expect(dump(db)).toEqual(before);
+  });
+
   it('a row with no id is refused and nothing in that batch lands', async () => {
     const { svc, db } = await library();
     const removed = svc.removeEditorRows('v1', { muteSections: ['mu1'] });

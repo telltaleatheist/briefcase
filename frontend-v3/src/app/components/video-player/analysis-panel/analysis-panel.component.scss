@@ -492,6 +492,29 @@
   cursor: pointer;
 }
 
+// Renaming in place: the row stays put, its text becomes an input.
+.section-content.editing {
+  cursor: default;
+}
+
+.section-text-input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  field-sizing: content;
+  min-height: 24px;
+  padding: 2px 6px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-primary, #212529);
+  background: var(--bg-input, #fff);
+  border: 1px solid var(--primary-orange, #ff6b35);
+  border-radius: 4px;
+  outline: none;
+  resize: none;
+}
+
 .section-delete {
   display: flex;
   align-items: center;
@@ -533,6 +556,7 @@
 .section-description {
   font-size: 12px;
   line-height: 1.5;
+  cursor: text; // double-click to edit
   color: var(--text-primary, #212529);
   white-space: pre-wrap;
   word-wrap: break-word;

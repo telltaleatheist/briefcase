@@ -153,6 +153,17 @@
         <span class="flag-filter-hint">{{ flagFilterDescription[flagFilter] }}</span>
       </div>
 
+      <!-- A row's time line: its range, category and (on a rejected passage) the verdict -->
+      <ng-template #sectionTime let-section>
+        <div class="section-time">
+          {{ formatTimeRange(section.startTime, section.endTime) }}
+          <span class="section-category-badge" [style.backgroundColor]="section.color">{{ section.category }}</span>
+          @if (isGhostSection(section)) {
+            <span class="section-verdict-badge">{{ ghostCaption(section) }}</span>
+          }
+        </div>
+      </ng-template>
+
       <!-- Sections List (chronological) -->
       <div class="sections-list">
         @for (section of filteredSections; track section.id) {
@@ -163,18 +174,26 @@
             [class.ghosted]="isGhostSection(section)"
             [style.--section-color]="section.color"
             [title]="isGhostSection(section) ? ghostCaption(section) + ' — ' + section.description : section.description">
-            <button class="section-content" (click)="onSectionClick(section)">
-              <div class="section-time">
-                {{ formatTimeRange(section.startTime, section.endTime) }}
-                <span class="section-category-badge" [style.backgroundColor]="section.color">{{ section.category }}</span>
-                @if (isGhostSection(section)) {
-                  <span class="section-verdict-badge">{{ ghostCaption(section) }}</span>
-                }
+            @if (editingSectionId() === section.id) {
+              <!-- Renaming: the text is an input (Enter or leaving it saves, Escape cancels) -->
+              <div class="section-content editing">
+                <ng-container *ngTemplateOutlet="sectionTime; context: { $implicit: section }"></ng-container>
+                <textarea
+                  class="section-text-input"
+                  rows="1"
+                  aria-label="Marker text"
+                  [value]="section.description"
+                  (keydown)="onSectionTextKeydown(section, $event)"
+                  (blur)="commitSectionText(section, $any($event.target).value)"></textarea>
               </div>
-              <div class="section-description">
-                {{ section.description }}
-              </div>
-            </button>
+            } @else {
+              <button class="section-content" (click)="onSectionClick(section)">
+                <ng-container *ngTemplateOutlet="sectionTime; context: { $implicit: section }"></ng-container>
+                <div class="section-description" title="Double-click to edit" (dblclick)="startSectionEdit(section, $event)">
+                  {{ section.description }}
+                </div>
+              </button>
+            }
             <button class="section-delete" (click)="onSectionDelete(section)" title="Delete marker">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M18 6L6 18M6 6l12 12"/>

@@ -93,6 +93,16 @@ function isTextEntry(target: EventTarget | null): boolean {
   return tag === 'INPUT' && TEXT_INPUT_TYPES.has((el as HTMLInputElement).type);
 }
 
+/**
+ * A highlight drag shorter than this, in screen pixels, is a click: it seeks,
+ * and makes no marker (a hand on the mouse jitters a pixel or two).
+ */
+const MIN_HIGHLIGHT_DRAG_PX = 5;
+
+/** What a marker made by dragging a highlight says and is filed under, until it is renamed. */
+const DRAG_MARKER_TEXT = 'New marker';
+const DRAG_MARKER_CATEGORY = 'marker';
+
 function sameSelection(a: TimelineSelection | null, b: TimelineSelection | null): boolean {
   if (!a || !b) return a === b;
   return a.startTime === b.startTime && a.endTime === b.endTime;
@@ -735,6 +745,59 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
       )
     );
     if (!response.success) throw new Error(response.error || 'Resize failed');
+  }
+
+  /** Save a new custom marker and return its id. Throws when the save fails. */
+  private async postMarker(videoId: string, startSeconds: number, endSeconds: number, text: string, category: string): Promise<string> {
+    const result = await firstValueFrom(
+      this.http.post<{ success: boolean; sectionId?: string; error?: string }>(`${this.API_BASE}/database/analysis-sections`, {
+        videoId,
+        startSeconds,
+        endSeconds,
+        title: text,
+        description: text,
+        category
+      })
+    );
+    if (!result.success || !result.sectionId) throw new Error(result.error || 'Marker save failed');
+    return result.sectionId;
+  }
+
+  /**
+   * Rename a section or custom marker (and file it under `category`, when
+   * given). Returns the row as it was, for undo. Throws when the save fails.
+   */
+  private async saveSectionText(videoId: string, sectionId: string, text: string, category?: string): Promise<EditorRows> {
+    const response = await firstValueFrom(
+      this.http.patch<{ success: boolean; previous?: EditorRows; error?: string }>(
+        `${this.API_BASE}/database/videos/${videoId}/sections/${sectionId}/text`, { text, category }
+      )
+    );
+    if (!response.success) throw new Error(response.error || 'Rename failed');
+    return response.previous ?? {};
+  }
+
+  /**
+   * Record a rename that just saved. Undo puts the row back as it was (text,
+   * category, every column); redo saves the new words again. `selection` is
+   * the highlight before and after, when the rename also cleared it.
+   */
+  private recordRename(
+    videoId: string,
+    label: string,
+    rename: { id: string; text: string; category?: string; previous: EditorRows },
+    selection?: { before: TimelineSelection | null; after: TimelineSelection | null }
+  ): void {
+    const apply = async (run: () => Promise<unknown>, highlight: TimelineSelection | null | undefined) => {
+      await run();
+      await this.loadAnalysisForVideo(videoId);
+      if (selection) this.highlightSelection.set(highlight ?? null);
+    };
+    this.history.record(videoId, {
+      label,
+      undo: () => apply(() => this.restoreEditorRows(videoId, rename.previous), selection?.before),
+      redo: () => apply(() => this.saveSectionText(videoId, rename.id, rename.text, rename.category), selection?.after),
+    });
   }
 
   /** Save a mute section's edges. Throws when the save fails. */
@@ -2294,6 +2357,59 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
     document.addEventListener('mouseup', onMouseUp);
   }
 
+  /**
+   * A highlight drag just finished: save its range as a marker ("New marker",
+   * renamed by double-clicking it in the side panel, or with M). The highlight
+   * stays on it, so the highlight's own tools (mute, export, a chapter) still
+   * work on the range. One undo step: undo removes the marker and puts back the
+   * highlight from before the drag.
+   */
+  private async addMarkerFromDrag(range: TimelineSelection, before: TimelineSelection | null): Promise<void> {
+    const videoId = this.videoId();
+    if (!videoId) return;
+    try {
+      const id = await this.postMarker(videoId, range.startTime, range.endTime, DRAG_MARKER_TEXT, DRAG_MARKER_CATEGORY);
+      await this.loadAnalysisForVideo(videoId);
+      this.dragMarker = { videoId, id, range };
+      const made = this.sections().find(s => s.id === id);
+      if (made) this.editorState.update(state => ({ ...state, selectedSection: made }));
+      this.recordRows(videoId, 'Add marker', 'added', { ids: { customMarkers: [id] } }, { before, after: range });
+    } catch (error) {
+      // The highlight is still there; M saves it the old way.
+      this.recordSelection('Highlight', before);
+      this.showEditorError("Marker didn't save — the highlight is still there, press M to try again", error);
+    }
+  }
+
+  /** The marker the latest drag made, when the range given is still exactly its range (and it still exists). */
+  private liveDragMarker(startTime: number | undefined, endTime: number | undefined): { id: string } | null {
+    const made = this.dragMarker;
+    if (!made || made.videoId !== this.videoId() || startTime === undefined || endTime === undefined) return null;
+    if (!sameSelection(made.range, { startTime, endTime })) return null;
+    return this.sections().some(s => s.id === made.id) ? made : null;
+  }
+
+  /**
+   * The side panel renamed a section or marker (double-click its text). Shown
+   * at once, saved, and undoable.
+   */
+  async onSectionTextChange({ id, text }: { id: string; text: string }): Promise<void> {
+    const videoId = this.videoId();
+    if (!videoId) return;
+    this.sections.update(list => list.map(s => s.id === id ? { ...s, description: text } : s));
+    const selected = this.editorState().selectedSection;
+    if (selected?.id === id) {
+      this.editorState.update(state => ({ ...state, selectedSection: { ...selected, description: text } }));
+    }
+    try {
+      const previous = await this.saveSectionText(videoId, id, text);
+      this.recordRename(videoId, 'Rename marker', { id, text, previous });
+    } catch (error) {
+      this.showEditorError("Rename didn't save — reverting", error);
+      await this.loadAnalysisForVideo(videoId);
+    }
+  }
+
   // Add a marker to the current selection or current time
   addMarker() {
     const selection = this.highlightSelection();
@@ -2341,29 +2457,30 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   async onMarkerSave(marker: Partial<CustomMarker>) {
     this.showMarkerDialog.set(false);
     const selectionBefore = this.highlightSelection();
+    const videoId = marker.videoId!;
+    const text = marker.message ?? '';
+    const category = marker.category || 'marker';
 
     try {
-      const result = await firstValueFrom(
-        this.http.post<any>(`${this.API_BASE}/database/analysis-sections`, {
-          videoId: marker.videoId,
-          startSeconds: marker.startTime,
-          endSeconds: marker.endTime || marker.startTime,
-          title: marker.message,
-          description: marker.message,
-          category: marker.category || 'marker'
-        })
-      );
-
-      if (result.success) {
-        // Refresh sections to include new marker
-        await this.loadAnalysisForVideo(marker.videoId!);
-        // Clear selection after adding marker
+      // M on the highlight a drag just saved names that marker rather than
+      // stacking a second one on the same range.
+      const dragged = this.liveDragMarker(marker.startTime, marker.endTime);
+      if (dragged) {
+        const previous = await this.saveSectionText(videoId, dragged.id, text, category);
+        await this.loadAnalysisForVideo(videoId);
         this.resetSelection();
-        this.recordRows(marker.videoId!, 'Add marker', 'added', { ids: { customMarkers: [result.sectionId] } },
+        this.recordRename(videoId, 'Name marker', { id: dragged.id, text, category, previous },
           { before: selectionBefore, after: null });
-      } else {
-        this.showEditorError("Marker didn't save — try again", result.error);
+        return;
       }
+
+      const id = await this.postMarker(videoId, marker.startTime!, marker.endTime || marker.startTime!, text, category);
+      // Refresh sections to include new marker
+      await this.loadAnalysisForVideo(videoId);
+      // Clear selection after adding marker
+      this.resetSelection();
+      this.recordRows(videoId, 'Add marker', 'added', { ids: { customMarkers: [id] } },
+        { before: selectionBefore, after: null });
     } catch (error) {
       this.showEditorError("Marker didn't save — try again", error);
     }
@@ -2867,8 +2984,18 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
 
   // Dragging state
   private isDraggingTimeline = false;
-  /** The highlight when a highlight drag began, for its undo step. */
-  private selectionGestureBefore: TimelineSelection | null = null;
+  /**
+   * The highlight-tool press in progress: the highlight before it (for undo),
+   * where the pointer went down, and whether it has moved far enough to be a
+   * drag (MIN_HIGHLIGHT_DRAG_PX) rather than a click.
+   */
+  private highlightGesture: { before: TimelineSelection | null; downX: number; dragged: boolean } | null = null;
+  /**
+   * The marker the latest highlight drag made, and the range it covers. While
+   * the highlight still covers exactly that range, M (or "Add Marker") names
+   * that marker instead of making a second one on top of it.
+   */
+  private dragMarker: { videoId: string; id: string; range: TimelineSelection } | null = null;
 
   // Timeline mouse down to start seeking or selection
   onTimelineMouseDown(event: MouseEvent) {
@@ -2878,7 +3005,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
       // Start selection for highlight tool
       const time = this.getTimeFromMousePosition(event);
       if (time !== null) {
-        this.selectionGestureBefore = this.highlightSelection();
+        this.highlightGesture = { before: this.highlightSelection(), downX: event.clientX, dragged: false };
         this.selectionStart.set(time);
         this.isSelecting.set(true);
         this.highlightSelection.set({ startTime: time, endTime: time });
@@ -2901,9 +3028,13 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   // Document mouse move while dragging
   private onDocumentMouseMove = (event: MouseEvent) => {
     if (this.isSelecting()) {
-      // Update selection for highlight tool
+      // Update selection for highlight tool, once the press is a drag
+      const gesture = this.highlightGesture;
+      if (gesture && !gesture.dragged && Math.abs(event.clientX - gesture.downX) >= MIN_HIGHLIGHT_DRAG_PX) {
+        gesture.dragged = true;
+      }
       const time = this.getTimeFromMousePositionDocument(event);
-      if (time !== null && this.selectionStart() !== null) {
+      if (gesture?.dragged && time !== null && this.selectionStart() !== null) {
         const startTime = Math.min(this.selectionStart()!, time);
         const endTime = Math.max(this.selectionStart()!, time);
         this.highlightSelection.set({ startTime, endTime });
@@ -2921,13 +3052,22 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   private onDocumentMouseUp = () => {
     if (this.isSelecting()) {
       this.isSelecting.set(false);
+      const gesture = this.highlightGesture;
+      this.highlightGesture = null;
+      const range = this.highlightSelection();
 
-      // If selection is too small, clear it
-      const selection = this.highlightSelection();
-      if (selection && Math.abs(selection.endTime - selection.startTime) < 0.1) {
+      if (gesture?.dragged && range && range.endTime > range.startTime) {
+        // A finished drag is saved as a marker straight away, so clicking
+        // elsewhere can't lose it.
+        void this.addMarkerFromDrag(range, gesture.before);
+      } else {
+        // A click, not a drag: seek there like the cursor tool. The old
+        // highlight goes, as a click elsewhere always did.
+        const time = this.selectionStart();
         this.highlightSelection.set(null);
+        this.recordSelection('Clear highlight', gesture?.before ?? null);
+        if (time !== null) this.seekTo(time);
       }
-      this.recordSelection(this.highlightSelection() ? 'Highlight' : 'Clear highlight', this.selectionGestureBefore);
     }
 
     this.isDraggingTimeline = false;

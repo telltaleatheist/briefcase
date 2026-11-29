@@ -97,6 +97,46 @@ export function restoreEditorRows(db: Database.Database, videoId: string, rows: 
   return restored;
 }
 
+/**
+ * Change what a section says: an AI section's description, or a custom
+ * marker's text (its title and description, which it is made with set to the
+ * same words), whichever table holds the id on this video. `category`, when
+ * given, is written too. Returns the row as it was, so undo can put it back
+ * exactly with `restoreEditorRows`. Throws when neither table has the id.
+ */
+export function updateSectionText(
+  db: Database.Database,
+  videoId: string,
+  sectionId: string,
+  text: string,
+  category?: string,
+): EditorRows {
+  let previous: EditorRows = {};
+  db.transaction(() => {
+    const ai = db
+      .prepare('SELECT * FROM analysis_sections WHERE id = ? AND video_id = ?')
+      .get(sectionId, videoId) as EditorRow | undefined;
+    if (ai) {
+      db.prepare('UPDATE analysis_sections SET description = ?, category = COALESCE(?, category) WHERE id = ?').run(
+        text,
+        category ?? null,
+        sectionId,
+      );
+      previous = { analysisSections: [ai] };
+      return;
+    }
+    const marker = db
+      .prepare('SELECT * FROM custom_markers WHERE id = ? AND video_id = ?')
+      .get(sectionId, videoId) as EditorRow | undefined;
+    if (!marker) throw new Error(`Section ${sectionId} not found`);
+    db.prepare(
+      'UPDATE custom_markers SET title = ?, description = ?, category = COALESCE(?, category) WHERE id = ?',
+    ).run(text, text, category ?? null, sectionId);
+    previous = { customMarkers: [marker] };
+  })();
+  return previous;
+}
+
 function parentsFirst(rows: EditorRow[]): EditorRow[] {
   const ids = new Set(rows.map((r) => r.id));
   const placed = new Set<string>();

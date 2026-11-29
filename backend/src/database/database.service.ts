@@ -7,7 +7,7 @@ import * as crypto from 'crypto';
 import { ThumbnailService } from './thumbnail.service';
 import { migrateAnalysisSectionsRanker } from './ranker-migration';
 import { migrateChaptersOutline } from './chapter-outline';
-import { removeEditorRows, restoreEditorRows, type EditorRowIds, type EditorRows } from './editor-rows';
+import { removeEditorRows, restoreEditorRows, updateSectionText, type EditorRowIds, type EditorRows } from './editor-rows';
 import { sweepOrphans } from './orphan-sweep';
 import { FilenameDateUtil } from '../common/utils/filename-date.util';
 import {
@@ -3087,6 +3087,16 @@ export class DatabaseService {
   }
 
   /**
+   * Rename a section or custom marker (and set its category, when given).
+   * Returns the row as it was, for undo. See editor-rows.ts.
+   */
+  updateSectionText(videoId: string, sectionId: string, text: string, category?: string): EditorRows {
+    const previous = updateSectionText(this.ensureInitialized(), videoId, sectionId, text, category);
+    this.saveDatabase();
+    return previous;
+  }
+
+  /**
    * Move a section's start/end — an AI section or a custom marker, whichever
    * table holds the id (GET /videos/:id/sections returns both, so the timeline
    * doesn't know which). Throws when neither does, so a stale id surfaces
@@ -3288,56 +3298,6 @@ export class DatabaseService {
     this.logger.log(`Deleted all custom markers for video ${videoId}`);
   }
 
-  /**
-   * Update a custom marker
-   */
-  updateCustomMarker(marker: {
-    id: string;
-    startSeconds?: number;
-    endSeconds?: number;
-    timestampText?: string;
-    title?: string;
-    description?: string;
-    category?: string;
-  }) {
-    const db = this.ensureInitialized();
-
-    const updates: string[] = [];
-    const values: any[] = [];
-
-    if (marker.startSeconds !== undefined) {
-      updates.push('start_seconds = ?');
-      values.push(marker.startSeconds);
-    }
-    if (marker.endSeconds !== undefined) {
-      updates.push('end_seconds = ?');
-      values.push(marker.endSeconds);
-    }
-    if (marker.timestampText !== undefined) {
-      updates.push('timestamp_text = ?');
-      values.push(marker.timestampText);
-    }
-    if (marker.title !== undefined) {
-      updates.push('title = ?');
-      values.push(marker.title);
-    }
-    if (marker.description !== undefined) {
-      updates.push('description = ?');
-      values.push(marker.description);
-    }
-    if (marker.category !== undefined) {
-      updates.push('category = ?');
-      values.push(marker.category);
-    }
-
-    if (updates.length === 0) return;
-
-    values.push(marker.id);
-    const sql = `UPDATE custom_markers SET ${updates.join(', ')} WHERE id = ?`;
-    db.prepare(sql).run(...values);
-    this.saveDatabase();
-    this.logger.log(`Updated custom marker ${marker.id}`);
-  }
 
   // ==================== MUTE SECTIONS ====================
 

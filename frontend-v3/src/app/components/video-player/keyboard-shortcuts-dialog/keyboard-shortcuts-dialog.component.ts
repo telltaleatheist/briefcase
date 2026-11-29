@@ -231,7 +231,7 @@ export class KeyboardShortcutsDialogComponent {
       title: 'Tools',
       shortcuts: [
         { keys: ['A'], description: 'Cursor tool (seek)' },
-        { keys: ['R'], description: 'Range/highlight tool' },
+        { keys: ['R'], description: 'Range tool: drag a range to add a marker' },
         { keys: ['M'], description: 'Add marker at playhead' },
         { keys: ['Shift', 'M'], description: 'Add marker for selection' },
       ]

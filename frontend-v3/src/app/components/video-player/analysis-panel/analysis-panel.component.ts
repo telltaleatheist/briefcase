@@ -71,6 +71,8 @@ export class AnalysisPanelComponent implements OnChanges {
   @Input() flagFilterCounts: Record<FlagFilter, number> = { confirmed: 0, all: 0 };
   @Output() sectionClick = new EventEmitter<TimelineSection>();
   @Output() sectionDelete = new EventEmitter<string>(); // section id
+  /** A section's or marker's text was edited in place (double-click it). */
+  @Output() sectionTextChange = new EventEmitter<{ id: string; text: string }>();
   @Output() chapterClick = new EventEmitter<TimelineChapter>();
   @Output() chapterDelete = new EventEmitter<string>(); // chapter id
   /**
@@ -492,6 +494,44 @@ export class AnalysisPanelComponent implements OnChanges {
 
   onSectionDelete(section: TimelineSection): void {
     this.sectionDelete.emit(section.id);
+  }
+
+  // ---- renaming in place -------------------------------------------------
+  /** The row whose text is being edited, or null. */
+  readonly editingSectionId = signal<string | null>(null);
+
+  /** Double-click a row's text: edit it right there, focused and selected. */
+  startSectionEdit(section: TimelineSection, event: MouseEvent): void {
+    event.stopPropagation();
+    this.editingSectionId.set(section.id);
+    setTimeout(() => {
+      const input = this.host.nativeElement.querySelector('.section-text-input') as HTMLTextAreaElement | null;
+      input?.focus();
+      input?.select();
+    });
+  }
+
+  /** Enter saves (Shift+Enter is a new line), Escape puts the text back. */
+  onSectionTextKeydown(section: TimelineSection, event: KeyboardEvent): void {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      this.commitSectionText(section, (event.target as HTMLTextAreaElement).value);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      this.editingSectionId.set(null);
+    }
+  }
+
+  /**
+   * Leave the edit, saving the text when it changed. Enter and the blur that
+   * follows both land here; only the first one counts. Empty text keeps the old.
+   */
+  commitSectionText(section: TimelineSection, value: string): void {
+    if (this.editingSectionId() !== section.id) return;
+    this.editingSectionId.set(null);
+    const text = value.trim();
+    if (text && text !== section.description) this.sectionTextChange.emit({ id: section.id, text });
   }
 
   formatTime(seconds: number): string {

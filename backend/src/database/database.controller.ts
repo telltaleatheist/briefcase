@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Put, Delete, Patch, Logger, Body, Query, Param, Res, Req, HttpException, HttpStatus, NotFoundException, UploadedFiles, UseInterceptors } from '@nestjs/common';
+import { Controller, Get, Post, Delete, Patch, Logger, Body, Query, Param, Res, Req, HttpException, HttpStatus, NotFoundException, UploadedFiles, UseInterceptors } from '@nestjs/common';
 import type { EditorRowIds, EditorRows } from './editor-rows';
 import { ModuleRef } from '@nestjs/core';
 import { Response, Request } from 'express';
@@ -912,57 +912,27 @@ export class DatabaseController {
   }
 
   /**
-   * PUT /api/database/markers/:markerId
-   * Update a custom marker
+   * PATCH /api/database/videos/:videoId/sections/:sectionId/text
+   * Rename a section or custom marker — the side panel's double-click edit,
+   * and M on a highlight that already made a marker. Body: `{ text, category? }`.
+   * Returns the row as it was (`previous`, editor-rows shape) for undo, which
+   * puts it back through /editor-rows/restore.
    */
-  @Put('markers/:markerId')
-  async updateMarker(
-    @Param('markerId') markerId: string,
-    @Body() body: {
-      startSeconds?: number;
-      endSeconds?: number;
-      title?: string;
-      description?: string;
-      category?: string;
-    }
+  @Patch('videos/:videoId/sections/:sectionId/text')
+  updateSectionText(
+    @Param('videoId') videoId: string,
+    @Param('sectionId') sectionId: string,
+    @Body() body: { text: string; category?: string }
   ) {
+    const text = typeof body?.text === 'string' ? body.text.trim() : '';
+    if (!text) return { success: false, error: 'text must be a non-empty string' };
+    const category = typeof body?.category === 'string' && body.category.trim() ? body.category.trim() : undefined;
     try {
-      // Format timestamp text if times changed
-      let timestampText: string | undefined;
-      if (body.startSeconds !== undefined || body.endSeconds !== undefined) {
-        const formatTimestamp = (seconds: number): string => {
-          const mins = Math.floor(seconds / 60);
-          const secs = Math.floor(seconds % 60);
-          return `${mins}:${secs.toString().padStart(2, '0')}`;
-        };
-
-        if (body.startSeconds !== undefined && body.endSeconds !== undefined) {
-          timestampText = `${formatTimestamp(body.startSeconds)} - ${formatTimestamp(body.endSeconds)}`;
-        }
-      }
-
-      this.databaseService.updateCustomMarker({
-        id: markerId,
-        startSeconds: body.startSeconds,
-        endSeconds: body.endSeconds,
-        timestampText,
-        title: body.title,
-        description: body.description,
-        category: body.category
-      });
-
-      this.logger.log(`Updated marker ${markerId}`);
-
-      return {
-        success: true,
-        message: 'Marker updated successfully'
-      };
+      const previous = this.databaseService.updateSectionText(videoId, sectionId, text, category);
+      return { success: true, previous };
     } catch (error: any) {
-      this.logger.error(`Failed to update marker ${markerId}:`, error);
-      return {
-        success: false,
-        error: error.message || 'Failed to update marker'
-      };
+      this.logger.error(`Failed to rename section ${sectionId} on video ${videoId}: ${error?.message}`);
+      return { success: false, error: error?.message || 'Failed to rename section' };
     }
   }
 
