@@ -1,6 +1,8 @@
 import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { of } from 'rxjs';
 import type { TranscriptionSegment } from '../../../models/video-info.model';
+import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { LibraryService } from '../../../services/library.service';
 import { AnalysisPanelComponent } from './analysis-panel.component';
 
@@ -20,7 +22,7 @@ describe('AnalysisPanelComponent: transcript search', () => {
   beforeEach(() => {
     localStorage.removeItem('briefcase-transcript-expanded-search');
     meaning = jasmine.createSpy('transcriptMeaning').and.returnValue(of({ hits: [{ first: 3, last: 3, start: 15, score: 0.7 }], chunks: 4, embeddedNow: false }));
-    TestBed.configureTestingModule({ imports: [AnalysisPanelComponent], providers: [{ provide: LibraryService, useValue: { transcriptMeaning: meaning } }] });
+    TestBed.configureTestingModule({ imports: [AnalysisPanelComponent], providers: [provideHttpClient(), provideHttpClientTesting(), { provide: LibraryService, useValue: { transcriptMeaning: meaning } }] });
     fixture = TestBed.createComponent(AnalysisPanelComponent);
     panel = fixture.componentInstance;
     panel.videoId = 'v1';

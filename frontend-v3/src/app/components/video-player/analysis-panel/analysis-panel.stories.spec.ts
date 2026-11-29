@@ -1,5 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import type { TimelineChapter } from '../../../models/video-editor.model';
+import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { LibraryService } from '../../../services/library.service';
 import { AnalysisPanelComponent } from './analysis-panel.component';
 
@@ -21,7 +23,7 @@ describe('AnalysisPanelComponent: stories accordion', () => {
   let panel: AnalysisPanelComponent;
 
   beforeEach(() => {
-    TestBed.configureTestingModule({ imports: [AnalysisPanelComponent], providers: [{ provide: LibraryService, useValue: {} }] });
+    TestBed.configureTestingModule({ imports: [AnalysisPanelComponent], providers: [provideHttpClient(), provideHttpClientTesting(), { provide: LibraryService, useValue: {} }] });
     fixture = TestBed.createComponent(AnalysisPanelComponent);
     panel = fixture.componentInstance;
     panel.chapters = OUTLINE;
