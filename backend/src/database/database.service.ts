@@ -9,6 +9,7 @@ import { migrateAnalysisSectionsRanker } from './ranker-migration';
 import { migrateChaptersOutline } from './chapter-outline';
 import { removeEditorRows, restoreEditorRows, updateSectionText, type EditorRowIds, type EditorRows } from './editor-rows';
 import { sweepOrphans } from './orphan-sweep';
+import { readCutRoom, writeCutRoom, type StoredCutRoom } from './cut-room';
 import { FilenameDateUtil } from '../common/utils/filename-date.util';
 import {
   ensureMomentSchema,
@@ -2092,6 +2093,32 @@ export class DatabaseService {
         `Check that the library volume is mounted and writable, then reopen the library.`,
       );
     }
+
+    // Migration 34: cut_rooms, each video's Cut Room in Scout (its timeline
+    // order, trims, stories, names and joins) as one JSON document, read and
+    // written whole (database/cut-room.ts). Runs on a new library too: this
+    // is where the table is made. It goes with its video by cascade.
+    try {
+      const exists = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'cut_rooms'").get();
+      if (!exists) {
+        db.exec(`
+          CREATE TABLE cut_rooms (
+            video_id TEXT PRIMARY KEY,
+            state TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY (video_id) REFERENCES videos(id) ON DELETE CASCADE
+          );
+        `);
+        this.saveDatabase();
+        this.logger.log('Migration complete: cut_rooms table created');
+      }
+    } catch (migrationError: any) {
+      throw new Error(
+        `Library database migration failed: ${migrationError?.message || 'Unknown error'}. ` +
+        `Loading was aborted because continuing with an out-of-date schema would corrupt data. ` +
+        `Check that the library volume is mounted and writable, then reopen the library.`,
+      );
+    }
   }
 
   /**
@@ -3326,6 +3353,21 @@ export class DatabaseService {
 
     this.saveDatabase();
     this.logger.log(`Inserted mute section ${section.id} for video ${section.videoId}`);
+  }
+
+  /** The video's Cut Room in the open library, or null when it has none (database/cut-room.ts). */
+  getCutRoom(videoId: string): StoredCutRoom | null {
+    return readCutRoom(this.ensureInitialized(), videoId);
+  }
+
+  /**
+   * Store a video's Cut Room in the library whose database is at `dbPath`,
+   * whichever library is open now (withDatabaseAt): a save made after a
+   * library switch still lands in the library the Cut Room came from.
+   * Returns the time it was stored. Throws when it can't be.
+   */
+  saveCutRoomAt(dbPath: string, videoId: string, state: unknown): string {
+    return this.withDatabaseAt(dbPath, (db) => writeCutRoom(db, videoId, state));
   }
 
   /**

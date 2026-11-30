@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Delete, Patch, Logger, Body, Query, Param, Res, Req, HttpException, HttpStatus, NotFoundException, UploadedFiles, UseInterceptors } from '@nestjs/common';
+import { Controller, Get, Post, Put, Delete, Patch, Logger, Body, Query, Param, Res, Req, HttpException, HttpStatus, NotFoundException, UploadedFiles, UseInterceptors } from '@nestjs/common';
 import type { EditorRowIds, EditorRows } from './editor-rows';
 import { ModuleRef } from '@nestjs/core';
 import { Response, Request } from 'express';
@@ -21,6 +21,7 @@ import { ThumbnailService } from './thumbnail.service';
 import { WaveformService } from './waveform.service';
 import { FilenameDateUtil } from '../common/utils/filename-date.util';
 import { sectionScoringFields } from './analysis-section-copy';
+import { cutRoomStateError } from './cut-room';
 
 /**
  * DatabaseController - REST API endpoints for database operations
@@ -873,6 +874,51 @@ export class DatabaseController {
     } catch (error: any) {
       this.logger.error(`Failed to restore editor rows on video ${videoId}: ${error?.message}`);
       return { success: false, error: error?.message || 'Failed to restore' };
+    }
+  }
+
+  /**
+   * GET /api/database/videos/:videoId/cut-room
+   * The video's Cut Room in the open library (`state` null when it has none),
+   * with that library's id: the Cut Room's saves name it, so they land there.
+   */
+  @Get('videos/:videoId/cut-room')
+  getCutRoom(@Param('videoId') videoId: string) {
+    const library = this.libraryManagerService.getActiveLibrary();
+    if (!library) {
+      throw new HttpException({ success: false, error: 'No library is open' }, HttpStatus.CONFLICT);
+    }
+    try {
+      const stored = this.databaseService.getCutRoom(videoId);
+      return { success: true, libraryId: library.id, state: stored?.state ?? null, updatedAt: stored?.updatedAt ?? null };
+    } catch (error: any) {
+      this.logger.error(`Failed to read the Cut Room of video ${videoId}: ${error?.message}`);
+      throw new HttpException({ success: false, error: error?.message || 'Failed to read the Cut Room' }, HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  /**
+   * PUT /api/database/videos/:videoId/cut-room
+   * Body `{ libraryId, state }`: store the video's Cut Room (an empty timeline
+   * removes it) in the library it was loaded from, which need not be the one
+   * open now (database/cut-room.ts).
+   */
+  @Put('videos/:videoId/cut-room')
+  saveCutRoom(@Param('videoId') videoId: string, @Body() body: { libraryId?: string; state?: unknown }) {
+    const library = this.libraryManagerService.getAllLibraries().find((lib) => lib.id === body?.libraryId);
+    if (!library) {
+      throw new HttpException({ success: false, error: `Unknown library: ${body?.libraryId ?? '(none)'}` }, HttpStatus.NOT_FOUND);
+    }
+    const invalid = cutRoomStateError(body?.state);
+    if (invalid) {
+      throw new HttpException({ success: false, error: invalid }, HttpStatus.BAD_REQUEST);
+    }
+    try {
+      const updatedAt = this.databaseService.saveCutRoomAt(library.databasePath, videoId, body.state);
+      return { success: true, updatedAt };
+    } catch (error: any) {
+      this.logger.error(`Failed to save the Cut Room of video ${videoId} in library ${library.id}: ${error?.message}`);
+      throw new HttpException({ success: false, error: error?.message || 'Failed to save the Cut Room' }, HttpStatus.INTERNAL_SERVER_ERROR);
     }
   }
 
@@ -2590,6 +2636,7 @@ export class DatabaseController {
           const muteSections = this.databaseService.getMuteSections(videoId);
           const chapters = this.databaseService.getChapters(videoId);
           const relationships = this.databaseService.getRelatedMedia(videoId);
+          const cutRoom = this.databaseService.getCutRoom(videoId);
 
           // Store for undo
           this.undoStack.push({
@@ -2605,6 +2652,7 @@ export class DatabaseController {
               muteSections,
               chapters,
               relationships,
+              cutRoom,
             },
             timestamp: new Date(),
             description: `Deleted: ${video.filename}`,
@@ -2685,7 +2733,7 @@ export class DatabaseController {
 
     try {
       if (entry.type === 'video') {
-        const { video, transcript, tags, analysis, aiSections, customMarkers, muteSections, chapters, relationships } = entry.data;
+        const { video, transcript, tags, analysis, aiSections, customMarkers, muteSections, chapters, relationships, cutRoom } = entry.data;
 
         // Re-insert the video with only supported fields
         this.databaseService.insertVideo({
@@ -2863,6 +2911,12 @@ export class DatabaseController {
               // Ignore relationship errors (other endpoint may be gone)
             }
           }
+        }
+
+        // Re-insert the Cut Room (its clips name the markers and sections put back above)
+        const openDbPath = this.databaseService.getCurrentDbPath();
+        if (cutRoom && openDbPath) {
+          this.databaseService.saveCutRoomAt(openDbPath, video.id, cutRoom.state);
         }
 
         this.databaseService.saveDatabaseToDisk();
