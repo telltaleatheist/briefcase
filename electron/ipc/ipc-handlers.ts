@@ -545,6 +545,19 @@ function setupWindowHandlers(): void {
     mainWindow.webContents.send('navigate-to-queue');
     return { success: true };
   });
+
+  // Scout's Library button (from a popout editor): bring the main window to the front
+  ipcMain.handle('show-library', async () => {
+    const mainWindow = windowServiceRef.getMainWindow();
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      log.warn('show-library requested but the main window is unavailable');
+      return { success: false, error: 'Main window is not available' };
+    }
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    return { success: true };
+  });
 }
 
 /**

@@ -54,6 +54,8 @@ interface ElectronAPI {
   createGroupWithTab: (tabData: any) => Promise<number>;
   consolidateGroups: () => Promise<{ success: boolean }>;
   navigateToQueue: () => Promise<{ success: boolean }>;
+  /** Bring the main window (the Library) to the front, from Scout's own window. */
+  showLibrary: () => Promise<{ success: boolean; error?: string }>;
   // Web capture
   captureWebPage: (options: { url: string; savePath: string; timeout?: number }) => Promise<{
     success: boolean;
@@ -126,6 +128,7 @@ contextBridge.exposeInMainWorld('electron', {
   createGroupWithTab: (tabData: any) => ipcRenderer.invoke('create-group-with-tab', tabData),
   consolidateGroups: () => ipcRenderer.invoke('consolidate-groups'),
   navigateToQueue: () => ipcRenderer.invoke('navigate-to-queue'),
+  showLibrary: () => ipcRenderer.invoke('show-library'),
   // Web capture
   captureWebPage: (options: { url: string; savePath: string; timeout?: number }) => ipcRenderer.invoke('capture-web-page', options),
   fetchFavicon: (domain: string, saveDir: string) => ipcRenderer.invoke('fetch-favicon', domain, saveDir)
