@@ -8,6 +8,9 @@
 // to end in play order with a gap between files, footage trimmed in past the analysis box hatched,
 // and the join control drawn at each seam inside a story.
 //
+// The look itself (palette, clip body, waveform envelope, ellipsis) is shared with Scout's main
+// timeline: components/fcp-look.
+//
 // All canvas drawing for the timeline. No Angular, no DOM refs beyond the canvas it is handed,
 // no component state — everything it draws comes from the TimelineScene it is given, and the
 // only outside call it makes is the peaks lookup it was constructed with.
@@ -15,26 +18,13 @@
 import { JoinKind } from '../cut-room-model';
 import { chooseTickStep, formatRulerLabel } from './editor-format';
 import { TimelineScene, SceneClip } from './timeline-scene';
+import { RULER_H, RIBBON_H, FILE_GAP_PX, JOIN_W, JOIN_H } from './timeline-metrics';
 import {
-  RULER_H, RIBBON_H, CLIP_INSET_Y, CLIP_RADIUS, CLIP_LABEL_H, FILE_GAP_PX, MIN_WAVEFORM_PX, JOIN_W, JOIN_H,
-} from './timeline-metrics';
-import { Peaks, PeaksSpan } from './waveform-cache';
-
-const ORANGE = '#ff6b35';
-
-/** `a` mixed toward `b` by t (0 = a, 1 = b), both #rrggbb. */
-export function mixHex(a: string, b: string, t: number): string {
-  const pa = parseHex(a), pb = parseHex(b);
-  const ch = (i: number) => Math.round(pa[i] + (pb[i] - pa[i]) * t).toString(16).padStart(2, '0');
-  return `#${ch(0)}${ch(1)}${ch(2)}`;
-}
-
-function parseHex(hex: string): [number, number, number] {
-  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());
-  if (!m) return [108, 117, 125]; // Scout's default category gray
-  const h = m[1].length === 3 ? m[1].split('').map(c => c + c).join('') : m[1];
-  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
-}
+  CLIP_INSET_Y, CLIP_RADIUS, CLIP_LABEL_H, MIN_WAVEFORM_PX, FCP_BG, FCP_LANE_BG, FCP_BAND_BG, FCP_LABEL, FCP_LABEL_FONT, FCP_ORANGE as ORANGE,
+  clipWave,
+} from '../../fcp-look/fcp-look';
+import { drawWaveEnvelope, ellipsize, fillClipBody, roundRectPath, strokeClipBorder } from '../../fcp-look/fcp-canvas';
+import { Peaks, PeaksSpan } from '../../fcp-look/waveform-cache';
 
 export class TimelineRenderer {
   constructor(
@@ -63,11 +53,11 @@ export class TimelineRenderer {
     const W = cssW, H = cssH;
     // App/timeline background.
     ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = '#1b1b1e';
+    ctx.fillStyle = FCP_BG;
     ctx.fillRect(0, 0, W, H);
 
     // The clip lane's background (gaps read as dark track), with a faint separator.
-    ctx.fillStyle = '#202024';
+    ctx.fillStyle = FCP_LANE_BG;
     ctx.fillRect(0, scene.laneTop, W, scene.laneHeight);
     ctx.strokeStyle = '#000';
     ctx.globalAlpha = 0.35;
@@ -115,17 +105,6 @@ export class TimelineRenderer {
     this.drawPlayhead(ctx, scene, W, H);
   }
 
-  private roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
-    const rr = Math.max(0, Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2));
-    ctx.beginPath();
-    ctx.moveTo(x + rr, y);
-    ctx.arcTo(x + w, y, x + w, y + h, rr);
-    ctx.arcTo(x + w, y + h, x, y + h, rr);
-    ctx.arcTo(x, y + h, x, y, rr);
-    ctx.arcTo(x, y, x + w, y, rr);
-    ctx.closePath();
-  }
-
   /**
    * One clip: its category colour, darkened, as the FCP clip body with the top highlight; the
    * label band along the top; the waveform of exactly the source it plays below that; hatching
@@ -136,17 +115,10 @@ export class TimelineRenderer {
     const top = scene.laneTop + CLIP_INSET_Y;
     const h = scene.laneHeight - 2 * CLIP_INSET_Y;
     const w = x1 - x0;
-    const body = mixHex(clip.color, '#1b1b1e', 0.42);
 
     ctx.save();
     if (clip.lifted) ctx.globalAlpha = 0.35;
-    this.roundRectPath(ctx, x0, top, w, h, CLIP_RADIUS);
-    ctx.fillStyle = body;
-    ctx.fill();
-    ctx.clip();
-    // Subtle top highlight.
-    ctx.fillStyle = 'rgba(255,255,255,0.10)';
-    ctx.fillRect(x0, top, w, Math.min(10, h / 2));
+    fillClipBody(ctx, x0, top, w, h, clip.color);
     // The label band.
     ctx.fillStyle = 'rgba(0,0,0,0.22)';
     ctx.fillRect(x0, top, w, CLIP_LABEL_H);
@@ -159,24 +131,15 @@ export class TimelineRenderer {
     if (addedOut > 0) this.drawHatch(ctx, Math.max(x0, x1 - addedOut * pps), top, Math.min(w, addedOut * pps), h);
 
     // Waveform inside the clip, under the label band, clipped to its rounded rect.
-    this.drawWaveInside(ctx, clip, x0, x1, top + CLIP_LABEL_H, h - CLIP_LABEL_H, W, mixHex(clip.color, '#ffffff', 0.45));
+    this.drawWaveInside(ctx, clip, x0, x1, top + CLIP_LABEL_H, h - CLIP_LABEL_H, W, clipWave(clip.color));
     ctx.restore();
 
     ctx.save();
     if (clip.lifted) ctx.globalAlpha = 0.35;
-    if (clip.selected) {
-      this.roundRectPath(ctx, x0 + 1, top + 1, w - 2, h - 2, CLIP_RADIUS);
-      ctx.strokeStyle = ORANGE;
-      ctx.lineWidth = 2;
-    } else {
-      this.roundRectPath(ctx, x0 + 0.5, top + 0.5, w - 1, h - 1, CLIP_RADIUS);
-      ctx.strokeStyle = mixHex(clip.color, '#000000', 0.2);
-      ctx.lineWidth = 1;
-    }
-    ctx.stroke();
+    strokeClipBorder(ctx, x0, top, w, h, clip.color, clip.selected);
     ctx.restore();
 
-    this.drawClipLabel(ctx, clip.label, x0, top, w, h, '#f4f4f6', clip.lifted);
+    this.drawClipLabel(ctx, clip.label, x0, top, w, h, FCP_LABEL, clip.lifted);
 
     // The side being trimmed (or under the pointer): a lit bar on that edge.
     const edge = scene.activeEdge;
@@ -214,10 +177,10 @@ export class TimelineRenderer {
                         x0: number, top: number, w: number, h: number, color: string, faint: boolean): void {
     if (w < 22 || !label) return;
     ctx.save();
-    this.roundRectPath(ctx, x0, top, w, h, CLIP_RADIUS);
+    roundRectPath(ctx, x0, top, w, h, CLIP_RADIUS);
     ctx.clip();
     ctx.fillStyle = color;
-    ctx.font = '11px -apple-system, "Segoe UI", sans-serif';
+    ctx.font = FCP_LABEL_FONT;
     ctx.textBaseline = 'alphabetic';
     ctx.globalAlpha = faint ? 0.4 : 0.95;
     const lx = Math.max(x0, 0) + 6;
@@ -232,52 +195,10 @@ export class TimelineRenderer {
    */
   private drawWaveInside(ctx: CanvasRenderingContext2D, clip: SceneClip,
                          x0: number, x1: number, top: number, h: number, W: number, color: string): void {
-    const mid = top + h / 2;
-    const amp = (h / 2) * 0.82;
-    const drawX0 = Math.max(0, Math.floor(x0));
-    const drawX1 = Math.min(W, Math.ceil(x1));
-    const onScreenW = x1 - x0;
-
     // Too narrow for a visible waveform: plain fill only.
-    if (onScreenW < MIN_WAVEFORM_PX) return;
-
-    const peaks = this.peaks({ in: clip.in, out: clip.out }, onScreenW);
-    if (!peaks) {
-      // Placeholder: a thin center line so the clip doesn't look empty.
-      ctx.strokeStyle = color;
-      ctx.globalAlpha = 0.4;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(drawX0, mid + 0.5);
-      ctx.lineTo(drawX1, mid + 0.5);
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-      return;
-    }
-
-    const n = peaks.min.length;
-    if (n === 0) return;
-    ctx.fillStyle = color;
-    ctx.globalAlpha = clip.lifted ? 0.3 : 0.9;
-    ctx.beginPath();
-    let started = false;
-    for (let x = drawX0; x <= drawX1; x++) {
-      const frac = (x - x0) / onScreenW;
-      if (frac < 0 || frac >= 1) continue;
-      const bi = Math.min(n - 1, Math.max(0, Math.floor(frac * n)));
-      const yTop = mid - peaks.max[bi] * amp;
-      if (!started) { ctx.moveTo(x + 0.5, yTop); started = true; }
-      else ctx.lineTo(x + 0.5, yTop);
-    }
-    for (let x = drawX1; x >= drawX0; x--) {
-      const frac = (x - x0) / onScreenW;
-      if (frac < 0 || frac >= 1) continue;
-      const bi = Math.min(n - 1, Math.max(0, Math.floor(frac * n)));
-      const yBot = mid - peaks.min[bi] * amp;
-      ctx.lineTo(x + 0.5, yBot);
-    }
-    if (started) { ctx.closePath(); ctx.fill(); }
-    ctx.globalAlpha = 1;
+    if (x1 - x0 < MIN_WAVEFORM_PX) return;
+    const peaks = this.peaks({ in: clip.in, out: clip.out }, x1 - x0);
+    drawWaveEnvelope(ctx, peaks, x0, x1, top, h, W, color, clip.lifted ? 0.3 : 0.9);
   }
 
   /**
@@ -290,7 +211,7 @@ export class TimelineRenderer {
     const y = scene.laneTop + scene.laneHeight / 2 - JOIN_H / 2 + CLIP_LABEL_H / 2;
     const x0 = x - JOIN_W / 2;
     ctx.save();
-    this.roundRectPath(ctx, x0, y, JOIN_W, JOIN_H, 4);
+    roundRectPath(ctx, x0, y, JOIN_W, JOIN_H, 4);
     if (kind === 'fade') {
       const g = ctx.createLinearGradient(0, y, 0, y + JOIN_H);
       g.addColorStop(0, fromColor);
@@ -366,7 +287,7 @@ export class TimelineRenderer {
     const top = RULER_H;
     const h = RIBBON_H;
     // Band background + bottom hairline separating it from the tracks.
-    ctx.fillStyle = '#161618';
+    ctx.fillStyle = FCP_BAND_BG;
     ctx.fillRect(0, top, W, h);
     ctx.strokeStyle = '#000';
     ctx.globalAlpha = 0.5;
@@ -389,7 +310,7 @@ export class TimelineRenderer {
       const bw = bx1 - bx0;
       if (bw <= 0.5) continue;                     // collapsed at this zoom
       ctx.save();
-      this.roundRectPath(ctx, bx0, by, bw, bh, 3);
+      roundRectPath(ctx, bx0, by, bw, bh, 3);
       const filled = !!s.storyId;
       if (filled) {
         ctx.fillStyle = ORANGE;
@@ -452,18 +373,4 @@ export class TimelineRenderer {
     ctx.fill();
     ctx.restore();
   }
-}
-
-/** `text` cut to fit `maxW` px in the context's font, with an ellipsis when it was cut. */
-export function ellipsize(ctx: CanvasRenderingContext2D, text: string, maxW: number): string {
-  if (maxW <= 0) return '';
-  if (ctx.measureText(text).width <= maxW) return text;
-  const dots = '…';
-  let lo = 0, hi = text.length;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if (ctx.measureText(text.slice(0, mid).trimEnd() + dots).width <= maxW) lo = mid;
-    else hi = mid - 1;
-  }
-  return lo > 0 ? text.slice(0, lo).trimEnd() + dots : '';
 }

@@ -10,10 +10,9 @@ import {
 } from '../cut-room-model';
 import { TimelineRenderer } from './timeline-renderer';
 import { SceneRibbon, TimelineScene } from './timeline-scene';
-import { WaveformCache } from './waveform-cache';
-import {
-  RULER_H, RIBBON_H, LANE_PAD_TOP, CLIP_TRACK_H, CLIP_INSET_Y, CLIP_LABEL_H, EDGE_GRAB_PX, JOIN_W, JOIN_H, ZOOM_MAX,
-} from './timeline-metrics';
+import { WaveformCache } from '../../fcp-look/waveform-cache';
+import { RULER_H, RIBBON_H, LANE_PAD_TOP, CLIP_TRACK_H, EDGE_GRAB_PX, JOIN_W, JOIN_H, ZOOM_MAX } from './timeline-metrics';
+import { CLIP_INSET_Y, CLIP_LABEL_H } from '../../fcp-look/fcp-look';
 import { isMultiPick } from './editor-math';
 
 /** An edit from the timeline. `label` null: live (a trim in progress), not an undo step yet. */

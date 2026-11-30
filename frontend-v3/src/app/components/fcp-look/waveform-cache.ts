@@ -6,8 +6,11 @@
 // waveform.service.ts, loaded by Scout for its own timeline), so a clip's peaks are that array
 // sliced to the clip's in/out and bucketed here. Nothing is extracted twice, and there is no
 // queue: slicing is synchronous.
+//
+// Shared by the Cut Room (a cached slice per clip) and Scout's main waveform (a slice of whatever
+// stretch of the video is in view, rebuilt as the view scrolls, so not cached).
 
-import { WaveformData } from '../../../models/video-editor.model';
+import { WaveformData } from '../../models/video-editor.model';
 
 /** A clip's waveform envelope, one value per bucket (-1..1 for min, 0..1 for max). */
 export interface Peaks { min: number[]; max: number[]; }
@@ -15,12 +18,17 @@ export interface Peaks { min: number[]; max: number[]; }
 /** The source span a clip shows: source seconds. */
 export interface PeaksSpan { in: number; out: number; }
 
-export class WaveformCache {
-  // Waveform bucketing: ~2 buckets per CSS px of the clip's on-screen width, capped.
-  private readonly BUCKETS_PER_PX = 2;
-  private readonly MAX_BUCKETS = 4000;
-  private readonly MIN_BUCKETS = 8;
+// Waveform bucketing: ~2 buckets per CSS px of the span's on-screen width, capped.
+const BUCKETS_PER_PX = 2;
+const MAX_BUCKETS = 4000;
+const MIN_BUCKETS = 8;
 
+/** How many peaks to take for a span drawn `onScreenW` px wide. */
+export function bucketCount(onScreenW: number): number {
+  return Math.min(MAX_BUCKETS, Math.max(MIN_BUCKETS, Math.round(onScreenW * BUCKETS_PER_PX)));
+}
+
+export class WaveformCache {
   private peaksCache = new Map<string, Peaks>();
   private data: WaveformData | null = null;
 
@@ -45,9 +53,7 @@ export class WaveformCache {
     // Quantize the bucket count to a power of two: continuous zooming then produces a
     // small bounded set of cache keys (~10 per clip) instead of a fresh slice for every
     // intermediate zoom level.
-    const desired = Math.min(this.MAX_BUCKETS,
-      Math.max(this.MIN_BUCKETS, Math.round(onScreenW * this.BUCKETS_PER_PX)));
-    const buckets = Math.min(this.MAX_BUCKETS, Math.pow(2, Math.ceil(Math.log2(desired))));
+    const buckets = Math.min(MAX_BUCKETS, Math.pow(2, Math.ceil(Math.log2(bucketCount(onScreenW)))));
     const key = this.peaksKey(span, buckets);
     const cached = this.peaksCache.get(key);
     if (cached) return cached;
