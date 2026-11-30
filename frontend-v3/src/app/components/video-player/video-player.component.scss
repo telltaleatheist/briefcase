@@ -163,26 +163,6 @@
   }
 }
 
-// ==================== RESIZE HANDLE ====================
-// The edge between the stage and the timeline: drag it to make the timeline taller.
-.resize-handle {
-  flex: 0 0 auto;
-  height: 5px;
-  margin: -2px 0;
-  position: relative;
-  z-index: 100;
-  cursor: ns-resize;
-  user-select: none;
-  background: transparent;
-  border-top: 1px solid var(--pane-edge);
-
-  &:hover,
-  &.dragging {
-    border-top-color: var(--accent);
-    background: var(--accent-faint);
-  }
-}
-
 // ==================== TIMELINE ====================
 .timeline-area {
   flex: 0 0 auto;
@@ -192,8 +172,7 @@
   overflow: visible;
   background: var(--surface-pane);
   color: var(--ink);
-  // Its least height is the [style.min-height.px] binding (the resize handle); its lanes grow it
-  // past that when they need the room.
+  border-top: 1px solid var(--pane-edge);
 }
 
 // The ruler and the tracks, stacked; the playhead over both

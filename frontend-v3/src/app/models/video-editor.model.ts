@@ -184,7 +184,6 @@ export interface EditorSettings {
   gridSize: number; // seconds
   autoSave: boolean;
   waveformColor: string;
-  timelineHeight: number;
   showThumbnails: boolean;
   audioMonitoring: boolean;
 }

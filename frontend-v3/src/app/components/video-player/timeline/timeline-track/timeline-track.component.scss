@@ -54,12 +54,12 @@
 .track-mute-header app-timeline-mute-layer { height: 24px; }
 .track-proposals-header app-timeline-proposals-layer { height: 22px; }
 
-// The waveform: the Cut Room's clip lane (its canvas paints the lane and the clip), taking
-// whatever height the lanes above leave.
+// The waveform: the Cut Room's clip lane (its canvas paints the lane and the clip), at Final
+// Cut's audio-waveform height. (Room for a filmstrip would make it taller.)
 .track-waveform-container {
   position: relative;
-  flex: 1 1 auto;
-  min-height: 44px;
+  flex: none;
+  height: var(--scout-waveform-h, 40px);
   box-sizing: border-box;
   overflow: hidden;
 

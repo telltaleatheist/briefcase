@@ -164,20 +164,11 @@
     }
     </div>
 
-    <!-- Resize handle: drag to make the timeline taller or shorter -->
-    @if (!isFullscreen()) {
-      <div
-        class="resize-handle"
-        [class.dragging]="isResizing()"
-        (mousedown)="onResizeStart($event)">
-      </div>
-    }
-
     <!-- Timeline Area - Normal Mode. Always in the Cut Room's charcoal, whatever the theme, as the
-         Cut Room's timeline is. At least the height it is dragged to; taller when its lanes need
-         more, so none is cut off. -->
+         Cut Room's timeline is. As tall as its lanes and a Final Cut-height waveform; the video
+         takes the rest. -->
     @if (!isFullscreen()) {
-      <div #timelineArea class="timeline-area" data-theme="dark" [style.min-height.px]="timelineHeight()">
+      <div class="timeline-area" data-theme="dark">
         <app-timeline-toolbar
           class="timeline-toolbar"
           [tool]="currentTool()"
