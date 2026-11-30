@@ -60,6 +60,8 @@ export const ICONS = {
   refresh: p('M13 8a5 5 0 1 1-1.5-3.6M13 2.8v3h-3'),
   check: p('M3.2 8.4 6.4 11.5 12.8 4.8'),
   more: p('M3.5 8h.01M8 8h.01M12.5 8h.01'),
+  /** Download: an arrow down onto a line (a link's download, the Download N button). */
+  download: p('M8 2.5v8M4.8 7.3 8 10.5l3.2-3.2M3 13.5h10'),
 
   // ── Media & content ──────────────────────────────────────────────────────
   film: p(rect(1.8, 2.5, 12.4, 11, 1.5), 'M5 2.5v11M11 2.5v11M1.8 6h3.2M1.8 10h3.2M11 6h3.2M11 10h3.2'),
@@ -71,6 +73,8 @@ export const ICONS = {
   aspect: p(rect(1.8, 3.5, 12.4, 9, 1.5), 'M4.5 6v4M11.5 6v4'),
   play: [{ d: 'M5 3.2v9.6L12.5 8z', fill: true }],
   pause: [{ d: 'M4.2 3h2.6v10H4.2zM9.2 3h2.6v10H9.2z', fill: true }],
+  /** Stop: a solid square (end a recording, cancel a running job). */
+  stop: [{ d: 'M4 4h8v8H4z', fill: true }],
   prev: p('M4 3.5v9M12 3.5 6 8l6 4.5z'),
   next: p('M12 3.5v9M4 3.5 10 8l-6 4.5z'),
   arrow: p('M4 2.5v10l3-2.6 1.8 3.8 1.8-.8-1.8-3.8H13z'),
