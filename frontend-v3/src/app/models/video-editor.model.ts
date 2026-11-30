@@ -59,6 +59,12 @@ export interface TimelineSection {
   description: string;
   color: string;
   /**
+   * Where the row is stored, as GET /videos/:id/sections reports it: 'ai' for the analysis's
+   * sections, 'user' for custom markers (made by hand, by dragging a highlight, or applied from
+   * Ask). Scout's timeline draws them in separate bands.
+   */
+  source: 'ai' | 'user';
+  /**
    * The flag verifier's answer for this passage and category — 'flag' when it
    * judged the speaker to be asserting the claim, 'skip' when it judged them to
    * be reporting, quoting, questioning or opposing it.

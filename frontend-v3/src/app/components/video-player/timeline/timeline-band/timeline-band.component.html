@@ -1,0 +1,31 @@
+@for (block of blocks; track block.section.id) {
+  <div
+    class="band-block"
+    [class.selected]="selectedSection?.id === block.section.id"
+    [class.ghosted]="block.ghosted"
+    [class.clipped-left]="block.clippedLeft"
+    [class.clipped-right]="block.clippedRight"
+    [style.left.%]="block.left"
+    [style.width.%]="block.width"
+    [style.top.px]="block.row * rowHeight + 1"
+    [style.height.px]="rowHeight - 2"
+    [style.background-color]="block.body"
+    [style.border-color]="block.border"
+    [title]="block.tooltip"
+    (click)="onSectionClick(block.section, $event)"
+    (mouseenter)="onSectionMouseEnter(block.section)"
+    (mouseleave)="onSectionMouseLeave()">
+    <span class="band-label">{{ block.label }}</span>
+    <!-- Drag an edge to stretch or shrink the section -->
+    @if (!block.clippedLeft) {
+      <div class="resize-handle left"
+           title="Drag to move the start"
+           (mousedown)="onResizeHandleMouseDown(block.section, 'left', $event)"></div>
+    }
+    @if (!block.clippedRight) {
+      <div class="resize-handle right"
+           title="Drag to move the end"
+           (mousedown)="onResizeHandleMouseDown(block.section, 'right', $event)"></div>
+    }
+  </div>
+}

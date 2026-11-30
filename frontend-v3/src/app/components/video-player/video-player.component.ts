@@ -45,7 +45,7 @@ import { TimelineRulerComponent } from './timeline/timeline-ruler/timeline-ruler
 import { TimelinePlayheadComponent } from './timeline/timeline-playhead/timeline-playhead.component';
 import { TimelineTrackComponent } from './timeline/timeline-track/timeline-track.component';
 import { MuteResizeEvent } from './timeline/timeline-mute-layer/timeline-mute-layer.component';
-import { SectionResizeEvent } from './timeline/timeline-sections-layer/timeline-sections-layer.component';
+import { SectionResizeEvent } from './timeline/timeline-band/timeline-band.component';
 import { EditorHistory, EditorRowIds, EditorRows, idsOfRows } from './editor-history';
 import { TimelineZoomBarComponent } from './timeline/timeline-zoom-bar/timeline-zoom-bar.component';
 import { TimelineWaveformComponent } from './timeline/timeline-waveform/timeline-waveform.component';
@@ -1721,6 +1721,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
       category: section.category || 'marker',
       description: section.description || section.title || '',
       color: CATEGORY_COLORS[section.category?.toLowerCase()] || CATEGORY_COLORS['default'],
+      source: section.source === 'user' ? 'user' : 'ai',
       // NULL on legacy rows, custom markers and discovery-path flags. The
       // filter reads NULL as "an accepted flag with no score", so those render
       // exactly as they always have — see models/flag-filter.ts.
@@ -1740,6 +1741,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
       category: section.category || 'unknown',
       description: section.description || section.content || '',
       color: CATEGORY_COLORS[section.category?.toLowerCase()] || CATEGORY_COLORS['default'],
+      source: section.source === 'user' ? 'user' : 'ai',
       // See processSectionsOnly: NULL means legacy/discovery and passes every
       // filter position.
       verdict: section.verdict ?? null,

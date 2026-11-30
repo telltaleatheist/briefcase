@@ -1,6 +1,7 @@
-import { Component, Input, Output, EventEmitter } from '@angular/core';
+import { Component, Input, Output, EventEmitter, OnChanges, SimpleChanges } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { TimelineSectionsLayerComponent, SectionResizeEvent } from '../timeline-sections-layer/timeline-sections-layer.component';
+import { TimelineBandComponent, SectionResizeEvent } from '../timeline-band/timeline-band.component';
+import { BandKind, splitBands } from '../timeline-bands';
 import { TimelineChaptersLayerComponent } from '../timeline-chapters-layer/timeline-chapters-layer.component';
 import { TimelineMuteLayerComponent, MuteResizeEvent } from '../timeline-mute-layer/timeline-mute-layer.component';
 import { TimelineWaveformComponent } from '../timeline-waveform/timeline-waveform.component';
@@ -15,7 +16,7 @@ import { TimelineSection, TimelineChapter, MuteSection, ZoomState, WaveformData,
   standalone: true,
   imports: [
     CommonModule,
-    TimelineSectionsLayerComponent,
+    TimelineBandComponent,
     TimelineChaptersLayerComponent,
     TimelineMuteLayerComponent,
     TimelineWaveformComponent,
@@ -24,7 +25,7 @@ import { TimelineSection, TimelineChapter, MuteSection, ZoomState, WaveformData,
   templateUrl: './timeline-track.component.html',
   styleUrls: ['./timeline-track.component.scss']
 })
-export class TimelineTrackComponent {
+export class TimelineTrackComponent implements OnChanges {
   @Input() sections: TimelineSection[] = [];
   @Input() chapters: TimelineChapter[] = [];
   /** Chapters that begin a story (id -> story title): a stories outline marks them. */
@@ -58,6 +59,19 @@ export class TimelineTrackComponent {
   @Output() muteSectionResizeStart = new EventEmitter<MuteResizeEvent>();
   @Output() selectionHandleStart = new EventEmitter<{ event: MouseEvent; handle: 'left' | 'right' }>();
   @Output() selectionDragStart = new EventEmitter<MouseEvent>();
+
+  /** The highlights band and the markers band, top to bottom. */
+  bands: Array<{ kind: BandKind; label: string; sections: TimelineSection[] }> = [];
+
+  ngOnChanges(changes: SimpleChanges): void {
+    if (changes['sections']) {
+      const split = splitBands(this.sections);
+      this.bands = [
+        { kind: 'highlights', label: 'Highlights', sections: split.highlights },
+        { kind: 'markers', label: 'Markers', sections: split.markers },
+      ];
+    }
+  }
 
   onSectionClick(section: TimelineSection) {
     this.sectionClick.emit(section);
@@ -98,10 +112,18 @@ export class TimelineTrackComponent {
   }
 
   /**
-   * Where the highlight is drawn: anchored to its video time, so scrolling or
-   * zooming moves the view past it rather than dragging it along. Null when it
-   * is out of view or has no length yet (a press that hasn't become a drag).
+   * The selected section's stretch on the waveform, in its colour. Null when nothing on the
+   * timeline is selected (a selection filtered off it included) or it is out of view.
    */
+  get selectedRange(): (VisibleSpan & { color: string }) | null {
+    const selected = this.selectedSection;
+    if (!selected) return null;
+    const section = this.sections.find(s => s.id === selected.id);
+    if (!section) return null;
+    const span = visibleSpan(section.startTime, section.endTime, this.duration, this.zoomState);
+    return span ? { ...span, color: section.color } : null;
+  }
+
   /** Each kept clip's outline, anchored to its video time like the highlight. */
   get keptOutlines(): Array<VisibleSpan & { id: string }> {
     const out: Array<VisibleSpan & { id: string }> = [];
@@ -112,6 +134,11 @@ export class TimelineTrackComponent {
     return out;
   }
 
+  /**
+   * Where the highlight is drawn: anchored to its video time, so scrolling or
+   * zooming moves the view past it rather than dragging it along. Null when it
+   * is out of view or has no length yet (a press that hasn't become a drag).
+   */
   get selectionSpan(): VisibleSpan | null {
     const selection = this.selection;
     if (!selection || selection.endTime <= selection.startTime) return null;

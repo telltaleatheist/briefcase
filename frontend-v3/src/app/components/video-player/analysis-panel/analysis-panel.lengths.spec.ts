@@ -7,9 +7,9 @@ import { AnalysisPanelComponent } from './analysis-panel.component';
 
 /** Scout's side panel: every row says how long it is, beside its range. */
 const SECTIONS: TimelineSection[] = [
-  { id: 'm1', startTime: 176, endTime: 299, category: 'marker', description: 'mine', color: '#3b82f6' },
-  { id: 's1', startTime: 3600.4, endTime: 3725.9, category: 'hate', description: 'from the analysis', color: '#dc2626' },
-  { id: 'p1', startTime: 60, endTime: 60, category: 'marker', description: 'a point', color: '#3b82f6' },
+  { id: 'm1', startTime: 176, endTime: 299, category: 'marker', description: 'mine', color: '#3b82f6', source: 'user' },
+  { id: 's1', startTime: 3600.4, endTime: 3725.9, category: 'hate', description: 'from the analysis', color: '#dc2626', source: 'ai' },
+  { id: 'p1', startTime: 60, endTime: 60, category: 'marker', description: 'a point', color: '#3b82f6', source: 'user' },
 ];
 const CHAPTERS: TimelineChapter[] = [
   { id: 'c1', videoId: 'v', sequence: 1, startTime: 0, endTime: 185, title: 'Opening', source: 'ai' },

@@ -7,8 +7,8 @@ import { AnalysisPanelComponent } from './analysis-panel.component';
 
 /** Scout's side panel: double-click a marker's text to rename it in place. */
 const SECTIONS: TimelineSection[] = [
-  { id: 'm1', startTime: 176, endTime: 299, category: 'marker', description: 'New marker', color: '#3b82f6' },
-  { id: 's1', startTime: 400, endTime: 420, category: 'hate', description: 'a passage', color: '#dc2626' },
+  { id: 'm1', startTime: 176, endTime: 299, category: 'marker', description: 'New marker', color: '#3b82f6', source: 'user' },
+  { id: 's1', startTime: 400, endTime: 420, category: 'hate', description: 'a passage', color: '#dc2626', source: 'ai' },
 ];
 
 describe('AnalysisPanelComponent: renaming a marker in place', () => {

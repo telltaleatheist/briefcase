@@ -72,6 +72,17 @@
   overflow: hidden;
 }
 
+// A band of highlights or of markers (TimelineBandComponent draws it, in the Cut Room's look,
+// and sets its own height from how many sub-rows its overlaps need)
+.track-band {
+  position: relative;
+  flex: 0 0 auto;
+  border: 1px solid var(--border-color);
+  border-top: none;
+  border-bottom: none;
+  overflow: hidden;
+}
+
 // Waveform container: the Cut Room's clip lane (its canvas paints the lane), taking whatever
 // height the rows above leave. Always the last row, so it carries the rounded bottom corners.
 .track-waveform-container {
@@ -90,17 +101,23 @@
     inset: 0;
   }
 
-  // Section blocks overlaid across the full height of the waveform
-  .sections-overlay {
+  // The selected section's stretch: a faint wash of its colour with its edges marked.
+  .selected-range {
     position: absolute;
-    inset: 0;
+    top: 0;
+    bottom: 0;
+    background: color-mix(in srgb, var(--range-color) 16%, transparent);
+    border-left: 1px solid var(--range-color);
+    border-right: 1px solid var(--range-color);
+    pointer-events: none;
     z-index: 5;
-    pointer-events: none; // Individual blocks re-enable their own pointer events
+
+    &.clipped-left { border-left: none; }
+    &.clipped-right { border-right: none; }
   }
 
-  // Selection overlay - positioned within waveform container
   // A clip kept for the Cut Room: an orange outline on its trimmed range,
-  // over the section blocks, never catching the mouse.
+  // over the waveform, never catching the mouse.
   .kept-outline {
     position: absolute;
     top: 1px;

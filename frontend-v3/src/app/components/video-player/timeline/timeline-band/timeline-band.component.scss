@@ -1,0 +1,109 @@
+// A band of Cut Room name bars (see TimelineBandComponent). Its height, background, text colour
+// and font come from the component (the shared FCP look), so they are not repeated here.
+:host {
+  display: block;
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  // The band's bottom hairline, as under the Cut Room's ribbon
+  box-shadow: inset 0 -1px rgba(0, 0, 0, 0.5);
+}
+
+// One section: the Cut Room clip's body in its colour, with the clip's top shine and 1px border
+// (fillClipBody / strokeClipBorder in fcp-canvas.ts), its text along it.
+.band-block {
+  position: absolute;
+  box-sizing: border-box;
+  min-width: 2px;
+  border: 1px solid;
+  border-radius: 4px; // CLIP_RADIUS
+  // The clip's top shine: rgba(255,255,255,0.10) over the top half of a block this short
+  background-image: linear-gradient(rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.1));
+  background-size: 100% 50%;
+  background-repeat: no-repeat;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  transition: filter 0.15s ease;
+
+  &:hover {
+    filter: brightness(1.2);
+    z-index: 5;
+  }
+
+  // Past the visible window on this side: it runs on off the band, so no edge there.
+  &.clipped-left {
+    border-left: none;
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+  }
+
+  &.clipped-right {
+    border-right: none;
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+
+  // Selected: the Cut Room's 2px orange edge.
+  &.selected {
+    box-shadow: inset 0 0 0 2px var(--primary-orange, #ff6b35);
+    z-index: 10;
+  }
+
+  // REJECTED by the verifier (only listed at the LOOSE filter position): kept
+  // clearly visible, since LOOSE exists to show these, with the dashed border
+  // carrying the distinction.
+  &.ghosted {
+    opacity: 0.8;
+    border-style: dashed;
+
+    &:hover {
+      opacity: 1;
+    }
+  }
+}
+
+// The text along the block, cut with an ellipsis where it doesn't fit.
+.band-label {
+  flex: 1;
+  min-width: 0;
+  padding: 0 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.95;
+  pointer-events: none;
+}
+
+// Edge grips for drag-to-resize. Invisible until the block is hovered or
+// selected, so the band reads the same at rest.
+.resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: ew-resize;
+  z-index: 2;
+
+  &.left { left: -1px; }
+  &.right { right: -1px; }
+
+  &::after {
+    content: '';
+    position: absolute;
+    top: 3px;
+    bottom: 3px;
+    left: 2px;
+    width: 2px;
+    border-radius: 1px;
+    background: rgba(255, 255, 255, 0.85);
+    opacity: 0;
+    transition: opacity 0.15s ease;
+  }
+}
+
+.band-block:hover .resize-handle::after,
+.band-block.selected .resize-handle::after,
+.resize-handle:hover::after {
+  opacity: 1;
+}

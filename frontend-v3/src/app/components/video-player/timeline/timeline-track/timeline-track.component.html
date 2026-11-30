@@ -42,7 +42,26 @@
     </div>
   }
 
-  <!-- Waveform container - colored section blocks are overlaid on top -->
+  <!-- The bands over the waveform, like the name bar along a Cut Room clip's top: the
+       analysis's highlights, then the custom markers. An empty band takes no room. -->
+  @for (band of bands; track band.kind) {
+    @if (band.sections.length > 0) {
+      <div class="track-band" [attr.data-band]="band.kind">
+        <app-timeline-band
+          [label]="band.label"
+          [sections]="band.sections"
+          [duration]="duration"
+          [zoomState]="zoomState"
+          [selectedSection]="selectedSection"
+          (sectionClick)="onSectionClick($event)"
+          (sectionHover)="onSectionHover($event)"
+          (sectionResizeStart)="sectionResizeStart.emit($event)">
+        </app-timeline-band>
+      </div>
+    }
+  }
+
+  <!-- The waveform: the Cut Room's clip lane -->
   <div class="track-waveform-container">
     <app-timeline-waveform
       [waveformData]="waveformData"
@@ -52,17 +71,15 @@
       [lane]="true">
     </app-timeline-waveform>
 
-    <!-- Sections overlaid over the waveform (semi-transparent so the wave shows through) -->
-    <app-timeline-sections-layer
-      class="sections-overlay"
-      [sections]="sections"
-      [duration]="duration"
-      [zoomState]="zoomState"
-      [selectedSection]="selectedSection"
-      (sectionClick)="onSectionClick($event)"
-      (sectionHover)="onSectionHover($event)"
-      (sectionResizeStart)="sectionResizeStart.emit($event)">
-    </app-timeline-sections-layer>
+    <!-- The selected highlight or marker's stretch, faintly, so its block above is tied to the sound -->
+    @if (selectedRange; as range) {
+      <div class="selected-range"
+           [class.clipped-left]="range.clippedLeft"
+           [class.clipped-right]="range.clippedRight"
+           [style.left.%]="range.left"
+           [style.width.%]="range.width"
+           [style.--range-color]="range.color"></div>
+    }
 
     <!-- Kept for the Cut Room: an orange outline on each kept clip's trimmed range -->
     @for (span of keptOutlines; track span.id) {
