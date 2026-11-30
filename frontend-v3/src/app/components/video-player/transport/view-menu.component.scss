@@ -1,0 +1,95 @@
+@use '../scout-controls' as c;
+
+// A menu panel in the redesign's look (the right-click menu's surface), holding controls.
+:host {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 300px;
+  padding: 10px 12px;
+  background: var(--surface-menu);
+  color: var(--ink);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-menu);
+  backdrop-filter: blur(20px);
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+}
+
+.name {
+  flex: none;
+  width: 64px;
+  color: var(--ink-dim);
+  font-size: var(--text-sm);
+
+  &.check {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--ink);
+
+    input { @include c.checkbox; }
+  }
+}
+
+.slider { @include c.range(150px); flex: 1; }
+
+.value {
+  width: 40px;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-dim);
+}
+
+.aspect.off { opacity: 0.45; }
+
+.divider {
+  height: 1px;
+  margin: 2px -4px;
+  background: var(--hairline-strong);
+}
+
+.speeds { align-items: flex-start; }
+
+.speed-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.speed {
+  min-width: 42px;
+  height: 22px;
+  padding: 0 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-dim);
+  background: var(--surface-window);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-sm);
+  cursor: default;
+
+  &:hover { color: var(--ink); }
+  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  &.on {
+    color: var(--ink);
+    background: var(--accent-soft);
+    border-color: var(--accent);
+  }
+}
+
+.hint {
+  margin: 0;
+  font-size: 11px;
+  color: var(--ink-faint);
+}

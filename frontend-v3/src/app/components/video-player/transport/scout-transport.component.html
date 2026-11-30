@@ -1,0 +1,63 @@
+<button type="button" class="icon-btn view-btn" cdkOverlayOrigin #viewOrigin="cdkOverlayOrigin"
+        [class.on]="viewOpen()" [attr.aria-expanded]="viewOpen()" aria-haspopup="dialog"
+        aria-label="View options" title="View: scale, border, aspect and speed"
+        (click)="viewOpen.set(!viewOpen())">
+  <ui-icon name="sliders" />
+</button>
+<ng-template cdkConnectedOverlay
+             [cdkConnectedOverlayOrigin]="viewOrigin"
+             [cdkConnectedOverlayOpen]="viewOpen()"
+             [cdkConnectedOverlayPositions]="viewPositions"
+             [cdkConnectedOverlayHasBackdrop]="true"
+             cdkConnectedOverlayBackdropClass="cdk-overlay-transparent-backdrop"
+             (backdropClick)="viewOpen.set(false)"
+             (detach)="viewOpen.set(false)"
+             (overlayKeydown)="onViewKeydown($event)">
+  <app-view-menu
+    [scale]="scale()"
+    [border]="border()"
+    [aspect]="aspect()"
+    [rate]="rate()"
+    (scaleChange)="scaleChange.emit($event)"
+    (borderToggle)="borderToggle.emit()"
+    (aspectChange)="aspectChange.emit($event)"
+    (rateChange)="rateChange.emit($event)" />
+</ng-template>
+
+<div class="grow"></div>
+
+<button type="button" class="round" [disabled]="previousTime() === null" (click)="goTo(previousTime())"
+        aria-label="Previous highlight" title="Previous highlight">
+  <ui-icon name="prev" />
+</button>
+<button type="button" class="round play" (click)="playPause.emit()"
+        [attr.aria-label]="playing() ? 'Pause' : 'Play'" [title]="playing() ? 'Pause (Space)' : 'Play (Space)'">
+  <ui-icon [name]="playing() ? 'pause' : 'play'" />
+</button>
+<button type="button" class="round" [disabled]="nextTime() === null" (click)="goTo(nextTime())"
+        aria-label="Next highlight" title="Next highlight">
+  <ui-icon name="next" />
+</button>
+
+<span class="clock" aria-label="Playhead and length">{{ clock() }} <em>/ {{ total() }}</em></span>
+
+<ui-segmented-control class="speed" [options]="speedOptions()" [value]="'' + rate()" (valueChange)="onSpeed($event)"
+                      title="Speed (J and L step it; every speed is in the View menu)" />
+
+<div class="grow"></div>
+
+<div class="volume" [class.boosted]="volume() > 1">
+  <ui-icon name="volume" />
+  <input type="range" class="slider" min="0" [max]="maxVolume" step="0.01"
+         [value]="volume()"
+         [style.--range-pct]="((volume() / maxVolume) * 100) + '%'"
+         (input)="volumeChange.emit(+$any($event.target).value)"
+         aria-label="Volume"
+         [title]="'Volume: ' + volumePercent() + '% (past 100% boosts it)'" />
+  <span class="percent">{{ volumePercent() }}%</span>
+  <button type="button" class="default-btn" [disabled]="atDefault()" (click)="saveDefaultVolume.emit()"
+          [title]="'Videos open at ' + defaultPercent() + '%. Click to open them at ' + volumePercent() + '% instead.'">
+    <span [class.hidden]="atDefault()">Set default</span>
+    <span [class.hidden]="!atDefault()">Default</span>
+  </button>
+</div>
