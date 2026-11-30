@@ -16,25 +16,21 @@
         (mousedown)="onTabClick(tab.id, $event)"
         (contextmenu)="onTabContextMenu(tab.id, $event)"
         (auxclick)="onTabClick(tab.id, $event)">
-        <span class="tab-title">{{ getTruncatedTitle(tab.videoTitle) }}</span>
+        <span class="tab-title">{{ tab.videoTitle }}</span>
         <button
           class="tab-close"
           (click)="onTabClose(tab.id, $event)"
-          title="Close tab">
-          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M18 6L6 18M6 6l12 12"/>
-          </svg>
+          aria-label="Close tab"
+          title="Close tab (⌘W)">
+          <ui-icon name="close" [size]="12" />
         </button>
       </div>
     }
   </div>
 
   @if (isAtMaxTabs) {
-    <div class="max-tabs-warning" title="Maximum tabs reached (15)">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-        <circle cx="12" cy="12" r="10"/>
-        <path d="M12 8v4M12 16h.01"/>
-      </svg>
+    <div class="max-tabs-warning" [title]="'At most ' + maxTabs + ' tabs: close one to open another'">
+      <ui-icon name="warning" [size]="14" />
     </div>
   }
 </div>
@@ -71,9 +67,7 @@
     <div class="context-menu-item-with-submenu">
       <button class="context-menu-item has-submenu" (click)="toggleGroupSubmenu($event)">
         Move to Group
-        <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
-          <path d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z"/>
-        </svg>
+        <ui-icon name="chevron-right" [size]="12" />
       </button>
 
       @if (showGroupSubmenu()) {

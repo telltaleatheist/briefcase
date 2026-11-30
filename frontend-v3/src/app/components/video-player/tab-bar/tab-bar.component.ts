@@ -1,5 +1,6 @@
 import { Component, Input, Output, EventEmitter, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { UiIconComponent } from '../../../ui';
 import { EditorTab } from '../../../models/video-editor.model';
 
 declare const window: Window & {
@@ -20,7 +21,7 @@ export interface EditorGroupInfo {
 @Component({
   selector: 'app-tab-bar',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, UiIconComponent],
   templateUrl: './tab-bar.component.html',
   styleUrls: ['./tab-bar.component.scss']
 })
@@ -113,12 +114,6 @@ export class TabBarComponent {
   onCloseAllTabs(): void {
     this.closeContextMenu();
     this.tabCloseAll.emit();
-  }
-
-  // Truncate title if too long
-  getTruncatedTitle(title: string, maxLength: number = 25): string {
-    if (title.length <= maxLength) return title;
-    return title.substring(0, maxLength - 3) + '...';
   }
 
   // Check if at max tabs
