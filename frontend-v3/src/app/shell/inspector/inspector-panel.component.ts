@@ -5,17 +5,18 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { timer } from 'rxjs';
 import { ConnectionsStore } from '../../core/stores/connections.store';
 import { InspectorStore } from '../../core/stores/inspector.store';
-import { PIPELINE_STEPS, PipelineStep, PipelineStepType } from '../../core/stores/pipeline-presets.service';
+import { PIPELINE_STEPS, PipelinePresetsService, PipelineStep, PipelineStepType } from '../../core/stores/pipeline-presets.service';
 import { QueueSelectionStore } from '../../core/stores/queue-selection.store';
 import { SelectionStore } from '../../core/stores/selection.store';
 import { WorkspaceAction, WorkspaceActionsService } from '../../core/stores/workspace-actions.service';
 import { formatBytes, formatDate, formatHms } from '../../core/format';
 import { QueueJob } from '../../models/queue-job.model';
-import { ALIGN_WORDS_NEEDS_TRANSCRIPT } from '../../models/task.model';
 import { CrucibleReadinessService } from '../../services/crucible-readiness.service';
 import { QueueService } from '../../services/queue.service';
 import { VideoTab } from '../../services/tabs.service';
-import { UiButtonComponent, UiIconComponent, UiTimecodeInputComponent } from '../../ui';
+import { UiButtonComponent, UiIconComponent, UiTimecodeInputComponent, UiTrackComponent } from '../../ui';
+import { trackSummary, videoTrack } from '../../core/track';
+import { ProcessHistoryStore } from '../../core/stores/process-history.store';
 import { InspectorHighlightsStore } from '../../core/stores/inspector-highlights.store';
 import { selectionHeader, selectionTotals } from '../../core/selection-menu';
 import { ElectronService } from '../../services/electron.service';
@@ -62,6 +63,7 @@ function readDisclosures(): Record<string, boolean> {
     UiButtonComponent,
     UiIconComponent,
     UiTimecodeInputComponent,
+    UiTrackComponent,
     ProcessConfigComponent,
     InspectorPreviewComponent,
   ],
@@ -75,28 +77,11 @@ export class InspectorPanelComponent {
   queueSelection = inject(QueueSelectionStore);
   connectionsStore = inject(ConnectionsStore);
   private queueService = inject(QueueService);
+  private presets = inject(PipelinePresetsService);
   private actions = inject(WorkspaceActionsService);
   /** Whether Crucible is there for the Transcribe / Analyze "Run" affordances. */
   readiness = inject(CrucibleReadinessService);
   private destroyRef = inject(DestroyRef);
-
-  /**
-   * The single selected video's "Words timed" Pipeline row: done, or offering
-   * Align Words (its transcript's words have no times), or why it can't say
-   * (no transcript, still reading, the read failed).
-   */
-  wordsRow = computed<{ kind: 'timed' | 'untimed' | 'other'; note?: string; why?: string }>(() => {
-    const item = this.store.singleItem();
-    if (!item?.hasTranscript) return { kind: 'other', note: 'Needs a transcript', why: ALIGN_WORDS_NEEDS_TRANSCRIPT };
-    const words = this.store.words();
-    if (!words || words.videoId !== item.id) return { kind: 'other' };
-    if ('error' in words) return { kind: 'other', note: 'Unknown', why: `The words could not be read (${words.error}).` };
-    if (words.count > 0) return { kind: 'timed' };
-    return {
-      kind: 'untimed',
-      why: 'This transcript was made before word timings were kept. Align Words places its words in time on Crucible.',
-    };
-  });
 
   /** Collections ("tabs") for the Add to Collection menu. */
   collections = input<VideoTab[]>([]);
@@ -383,9 +368,37 @@ export class InspectorPanelComponent {
     this.actions.dispatch(action);
   }
 
-  /** Queue the composed pipeline for the selection (same channel as before). */
-  onProcessSteps(steps: PipelineStep[]): void {
-    this.dispatch({ type: 'processSelection', steps });
+  /** Queue the composed pipeline for the selection; `start` (Run now) also starts it. */
+  onProcessSteps(steps: PipelineStep[], start: boolean): void {
+    if (steps.length === 0) return;
+    this.dispatch({ type: 'processSelection', steps, start });
+  }
+
+  // ── One video's Process: its track and what it has had ──
+  readonly history = inject(ProcessHistoryStore);
+  /** Where the video is in its steps: what it has had, then its job in the queue. */
+  readonly singleTrack = computed(() => {
+    const item = this.item();
+    return item ? videoTrack(item, this.queueService.allJobs()) : [];
+  });
+  readonly trackDone = computed(() => trackSummary(this.singleTrack()));
+  readonly historyRows = computed(() => {
+    const view = this.history.view();
+    return view?.state === 'ready' ? view.rows : [];
+  });
+  readonly historyError = computed(() => {
+    const view = this.history.view();
+    return view?.state === 'error' ? view.message : '';
+  });
+
+  /** The steps that run on Crucible: Redo waits for it. */
+  isAiStep(step: PipelineStepType): boolean {
+    return step === 'transcribe' || step === 'align-words' || step === 'ai-analyze';
+  }
+
+  /** Stage a step the video has had again, with the last settings used for it (waits for Start). */
+  redo(step: PipelineStepType): void {
+    this.dispatch({ type: 'processSelection', steps: [this.presets.stickyStep(step)] });
   }
 
   addToCollection(tabId: string): void {

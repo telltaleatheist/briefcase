@@ -7,6 +7,7 @@ export { UiPanelComponent } from './panel/ui-panel.component';
 export { UiTimecodeInputComponent } from './timecode-input/ui-timecode-input.component';
 export { UiIconComponent } from './icon/ui-icon.component';
 export { UiTrackComponent } from './track/ui-track.component';
+export { UiRecipeStepComponent } from './recipe/ui-recipe-step.component';
 export { type IconName } from './icon/icons';
 export { UiMenuComponent } from './menu/ui-menu.component';
 export { MenuOverlayService } from './menu/menu-overlay.service';

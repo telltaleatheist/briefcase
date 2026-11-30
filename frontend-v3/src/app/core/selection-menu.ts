@@ -1,5 +1,4 @@
 import { VideoItem } from '../models/video.model';
-import { ALIGN_WORDS_LABEL } from '../models/task.model';
 import { PIPELINE_STEPS, PipelinePreset, PipelineStepType } from './stores/pipeline-presets.service';
 import { classifyItemKind } from './item-kind';
 import { formatHms } from './format';
@@ -10,7 +9,7 @@ export type { MenuEntry, MenuItem };
 const divider: MenuEntry = { kind: 'divider' };
 
 /** A step a video can still use: the Process menu's "N need it". */
-export type NeedStep = PipelineStepType | 'align-words';
+export type NeedStep = PipelineStepType;
 
 /** Whether a video still needs a step (documents and web archives need none). */
 export function needsStep(video: VideoItem, step: NeedStep): boolean {
@@ -135,7 +134,6 @@ export function buildSelectionMenu(ctx: SelectionMenuContext): MenuEntry[] {
   // ── Process
   if (videos.length > 0) {
     const steps: MenuEntry[] = PIPELINE_STEPS.map(step => processEntry(`process:step:${step.type}`, step.label, [step.type], ctx));
-    steps.push(processEntry('process:step:align-words', ALIGN_WORDS_LABEL, ['align-words'], ctx));
     if (ctx.presets.length > 0) {
       steps.push(divider);
       for (const preset of ctx.presets) {

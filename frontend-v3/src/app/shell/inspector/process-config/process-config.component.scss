@@ -1,38 +1,38 @@
+// The recipe: heading, presets, then the numbered step cards (ui-recipe-step).
+// Tokens only.
+
 :host {
   display: block;
 }
 
-.process-config {
-  // Flat inside its disclosure: no card within a card.
-  padding: 0;
-}
-
-.pc-header {
+.recipe {
   display: flex;
-  align-items: baseline;
+  flex-direction: column;
   gap: 8px;
-  margin-bottom: 10px;
 }
 
-.pc-title {
-  font-size: 13.5px;
-  font-weight: 700;
-  color: var(--text-primary);
+.hd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 18px;
+
+  b {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+
+  .grow {
+    flex: 1;
+  }
 }
 
-.pc-count {
-  font-size: 11.5px;
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-// ── Preset chips ─────────────────────────────────────────────────────────────
+// ── Presets ──────────────────────────────────────────────────────────────────
 .preset-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
   gap: 6px;
-  margin-bottom: 12px;
 }
 
 .preset-chip {
@@ -40,55 +40,55 @@
   align-items: center;
   max-width: 100%;
   min-width: 0;
-  border: 1px solid var(--border-color);
-  border-radius: 999px;
-  background: var(--bg-input);
+  height: var(--control-height-sm);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-sm);
+  background: transparent;
   overflow: hidden;
-  transition: border-color 120ms ease, background 120ms ease;
 
   &:hover {
-    border-color: var(--primary-orange);
+    border-color: var(--selection-ring);
   }
 
   &.active {
-    border-color: var(--primary-orange);
-    background: rgba(255, 107, 53, 0.1);
+    border-color: var(--accent);
+    background: var(--accent-soft);
 
     .chip-apply {
-      color: var(--dark-orange);
+      color: var(--ink);
     }
   }
 
   .chip-apply {
     min-width: 0;
+    height: 100%;
     border: 0;
     background: none;
-    padding: 4px 4px 4px 10px;
-    font-family: inherit;
-    font-size: 11.5px;
-    font-weight: 600;
-    color: var(--text-primary);
-    cursor: pointer;
+    padding: 0 4px 0 9px;
+    font: inherit;
+    font-size: var(--text-sm);
+    color: var(--ink-dim);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    cursor: default;
   }
 
-  // The delete affordance stays out of the way until the chip is hovered.
+  // Delete stays out of the way until the chip is hovered.
   .chip-delete {
     flex: none;
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 100%;
     border: 0;
     background: none;
-    padding: 4px 8px 4px 3px;
-    font-size: 12px;
-    line-height: 1;
-    color: var(--text-tertiary);
-    cursor: pointer;
+    padding: 0 4px 0 0;
+    color: var(--ink-faint);
     opacity: 0;
-    transition: opacity 120ms ease, color 120ms ease;
 
     &:hover {
-      color: var(--error);
+      color: var(--status-bad);
     }
   }
 
@@ -96,33 +96,10 @@
   .chip-delete:focus-visible {
     opacity: 1;
   }
-}
 
-[data-theme='dark'] .preset-chip.active .chip-apply {
-  color: var(--accent-orange);
-}
-
-.chip-save {
-  border: 1px dashed var(--border-strong, var(--border-color));
-  border-radius: 999px;
-  background: none;
-  padding: 4px 10px;
-  font-family: inherit;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--text-secondary);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: color 120ms ease, border-color 120ms ease;
-
-  &:hover:not(:disabled) {
-    color: var(--primary-orange);
-    border-color: var(--primary-orange);
-  }
-
-  &:disabled {
-    opacity: 0.45;
-    cursor: default;
+  button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
 }
 
@@ -130,252 +107,88 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 12px;
 
   .preset-name-input {
     flex: 1;
     min-width: 0;
-    padding: 5px 9px;
-    border: 1px solid var(--primary-orange);
-    border-radius: 7px;
-    background: var(--bg-input);
-    color: var(--text-primary);
-    font-family: inherit;
-    font-size: 12px;
+    height: var(--control-height-sm);
+    padding: 0 8px;
+    border: 1px solid var(--hairline-strong);
+    border-radius: var(--radius-md);
+    background: var(--surface-well);
+    color: var(--ink);
+    font: inherit;
+    font-size: var(--text-sm);
 
     &:focus {
       outline: none;
+      border-color: var(--accent);
     }
   }
 }
 
-// ── Pipeline steps: selectable cards ─────────────────────────────────────────
-// The card mirrors the app's canonical checkbox card (add-popover's .trim-row):
-// full-width bordered card, the whole card toggles the step, orange border when
-// on. Run order is implied by list order — no rail, no numbers.
+// ── Steps ────────────────────────────────────────────────────────────────────
 .steps-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin-bottom: 4px;
 }
 
-.step-card {
-  display: flex;
-  align-items: stretch;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-lg);
-  background: var(--surface-pane-2);
-  transition: border-color 120ms ease;
-
-  &:hover:not(.disabled):not(.on) {
-    border-color: var(--hairline-strong);
-    background: var(--surface-hover);
-  }
-
-  // House card-toggle: the whole card is the checkbox, orange border when on.
-  &.on {
-    border-color: var(--accent);
-    background: var(--accent-faint);
-  }
-
-  // The label fills the card (minus the chevron), so a click anywhere on the
-  // card toggles the step natively — the card is the checkbox.
-  .step-lead {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    align-items: flex-start;
-    gap: 9px;
-    padding: 9px 11px;
-    cursor: pointer;
-  }
-
-  &.disabled .step-lead {
-    cursor: default;
-    // Muted, but the setup affordance beside it stays legible.
-    opacity: 0.55;
-  }
-
-  .step-box {
-    flex: none;
-    accent-color: var(--primary-orange);
-    margin-top: 2px;
-    cursor: pointer;
-  }
-
-  &.disabled .step-box {
-    cursor: default;
-  }
-
-  .step-text {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    min-width: 0;
-  }
-
-  .step-title {
-    font-size: 12.5px;
-    font-weight: 600;
-    color: var(--text-primary);
-  }
-
-  // Done-hint sub-line ("3 of 5 already transcribed") — quiet, like .trim-sub.
-  .step-sub {
-    font-size: 11px;
-    color: var(--text-tertiary);
-  }
+.empty-note {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ink-faint);
 }
 
-// Accordion affordance: a chevron that expands this step's options beneath it.
-// Its own click must never toggle the step (sibling of the label + stopPropagation).
-.step-chevron {
-  flex: none;
-  align-self: center;
-  display: grid;
-  place-items: center;
-  width: 26px;
-  margin-right: 4px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--text-tertiary);
-  cursor: pointer;
-  transition: color 120ms ease;
-
-  .chevron-icon {
-    transition: transform 160ms ease;
-  }
-
-  &:hover {
-    color: var(--primary-orange);
-  }
-
-  &.open {
-    color: var(--primary-orange);
-
-    .chevron-icon {
-      transform: rotate(180deg);
-    }
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--primary-orange);
-    outline-offset: 1px;
-  }
-}
-
-// Options stack vertically and each control fills the column — the inspector
-// is narrower than the old popover, so long labels must never overflow it.
+// Settings, under a card's header, indented past its box and number.
 .step-options {
   display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: 10px;
-  margin: 6px 0 2px;
-  padding: 10px 11px;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  background: var(--bg-elevated);
+  padding: 0 10px 10px 52px;
 
   .opt {
     display: flex;
     align-items: center;
     gap: 8px;
     min-width: 0;
-    font-size: 11.5px;
-    color: var(--text-secondary);
+    font-size: var(--text-sm);
+    color: var(--ink-faint);
 
     > span {
       flex: none;
-      font-weight: 600;
     }
 
     select {
       flex: 1;
       min-width: 0;
-      max-width: 100%;
-      padding: 6px 8px;
-      border: 1px solid var(--border-color);
-      border-radius: 7px;
-      background: var(--bg-input);
-      color: var(--text-primary);
-      font-family: inherit;
-      font-size: 12.5px;
+      height: 24px;
+      padding: 0 6px;
+      border: 1px solid var(--hairline-strong);
+      border-radius: var(--radius-md);
+      background: var(--surface-well);
+      color: var(--ink);
+      font: inherit;
+      font-size: var(--text-sm);
 
       &:focus {
         outline: none;
-        border-color: var(--primary-orange);
+        border-color: var(--accent);
       }
     }
 
-    &.check {
-      cursor: pointer;
-
-      input[type='checkbox'] {
-        flex: none;
-        accent-color: var(--primary-orange);
-        margin: 0;
-      }
+    &.check input[type='checkbox'] {
+      flex: none;
+      accent-color: var(--accent);
+      margin: 0;
     }
   }
 
-  .opt-model {
-    flex: 1;
-    min-width: 0;
-    align-self: flex-start;
-  }
-
-  .opt-note {
-    font-size: 10.5px;
-    color: var(--text-tertiary);
-    font-style: italic;
-  }
-
-  .opt-error,
-  .opt-guidance {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 8px;
-    font-size: 11.5px;
-  }
-
-  .opt-error {
-    color: var(--error);
-  }
-
-  .opt-guidance {
-    color: var(--text-secondary);
-  }
-
-  .retry-link {
-    border: 0;
-    background: none;
-    padding: 0;
-    font-family: inherit;
-    font-size: 11.5px;
-    font-weight: 600;
-    color: var(--primary-orange);
-    cursor: pointer;
-
-    &:hover {
-      text-decoration: underline;
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--primary-orange);
-      outline-offset: 1px;
-    }
-  }
-
-  // ── Slider-based options (sensitivity, target loudness) ────────────────────
-  // Grouped controls (label + live value, slider, description) stack in a block.
   .opt-block {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 4px;
     min-width: 0;
   }
 
@@ -387,44 +200,62 @@
   }
 
   .opt-label {
-    font-size: 11.5px;
-    font-weight: 600;
-    color: var(--text-secondary);
+    font-size: 11px;
+    color: var(--ink-faint);
   }
 
   .opt-value {
-    font-size: 11.5px;
-    font-weight: 600;
-    color: var(--primary-orange);
-    font-variant-numeric: tabular-nums;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--accent-ink);
   }
 
   .opt-slider {
     width: 100%;
     margin: 0;
-    accent-color: var(--primary-orange);
-    cursor: pointer;
-
-    &:disabled {
-      cursor: default;
-      opacity: 0.5;
-    }
+    accent-color: var(--accent);
 
     &:focus-visible {
-      outline: 2px solid var(--primary-orange);
+      outline: 2px solid var(--accent);
       outline-offset: 2px;
     }
   }
 
-  .opt-hint {
-    font-size: 10.5px;
+  .opt-hint,
+  .opt-note {
+    font-size: var(--text-xs);
     line-height: 1.35;
-    color: var(--text-tertiary);
+    color: var(--ink-faint);
   }
 
-  // ── AI Analyze parts (metadata / chapters / analysis) ──────────────────────
-  // The same checkbox card as the steps (add-popover's .trim-row): the whole
-  // card toggles the part, orange border when on.
+  .opt-model {
+    min-width: 0;
+    align-self: stretch;
+  }
+
+  .opt-error {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--text-sm);
+    color: var(--status-bad);
+  }
+
+  .retry-link {
+    border: 0;
+    background: none;
+    padding: 0;
+    font: inherit;
+    font-weight: 600;
+    color: var(--accent-ink);
+
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+
+  // AI Analyze's parts: the same card toggle, smaller.
   .part-list {
     display: flex;
     flex-direction: column;
@@ -434,27 +265,20 @@
   .part-card {
     display: flex;
     align-items: flex-start;
-    gap: 9px;
-    padding: 8px 10px;
-    border: 1px solid var(--border-color);
-    border-radius: 8px;
-    background: var(--bg-input);
-    cursor: pointer;
-    transition: border-color 120ms ease;
-
-    &:hover {
-      border-color: var(--primary-orange);
-    }
+    gap: 8px;
+    padding: 6px 8px;
+    border: 1px solid var(--hairline-strong);
+    border-radius: var(--radius-md);
+    background: var(--surface-pane);
 
     &.on {
-      border-color: rgba(255, 107, 53, 0.5);
+      border-color: var(--selection-ring);
     }
 
     .part-box {
       flex: none;
-      accent-color: var(--primary-orange);
-      margin-top: 2px;
-      cursor: pointer;
+      accent-color: var(--accent);
+      margin: 1px 0 0;
     }
 
     .part-text {
@@ -466,38 +290,37 @@
 
     .part-title {
       font-size: 12px;
-      font-weight: 600;
-      color: var(--text-primary);
+      font-weight: 500;
+      color: var(--ink);
     }
 
     .part-sub {
       font-size: 11px;
-      color: var(--text-tertiary);
+      color: var(--ink-faint);
     }
   }
 
-  // ── Custom instructions textarea + history ─────────────────────────────────
   .opt-textarea {
     width: 100%;
-    max-width: 100%;
     box-sizing: border-box;
     resize: vertical;
+    min-height: 44px;
     padding: 6px 8px;
-    border: 1px solid var(--border-color);
-    border-radius: 7px;
-    background: var(--bg-input);
-    color: var(--text-primary);
-    font-family: inherit;
-    font-size: 12px;
+    border: 1px solid var(--hairline-strong);
+    border-radius: var(--radius-md);
+    background: var(--surface-well);
+    color: var(--ink);
+    font: inherit;
+    font-size: var(--text-sm);
     line-height: 1.4;
 
     &::placeholder {
-      color: var(--text-tertiary);
+      color: var(--ink-faint);
     }
 
     &:focus {
       outline: none;
-      border-color: var(--primary-orange);
+      border-color: var(--accent);
     }
   }
 
@@ -506,21 +329,20 @@
     flex-direction: column;
     max-height: 132px;
     overflow-y: auto;
-    border: 1px solid var(--border-color);
-    border-radius: 7px;
-    background: var(--bg-input);
+    border: 1px solid var(--hairline-strong);
+    border-radius: var(--radius-md);
+    background: var(--surface-well);
   }
 
   .history-item {
     border: 0;
-    border-bottom: 1px solid var(--border-color);
+    border-bottom: 1px solid var(--hairline);
     background: none;
     padding: 6px 8px;
-    font-family: inherit;
-    font-size: 11.5px;
-    color: var(--text-secondary);
+    font: inherit;
+    font-size: var(--text-sm);
+    color: var(--ink-dim);
     text-align: left;
-    cursor: pointer;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -530,28 +352,27 @@
     }
 
     &:hover {
-      background: var(--bg-hover, rgba(255, 107, 53, 0.08));
-      color: var(--text-primary);
+      background: var(--surface-hover);
+      color: var(--ink);
     }
 
     &:focus-visible {
-      outline: 2px solid var(--primary-orange);
+      outline: 2px solid var(--accent);
       outline-offset: -2px;
     }
   }
 }
 
-// Shared inline affordance — "Set up AI…", "AI check failed — retry",
-// "Install in Settings → Components".
+// The door on a step that needs Crucible ("Start Crucible").
 .link-affordance {
+  flex: none;
   border: 0;
   background: none;
   padding: 0;
-  font-family: inherit;
+  font: inherit;
   font-size: 11px;
   font-weight: 600;
-  color: var(--primary-orange);
-  cursor: pointer;
+  color: var(--accent-ink);
   white-space: nowrap;
 
   &:hover {
@@ -559,86 +380,46 @@
   }
 
   &:focus-visible {
-    outline: 2px solid var(--primary-orange);
+    outline: 2px solid var(--accent);
     outline-offset: 1px;
   }
-}
-
-// Card-level affordance (AI not ready) sits at the card's right edge, undimmed.
-.step-card > .link-affordance {
-  flex: none;
-  align-self: center;
-  margin: 0 11px 0 6px;
-}
-
-.opt-guidance .link-affordance {
-  margin-left: 0;
 }
 
 // ── Footer ───────────────────────────────────────────────────────────────────
 .pc-footer {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-top: 6px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border-color);
+  gap: 8px;
+  padding-top: 4px;
 }
 
 .summary {
   flex: 1;
   min-width: 0;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
+  font-size: var(--text-sm);
+  color: var(--ink-faint);
 
   &.warn {
-    color: var(--warning);
-  }
-
-  &.empty {
-    font-weight: 500;
-    color: var(--text-tertiary);
+    color: var(--status-warn);
   }
 }
 
-.submit-btn {
-  flex: none;
-  padding: 7px 14px;
-  border: 0;
-  border-radius: 7px;
-  background: var(--gradient-primary);
-  color: var(--text-inverse);
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-
-  &:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--primary-orange);
-    outline-offset: 1px;
-  }
+.pc-actions {
+  display: flex;
+  gap: 8px;
 }
 
 .link-btn {
   border: 0;
   background: none;
   padding: 0;
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--primary-orange);
-  cursor: pointer;
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--accent-ink);
+  white-space: nowrap;
 
   &.subtle {
-    color: var(--text-secondary);
-    font-weight: 500;
+    color: var(--ink-faint);
   }
 
   &:hover:not(:disabled) {
@@ -646,23 +427,11 @@
   }
 
   &:disabled {
-    opacity: 0.45;
-    cursor: default;
+    opacity: 0.4;
   }
 
   &:focus-visible {
-    outline: 2px solid var(--primary-orange);
+    outline: 2px solid var(--accent);
     outline-offset: 1px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .step-card,
-  .step-chevron,
-  .chevron-icon,
-  .preset-chip,
-  .chip-delete,
-  .chip-save {
-    transition: none;
   }
 }

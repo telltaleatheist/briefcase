@@ -1,18 +1,18 @@
 import { Injectable, inject, signal } from '@angular/core';
-import { TaskType } from '../../models/task.model';
+import { ALIGN_WORDS_LABEL, TaskType } from '../../models/task.model';
 import { ErrorSurface } from '../error-surface.service';
 
 /**
- * Job steps the Process pipeline can queue for library videos.
+ * Job steps the Process pipeline (the recipe) can queue for library videos.
  * Subset of TaskType: every entry here is verified end-to-end in the backend
- * queue-manager (fix-aspect-ratio / normalize-audio / transcribe / analyze).
- * Run order is fixed by QueueService.convertTasksToBackendFormat:
+ * queue-manager (fix-aspect-ratio / normalize-audio / transcribe / align-words
+ * / analyze). Run order is fixed by QueueService.convertTasksToBackendFormat:
  * video processing first (aspect + audio combine into one process-video
- * pass), then transcribe, then AI analysis.
+ * pass), then transcribe, then the words' alignment, then AI analysis.
  */
 export type PipelineStepType = Extract<
   TaskType,
-  'fix-aspect-ratio' | 'normalize-audio' | 'transcribe' | 'ai-analyze'
+  'fix-aspect-ratio' | 'normalize-audio' | 'transcribe' | 'align-words' | 'ai-analyze'
 >;
 
 /** One enabled step with its task config (createQueueTask options shape). */
@@ -51,6 +51,14 @@ export const PIPELINE_STEPS: {
     type: 'transcribe',
     label: 'Transcribe',
     description: 'Transcript on Crucible, in the language spoken',
+    defaultConfig: {},
+  },
+  {
+    // Only for a video transcribed before word timings were kept: a new
+    // transcription keeps its words. Offered where a selection needs it.
+    type: 'align-words',
+    label: ALIGN_WORDS_LABEL,
+    description: "Place the transcript's words in time, so highlights snap to them",
     defaultConfig: {},
   },
   {
@@ -137,6 +145,13 @@ export class PipelinePresetsService {
   deletePreset(id: string): void {
     this.presets.update(list => list.filter(p => p.id !== id));
     this.persist();
+  }
+
+  /** One step with the user's remembered options (last used), over the step's defaults. */
+  stickyStep(type: PipelineStepType): PipelineStep {
+    const def = PIPELINE_STEPS.find(d => d.type === type);
+    const remembered = this.lastSteps().find(s => s.type === type);
+    return { type, config: { ...(def?.defaultConfig ?? {}), ...(remembered?.config ?? {}) } };
   }
 
   rememberSteps(steps: PipelineStep[]): void {

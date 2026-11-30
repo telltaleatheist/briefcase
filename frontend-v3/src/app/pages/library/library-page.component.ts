@@ -40,6 +40,7 @@ import { getApiBase } from '../../core/runtime-url';
 import { ErrorSurface, describeError } from '../../core/error-surface.service';
 import { WorkspaceActionsService, AddDownloadsPayload } from '../../core/stores/workspace-actions.service';
 import { QueueSelectionStore } from '../../core/stores/queue-selection.store';
+import { QueueRunService } from '../../core/stores/queue-run.service';
 import { PIPELINE_STEPS, PipelinePresetsService, PipelineStep, PipelineStepType } from '../../core/stores/pipeline-presets.service';
 import { NavigationStore } from '../../core/stores/navigation.store';
 import { InspectorStore } from '../../core/stores/inspector.store';
@@ -128,6 +129,7 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
   /** Active /collections/:id — scopes the collections view to one collection. */
   protected navStore = inject(NavigationStore);
   private selectionStore = inject(SelectionStore);
+  private queueRun = inject(QueueRunService);
 
   /** True when running in a plain browser (LAN web client) rather than Electron. */
   get isWeb(): boolean {
@@ -769,7 +771,7 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
           this.alignWordsVideos(this.getSelectedLibraryVideos());
           break;
         case 'processSelection':
-          this.processSelection(action.steps);
+          this.processSelection(action.steps, { start: action.start });
           break;
         case 'updatePendingJobs':
           this.updatePendingJobs(
@@ -2422,7 +2424,7 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
    */
   private async processSelection(
     steps: PipelineStep[],
-    opts?: { onlyMissingTranscript?: boolean }
+    opts?: { onlyMissingTranscript?: boolean; start?: boolean }
   ) {
     // Steps that need Crucible can't be queued while it is not ready: leave
     // them out (the rest still runs), say why, and raise the prompt.
@@ -2500,22 +2502,36 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
       );
     }
 
-    const createdJobIds = videos.map(video =>
+    // Align Words only places the words of a transcript the video already
+    // has, and only helps one whose words have no times: a video it can't help
+    // gets the rest of the recipe without it (a video being transcribed in the
+    // same job gets its words from the transcription).
+    const stepsFor = (video: VideoItem) =>
+      finalSteps.filter(s => s.type !== 'align-words' || (video.hasTranscript === true && video.hasWords !== true));
+    const jobs = videos.map(video => ({ video, steps: stepsFor(video) })).filter(j => j.steps.length > 0);
+    if (jobs.length === 0) {
+      this.notificationService.info('Nothing to Align', ALIGN_WORDS_NEEDS_TRANSCRIPT);
+      return;
+    }
+
+    const createdJobIds = jobs.map(({ video, steps: own }) =>
       this.queueService.addJob({
         title: video.name,
         videoId: video.id,
         duration: video.duration,
         thumbnail: video.thumbnailUrl,
-        tasks: finalSteps.map(s => createQueueTask(s.type, { ...s.config })),
+        tasks: own.map(s => createQueueTask(s.type, { ...s.config })),
         titleResolved: true
       }).id
     );
 
-    // Staging-first: adding to the queue NEVER auto-runs. The user starts jobs
-    // explicitly from the queue page's Start button (processStagingItems →
-    // submitJobs is the one and only submit trigger). The toast reflects exactly
-    // what happened — items were staged, not started.
+    // Staging-first: adding to the queue never runs anything. Only an explicit
+    // Start (the queue's, or Run now here) submits, through QueueRunService.
     const count = createdJobIds.length;
+    if (opts?.start) {
+      void this.queueRun.start(createdJobIds);
+      return;
+    }
     this.notificationService.success(
       'Added to Queue',
       `${count} ${count === 1 ? 'video' : 'videos'} added to the queue`
@@ -2575,9 +2591,7 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
    * options (last-used), falling back to the step's defaults.
    */
   private stepFromStickyOptions(type: PipelineStepType): PipelineStep {
-    const def = PIPELINE_STEPS.find(d => d.type === type);
-    const remembered = this.pipelinePresets.lastSteps().find(s => s.type === type);
-    return { type, config: { ...(def?.defaultConfig ?? {}), ...(remembered?.config ?? {}) } };
+    return this.pipelinePresets.stickyStep(type);
   }
 
   /** True for items the processing pipeline can operate on (video/audio). */
@@ -3273,87 +3287,9 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
     this.processStagingItems(itemIds);
   }
 
-  /**
-   * Move staging items to processing queue and send to backend
-   * Waits for titles to be resolved before processing
-   */
-  private async processStagingItems(itemIds: string[]) {
-    const staging = this.stagingQueue();
-
-    // Find items to process
-    const itemsToProcess = staging.filter(item => itemIds.includes(item.id));
-    if (itemsToProcess.length === 0) return;
-
-    // Check if any items don't have resolved titles
-    const unresolvedItems = itemsToProcess.filter(item => !item.titleResolved);
-
-    if (unresolvedItems.length > 0) {
-      // Show notification that we're waiting for titles
-      this.notificationService.info(
-        'Building Titles',
-        `Waiting for ${unresolvedItems.length} ${unresolvedItems.length === 1 ? 'title' : 'titles'} to be built before processing...`
-      );
-
-      // Wait for all titles to be resolved (poll every 500ms, max 60 seconds)
-      const maxWaitTime = 60000; // 60 seconds
-      const pollInterval = 500; // 500ms
-      let elapsedTime = 0;
-
-      while (elapsedTime < maxWaitTime) {
-        await new Promise(resolve => setTimeout(resolve, pollInterval));
-        elapsedTime += pollInterval;
-
-        // Check if all items now have resolved titles
-        const currentStaging = this.stagingQueue();
-        const currentItemsToProcess = currentStaging.filter(item => itemIds.includes(item.id));
-        const stillUnresolved = currentItemsToProcess.filter(item => !item.titleResolved);
-
-        if (stillUnresolved.length === 0) {
-          // All titles resolved!
-          break;
-        }
-      }
-
-      // Check one final time
-      const finalStaging = this.stagingQueue();
-      const finalUnresolved = finalStaging
-        .filter(item => itemIds.includes(item.id))
-        .filter(item => !item.titleResolved);
-
-      if (finalUnresolved.length > 0) {
-        this.notificationService.error(
-          'Title Building Timeout',
-          `Failed to build ${finalUnresolved.length} ${finalUnresolved.length === 1 ? 'title' : 'titles'}. Please try again.`
-        );
-        return;
-      }
-    }
-
-    // Submit exactly the requested jobs to the backend via QueueService —
-    // "Start N" must never sweep along pending items the user parked.
-    // QueueService handles state transitions and WebSocket updates.
-    this.queueService.submitJobs(itemIds).subscribe({
-      next: ({ jobIdMap, warnings }) => {
-        const count = jobIdMap.size;
-        if (count > 0) {
-          this.notificationService.success(
-            'Processing Started',
-            `Started processing ${count} ${count === 1 ? 'item' : 'items'}`
-          );
-        }
-        // Show explicit warnings for skipped tasks (e.g. AI analysis with no model)
-        for (const warning of warnings) {
-          this.notificationService.warning('Task Skipped', warning);
-        }
-      },
-      error: (error) => {
-        console.error('[ProcessStagingItems] Failed to start processing:', error);
-        this.notificationService.error(
-          'Processing Failed',
-          error.message || 'Failed to start processing. Please try again.'
-        );
-      }
-    });
+  /** Start staged jobs: the one Start (QueueRunService), which waits for links' titles first. */
+  private processStagingItems(itemIds: string[]) {
+    void this.queueRun.start(itemIds);
   }
 
   /**

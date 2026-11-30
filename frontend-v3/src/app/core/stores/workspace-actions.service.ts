@@ -49,8 +49,9 @@ export type WorkspaceAction =
   // Align the words of the selection's transcripts (Crucible's aligner)
   | { type: 'alignWordsSelection' }
   | { type: 'analyzeSelection' }
-  // Queue the chosen pipeline steps, in order, for every selected video
-  | { type: 'processSelection'; steps: PipelineStep[] }
+  // Queue the chosen pipeline steps, in order, for every selected video;
+  // `start` also starts those jobs (Run now), else they wait for Start.
+  | { type: 'processSelection'; steps: PipelineStep[]; start?: boolean }
   // Rewrite the pipeline steps + trim of already-staged (pending) jobs, in
   // place — the queue-page inspector's per-job config Save (no submit).
   | {

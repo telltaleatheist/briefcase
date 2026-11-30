@@ -2,8 +2,9 @@ import { Injectable, computed, effect, inject, signal } from '@angular/core';
 import { Subscription } from 'rxjs';
 import { VideoItem } from '../../models/video.model';
 import { LibraryService } from '../../services/library.service';
-import { WebsocketService } from '../../services/websocket.service';
 import { classifyItemKind } from '../item-kind';
+import { needsStep, stepNeeds } from '../selection-menu';
+import { PIPELINE_STEPS, PipelineStepType } from './pipeline-presets.service';
 import { LibraryItemsStore } from './library-items.store';
 import { SelectionStore } from './selection.store';
 
@@ -101,12 +102,16 @@ export class InspectorStore {
     return item ? classifyItemKind(item) : null;
   });
 
-  /** Multi-select summary counts. */
-  withoutTranscript = computed(
-    () =>
-      this.selectedItems().filter(v => classifyItemKind(v) === 'video' && !v.hasTranscript).length
-  );
-  notAnalyzed = computed(() => this.selectedItems().filter(v => !v.hasAnalysis).length);
+  /** How many of the selected videos still need each step: the recipe's hints. */
+  needs = computed(() => {
+    const items = this.selectedItems();
+    return Object.fromEntries(PIPELINE_STEPS.map(s => [s.type, stepNeeds(items, s.type)])) as Record<PipelineStepType, number>;
+  });
+  /** The steps the single selected video has not had: its recipe offers only these. */
+  singleNeeds = computed<PipelineStepType[] | null>(() => {
+    const item = this.singleItem();
+    return item ? PIPELINE_STEPS.map(s => s.type).filter(type => needsStep(item, type)) : null;
+  });
   anyVideos = computed(() => this.selectedItems().some(v => classifyItemKind(v) === 'video'));
 
   /** Lazy full transcript for the single selected item. */
@@ -121,38 +126,7 @@ export class InspectorStore {
   /** Bumped by retryTranscript() to re-run the fetch after a failure. */
   private transcriptRetryCounter = signal(0);
 
-  /**
-   * The single selected video's words with times: how many it has (0: its
-   * transcript has none, so Align Words is offered), or the read failing.
-   * Null while unknown, and for an item with no transcript.
-   */
-  words = signal<{ videoId: string; count: number } | { videoId: string; error: string } | null>(null);
-
   constructor() {
-    // Words are stored or removed by a transcription, an alignment or a
-    // deleted transcript: the event carries the new count, so nothing is read again.
-    inject(WebsocketService).onTranscriptWordsChanged(change => {
-      if (this.words()?.videoId === change.videoId) {
-        this.words.set({ videoId: change.videoId, count: change.wordCount });
-      }
-    });
-
-    effect(onCleanup => {
-      const item = this.singleItem();
-      if (!item || classifyItemKind(item) !== 'video' || !item.hasTranscript) {
-        this.words.set(null);
-        return;
-      }
-      if (this.words()?.videoId === item.id) return;
-      this.words.set(null);
-      const sub = this.libraryService.getTranscriptWordCount(item.id).subscribe({
-        next: count => this.words.set({ videoId: item.id, count }),
-        error: error =>
-          this.words.set({ videoId: item.id, error: error?.error?.error || error?.message || 'the request failed' }),
-      });
-      onCleanup(() => sub.unsubscribe());
-    }, { allowSignalWrites: true });
-
     effect(onCleanup => {
       this.transcriptRetryCounter(); // retry dependency
       const item = this.singleItem();
@@ -209,7 +183,6 @@ export class InspectorStore {
   /** Called by the workspace host on destroy. */
   reset(): void {
     this.libraryItems.set([]);
-    this.words.set(null);
     this.transcript.set(null);
     this.transcriptLoading.set(false);
     this.transcriptError.set(null);

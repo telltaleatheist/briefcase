@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, model, output, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { firstValueFrom } from 'rxjs';
@@ -6,6 +6,12 @@ import { ErrorSurface } from '../../../core/error-surface.service';
 import { LibraryService } from '../../../services/library.service';
 import { AiModelOptionsService } from '../../../services/ai-model-options.service';
 import { AiModelSelectComponent } from '../../../components/ai-model-select/ai-model-select.component';
+import { UiButtonComponent } from '../../../ui/button/ui-button.component';
+import { UiIconComponent } from '../../../ui/icon/ui-icon.component';
+import { UiRecipeStepComponent } from '../../../ui/recipe/ui-recipe-step.component';
+import { UiTimecodeInputComponent } from '../../../ui/timecode-input/ui-timecode-input.component';
+import { RecipeHost, aspectSummary, loudnessSummary, recipeHint, recipeNumbers, recipeSteps } from '../../../core/recipe';
+import { formatHms } from '../../../core/format';
 import { CrucibleReadinessService, taskNeedsCrucible } from '../../../services/crucible-readiness.service';
 import {
   ANALYSIS_PARTS,
@@ -32,23 +38,29 @@ interface InstructionHistoryItem {
 }
 
 /**
- * The Process configuration panel — compose a pipeline of job steps (in run
- * order) for the selected videos, save combinations as named presets, queue
- * with one click. Lives in the right inspector (single- and multi-select
- * alike); it replaced the toolbar's Process popover.
+ * The recipe: the steps a video goes through, as numbered cards in the order
+ * they run, with presets along the top. The same recipe is chosen in the Add
+ * sheet ("After download"), in the inspector for the library selection, and
+ * for a job waiting in the queue ("Recipe for this item"). Each card is a
+ * ui-recipe-step: the whole card ticks the step, its chevron opens the step's
+ * settings.
  *
  * Selection counts in via inputs, intents out via outputs. The steps that need
- * Crucible (transcribe, AI analyze) read CrucibleReadinessService: while it is
- * not ready they show disabled and unchecked with the reason and the one door,
- * and are left out of the composed pipeline, so a download or processing job
- * still goes through without them. The user's choice stays sticky, so they
- * come back on when Crucible does. Sticky last-used state restores from
- * PipelinePresetsService.
+ * Crucible (transcribe, align words, AI analyze) read CrucibleReadinessService:
+ * while it is not ready they show disabled and unchecked with the reason and
+ * the one door, and are left out of the composed pipeline, so a download or
+ * processing job still goes through without them. The user's choice stays
+ * sticky, so they come back on when Crucible does. Sticky last-used state
+ * restores from PipelinePresetsService.
+ *
+ * `host` picks which steps it offers (recipe.ts): Align Words never in Add.
+ * `only` narrows to the steps one video has not had. A queued item's recipe
+ * leads with its Trim card (`trimEnabled`), whose amounts are two-way models.
  */
 @Component({
   selector: 'app-process-config',
   standalone: true,
-  imports: [FormsModule, AiModelSelectComponent],
+  imports: [FormsModule, AiModelSelectComponent, UiButtonComponent, UiIconComponent, UiRecipeStepComponent, UiTimecodeInputComponent],
   templateUrl: './process-config.component.html',
   styleUrls: ['./process-config.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -62,9 +74,33 @@ export class ProcessConfigComponent {
   private errorSurface = inject(ErrorSurface);
 
   selectionCount = input(0);
-  /** Selected videos lacking a transcript / analysis (from InspectorStore). */
-  withoutTranscript = input(0);
-  notAnalyzed = input(0);
+  /** How many of the selected videos still need each step: the cards' "3 need it" hints. */
+  needs = input<Partial<Record<PipelineStepType, number>>>({});
+  /** Where the recipe is: which steps it offers (recipe.ts). */
+  host = input<RecipeHost>('library');
+  /** Offer Align Words (a selected video has a transcript whose words have no times). */
+  offerAlignWords = input(false);
+  /** Only these steps (one video's inspector: the steps it has not had); null offers them all. */
+  only = input<readonly PipelineStepType[] | null>(null);
+  /** Number the cards in run order; off, each is a "+" (steps to add to what a video has had). */
+  numbered = input(true);
+  /** The recipe's heading ("After download", "Recipe for this item"); empty for none. */
+  heading = input('');
+  /** Said in place of the cards when the recipe offers no steps. */
+  emptyNote = input('No steps to offer.');
+
+  /**
+   * A queued item's Trim card, first in the recipe: seconds cut off the start,
+   * and the amount cut off the end (not a timecode). Two-way: the host reads
+   * them back at its save. `trimOn` is the card's tick.
+   */
+  trimEnabled = input(false);
+  trimOn = model(false);
+  trimStart = model<number | null>(null);
+  trimEnd = model<number | null>(null);
+  private trimStartInvalid = signal(false);
+  private trimEndInvalid = signal(false);
+  trimExpanded = signal(false);
 
   /**
    * Per-job mode. When non-null, this panel edits ONE already-staged job's
@@ -80,15 +116,17 @@ export class ProcessConfigComponent {
    * global defaults. False in per-job mode. Also gates submit's rememberSteps().
    */
   persistSticky = input(true);
-  /** Submit button label. "Add to Queue" (compose) vs "Save to N pending". */
+  /** Submit button label. "Add to Queue" (compose) vs "Save changes". */
   submitLabel = input('Add to Queue');
   /**
-   * Chrome toggles for host embedding. The Add popover hides both: it supplies
-   * its own "Add media" context (no "Process / N selected" header) and its own
-   * full-width Download button (no summary+submit footer), reading the composed
-   * steps via composedSteps() at its own submit. Inspector usages leave both on.
+   * A second, primary action beside submit ("Run now": stage and start). Empty
+   * for none. It submits the same steps through `runSteps`.
    */
-  showHeader = input(true);
+  runLabel = input('');
+  /**
+   * The summary-and-buttons footer. The Add sheet hides it: it has its own
+   * footer, and reads the composed steps via composedSteps() at its submit.
+   */
   showFooter = input(true);
   /**
    * An external reason to block submit (shown in the footer, disables the
@@ -97,6 +135,8 @@ export class ProcessConfigComponent {
   submitBlockedReason = input<string | null>(null);
 
   submitSteps = output<PipelineStep[]>();
+  /** The run action (see runLabel): the same steps, to stage and start. */
+  runSteps = output<PipelineStep[]>();
   /** A step's Crucible door was pressed (the action it took), so a host overlay can close before navigating. */
   doorOpened = output<string | null>();
 
@@ -189,6 +229,9 @@ export class ProcessConfigComponent {
     this.enabled.set(enabled);
     this.configs.set(configs);
     this.expandedSteps.set({});
+    this.trimExpanded.set(false);
+    this.trimStartInvalid.set(false);
+    this.trimEndInvalid.set(false);
   }
 
   isExpanded(type: PipelineStepType): boolean {
@@ -209,26 +252,59 @@ export class ProcessConfigComponent {
     return !this.aiLocked(type) || this.initialSteps() !== null;
   }
 
-  /** Only steps with options get the chevron: transcribe has none (its model is Settings › Transcription's). */
   openDoor(): void {
     const action = this.readiness.action();
     void this.readiness.openDoor();
     this.doorOpened.emit(action);
   }
 
+  /** Only steps with options get the chevron: transcribe has none (its model is Settings › Transcription's), nor has align words. */
   hasOptions(type: PipelineStepType): boolean {
-    return type !== 'transcribe';
+    return type !== 'transcribe' && type !== 'align-words';
   }
 
   config(type: PipelineStepType): Record<string, unknown> {
     return this.configs()[type];
   }
 
-  /** The composed pipeline, in canonical run order. */
+  /** The steps this recipe offers, in run order. */
+  readonly offered = computed(() =>
+    recipeSteps(this.host(), { offerAlignWords: this.offerAlignWords(), only: this.only() })
+  );
+
+  /** The offered steps' cards: definition, number, the line about their settings, and the hint. */
+  readonly cards = computed(() => {
+    const offered = this.offered();
+    const numbers = recipeNumbers(offered, this.numbered(), this.trimEnabled() ? 2 : 1);
+    const total = this.selectionCount();
+    const needs = this.needs();
+    return this.stepDefs
+      .filter(def => offered.includes(def.type))
+      .map((def, i) => ({ def, number: numbers[i], hint: recipeHint(def.type, total, needs[def.type]) }));
+  });
+
+  /** The line under a card's name: what its settings are. */
+  stepSub(type: PipelineStepType): string {
+    const config = this.config(type);
+    switch (type) {
+      case 'fix-aspect-ratio': return aspectSummary(config);
+      case 'normalize-audio': return loudnessSummary(config);
+      case 'transcribe': return 'On Crucible, words timed for snapping';
+      case 'align-words': return 'So highlights snap to the words';
+      case 'ai-analyze': {
+        const model = this.aiModelValue();
+        const name = model.includes(':') ? model.slice(model.indexOf(':') + 1) : model;
+        return this.isEnabled(type) && name ? `${this.partsSummary()} · ${name}` : this.partsSummary();
+      }
+    }
+  }
+
+  /** The composed pipeline, in canonical run order: the offered steps that are ticked. */
   steps = computed<PipelineStep[]>(() => {
     const configs = this.configs();
+    const offered = this.offered();
     return this.stepDefs
-      .filter(def => this.isEnabled(def.type))
+      .filter(def => offered.includes(def.type) && this.isEnabled(def.type))
       .map(def => {
         const config = { ...configs[def.type] };
         // Queued in its Crucible spelling: a legacy stored value goes as the option it resolved to.
@@ -245,21 +321,6 @@ export class ProcessConfigComponent {
    */
   composedSteps(): PipelineStep[] {
     return sortPipelineSteps(this.steps());
-  }
-
-  /** "3 of 5 already transcribed"-style hint per step, when relevant. */
-  doneHint(type: PipelineStepType): string | null {
-    const total = this.selectionCount();
-    if (total === 0) return null;
-    if (type === 'transcribe') {
-      const done = total - this.withoutTranscript();
-      return done > 0 ? `${done} of ${total} already transcribed` : null;
-    }
-    if (type === 'ai-analyze') {
-      const done = total - this.notAnalyzed();
-      return done > 0 ? `${done} of ${total} already analyzed` : null;
-    }
-    return null;
   }
 
   // ── AI analyze options: custom instructions, model picker ─────────────────
@@ -447,22 +508,54 @@ export class ProcessConfigComponent {
   }
 
   summary = computed(() => {
-    const stepCount = this.steps().length;
+    const stepCount = this.steps().length + (this.trimEnabled() && this.trimOn() ? 1 : 0);
     const videos = this.selectionCount();
     if (stepCount === 0) return 'Pick at least one step';
     const stepsText = `${stepCount} step${stepCount === 1 ? '' : 's'}`;
     const videosText = `${videos} video${videos === 1 ? '' : 's'}`;
-    return `${stepsText} → ${videosText}`;
+    return `${stepsText} for ${videosText}`;
   });
 
   /** Why Start is disabled, when it is (honest and actionable). */
   blockReason = computed<string | null>(() => {
     const external = this.submitBlockedReason();
     if (external) return external;
+    if (this.trimProblem()) return this.trimProblem();
     if (this.selectionCount() === 0) return 'Select at least one video';
-    if (this.steps().length === 0) return 'Pick at least one step';
+    if (this.steps().length === 0 && !(this.trimEnabled() && this.trimOn())) return 'Pick at least one step';
     return this.aiModelProblem();
   });
+
+  // ── The Trim card (a queued item's) ───────────────────────────────────────
+
+  /** A trim amount the timecode boxes could not read. */
+  readonly trimProblem = computed<string | null>(() =>
+    this.trimEnabled() && this.trimOn() && (this.trimStartInvalid() || this.trimEndInvalid())
+      ? 'Fix the trim: minutes and seconds go up to 59'
+      : null
+  );
+
+  /** "cut 00:03:10 off the start": the Trim card's line. */
+  readonly trimSub = computed(() => {
+    const start = this.trimStart() ?? 0;
+    const end = this.trimEnd() ?? 0;
+    const parts: string[] = [];
+    if (start > 0) parts.push(`${formatHms(start)} off the start`);
+    if (end > 0) parts.push(`${formatHms(end)} off the end`);
+    return parts.length ? `Cut ${parts.join(', ')}` : 'Cut an amount off the start or the end';
+  });
+
+  toggleTrim(): void {
+    this.trimOn.update(on => !on);
+  }
+
+  setTrimStartInvalid(invalid: boolean): void {
+    this.trimStartInvalid.set(invalid);
+  }
+
+  setTrimEndInvalid(invalid: boolean): void {
+    this.trimEndInvalid.set(invalid);
+  }
 
   /**
    * AI Analyze is on and can't be queued as set (no part checked, or its model
@@ -582,13 +675,25 @@ export class ProcessConfigComponent {
   }
 
   submit(): void {
-    if (!this.canSubmit()) return;
+    const steps = this.submittable();
+    if (steps) this.submitSteps.emit(steps);
+  }
+
+  /** The run action: the same steps, to stage and start. */
+  run(): void {
+    const steps = this.submittable();
+    if (steps) this.runSteps.emit(steps);
+  }
+
+  /** The steps to submit, remembered as the last used; null when they can't go. */
+  private submittable(): PipelineStep[] | null {
+    if (!this.canSubmit()) return null;
     const steps = sortPipelineSteps(this.steps());
-    if (steps.length === 0) return;
+    if (steps.length === 0 && !(this.trimEnabled() && this.trimOn())) return null;
     if (this.persistSticky()) {
       this.presetsService.rememberSteps(steps);
     }
-    this.submitSteps.emit(steps);
+    return steps;
   }
 
   // ── Initial state: restore the last-used combination ──────────────────────
@@ -598,6 +703,7 @@ export class ProcessConfigComponent {
       'fix-aspect-ratio': false,
       'normalize-audio': false,
       transcribe: false,
+      'align-words': false,
       'ai-analyze': false,
     };
   }

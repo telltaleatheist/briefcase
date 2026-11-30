@@ -1,38 +1,40 @@
-<section class="process-config" aria-label="Process selected videos">
-  @if (showHeader()) {
-    <div class="pc-header">
-      <span class="pc-title">Process</span>
-      <span class="pc-count">{{ selectionCount() }} selected</span>
-    </div>
-  }
-
-  <!-- Preset chips: one click composes the pipeline -->
-  <div class="preset-row">
-    @for (preset of presets(); track preset.id) {
-      <span class="preset-chip" [class.active]="isPresetActive(preset)">
-        <button
-          type="button"
-          class="chip-apply"
-          (click)="applyPreset(preset)"
-          [title]="'Apply preset: ' + preset.name">
-          {{ preset.name }}
-        </button>
-        <button
-          type="button"
-          class="chip-delete"
-          (click)="deletePreset(preset.id)"
-          [attr.aria-label]="'Delete preset ' + preset.name">×</button>
-      </span>
+<section class="process-config recipe" aria-label="Recipe">
+  <div class="hd">
+    @if (heading()) {
+      <b>{{ heading() }}</b>
     }
+    <span class="grow"></span>
     @if (!savingPreset()) {
       <button
         type="button"
-        class="chip-save"
+        class="link-btn"
         [disabled]="steps().length === 0"
         (click)="startSavePreset()"
-        title="Save the current steps as a preset">+ Save preset</button>
+        title="Save the ticked steps as a preset">Save as preset</button>
     }
   </div>
+
+  <!-- Presets: one click sets the recipe -->
+  @if (presets().length > 0) {
+    <div class="preset-row">
+      @for (preset of presets(); track preset.id) {
+        <span class="preset-chip" [class.active]="isPresetActive(preset)">
+          <button
+            type="button"
+            class="chip-apply"
+            (click)="applyPreset(preset)"
+            [title]="'Use the preset ' + preset.name">
+            {{ preset.name }}
+          </button>
+          <button
+            type="button"
+            class="chip-delete"
+            (click)="deletePreset(preset.id)"
+            [attr.aria-label]="'Delete the preset ' + preset.name"><ui-icon name="close" [size]="10" /></button>
+        </span>
+      }
+    </div>
+  }
 
   @if (savingPreset()) {
     <div class="save-preset-row">
@@ -40,6 +42,7 @@
         type="text"
         class="preset-name-input"
         placeholder="Preset name…"
+        aria-label="Preset name"
         [value]="presetName()"
         (input)="onPresetNameInput($event)"
         (keydown.enter)="confirmSavePreset()"
@@ -49,76 +52,80 @@
     </div>
   }
 
-  <!-- Pipeline steps: selectable cards, in run order. The card is the checkbox;
-       the chevron expands its options without toggling the step. -->
+  <!-- The steps, in run order. The card ticks the step; the chevron opens its settings. -->
   <div class="steps-list">
-    @for (def of stepDefs; track def.type) {
-      <div class="step">
-        <div
-          class="step-card"
-          [class.on]="isEnabled(def.type)"
-          [class.disabled]="aiLocked(def.type)"
-          [attr.title]="aiLocked(def.type) ? readiness.reason() : null">
-          <label class="step-lead">
-            <input
-              type="checkbox"
-              class="step-box"
-              [checked]="isEnabled(def.type)"
-              [disabled]="aiLocked(def.type)"
-              (change)="toggleStep(def.type)" />
-            <span class="step-text">
-              <span class="step-title">{{ def.label }}</span>
-              @if (aiLocked(def.type)) {
-                <span class="step-sub step-reason">{{ readiness.reason() }}</span>
-              } @else {
-                @if (def.type === 'ai-analyze' && isEnabled(def.type)) {
-                  <span class="step-sub">{{ partsSummary() }}</span>
-                }
-                @if (doneHint(def.type)) {
-                  <span class="step-sub">{{ doneHint(def.type) }}</span>
-                }
-              }
-            </span>
-          </label>
-
-          @if (aiLocked(def.type)) {
-            @if (readiness.doorLabel(); as door) {
-              <button type="button" class="link-affordance" (click)="$event.stopPropagation(); openDoor()">{{ door }}</button>
-            }
-          } @else if (isEnabled(def.type) && hasOptions(def.type)) {
-            <button
-              type="button"
-              class="step-chevron"
-              [class.open]="isExpanded(def.type)"
-              (click)="$event.stopPropagation(); toggleExpanded(def.type)"
-              [attr.aria-expanded]="isExpanded(def.type)"
-              [attr.aria-label]="'Options for ' + def.label">
-              <svg class="chevron-icon" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
-                <path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-            </button>
-          }
-        </div>
-
-        @if (isExpanded(def.type) && isEnabled(def.type)) {
+    @if (trimEnabled()) {
+      <ui-recipe-step
+        label="Trim"
+        number="1"
+        [sub]="trimSub()"
+        [on]="trimOn()"
+        [expandable]="trimOn()"
+        [expanded]="trimExpanded() && trimOn()"
+        (toggled)="toggleTrim()"
+        (expandToggled)="trimExpanded.set(!trimExpanded())">
+        @if (trimExpanded() && trimOn()) {
           <div class="step-options">
-            @switch (def.type) {
+            <div class="opt-block">
+              <span class="opt-label">Off the start</span>
+              <ui-timecode-input
+                label="Off the start"
+                [seconds]="trimStart()"
+                (secondsChange)="trimStart.set($event)"
+                (invalid)="setTrimStartInvalid($event)" />
+            </div>
+            <div class="opt-block">
+              <span class="opt-label">Off the end</span>
+              <ui-timecode-input
+                label="Off the end"
+                [seconds]="trimEnd()"
+                (secondsChange)="trimEnd.set($event)"
+                (invalid)="setTrimEndInvalid($event)" />
+              <span class="opt-hint">An amount cut off the end, not a timecode. It is measured against the real length.</span>
+            </div>
+            @if (trimProblem(); as problem) {
+              <span class="opt-error">{{ problem }}</span>
+            }
+          </div>
+        }
+      </ui-recipe-step>
+    }
+
+    @for (card of cards(); track card.def.type) {
+      <ui-recipe-step
+        [label]="card.def.label"
+        [number]="card.number"
+        [sub]="stepSub(card.def.type)"
+        [hint]="card.hint"
+        [on]="isEnabled(card.def.type)"
+        [disabled]="aiLocked(card.def.type)"
+        [reason]="aiLocked(card.def.type) ? readiness.reason() : null"
+        [expandable]="!aiLocked(card.def.type) && isEnabled(card.def.type) && hasOptions(card.def.type)"
+        [expanded]="isExpanded(card.def.type) && isEnabled(card.def.type)"
+        (toggled)="toggleStep(card.def.type)"
+        (expandToggled)="toggleExpanded(card.def.type)">
+        @if (aiLocked(card.def.type) && readiness.doorLabel(); as door) {
+          <button recipeDoor type="button" class="link-affordance" (click)="$event.stopPropagation(); openDoor()">{{ door }}</button>
+        }
+        @if (isExpanded(card.def.type) && isEnabled(card.def.type)) {
+          <div class="step-options">
+            @switch (card.def.type) {
               @case ('fix-aspect-ratio') {
                 <label class="opt">
                   <span>Ratio</span>
-                  <select [value]="config(def.type)['targetRatio']" (change)="onSelectOption(def.type, 'targetRatio', $event)">
+                  <select [value]="config(card.def.type)['targetRatio']" (change)="onSelectOption(card.def.type, 'targetRatio', $event)">
+                    <option value="auto">Auto</option>
                     <option value="16:9">16:9</option>
+                    <option value="9:16">9:16</option>
                     <option value="4:3">4:3</option>
                     <option value="1:1">1:1</option>
-                    <option value="9:16">9:16</option>
-                    <option value="auto">Auto</option>
                   </select>
                 </label>
                 <label class="opt check">
                   <input
                     type="checkbox"
-                    [checked]="config(def.type)['stripBlackBars'] === true"
-                    (change)="onCheckboxOption(def.type, 'stripBlackBars', $event)" />
+                    [checked]="config(card.def.type)['stripBlackBars'] === true"
+                    (change)="onCheckboxOption(card.def.type, 'stripBlackBars', $event)" />
                   <span>Strip black bars</span>
                 </label>
               }
@@ -135,7 +142,7 @@
                     max="-9"
                     step="1"
                     [value]="audioLevelValue()"
-                    (input)="onNumberOption(def.type, 'targetLevel', $event)"
+                    (input)="onNumberOption(card.def.type, 'targetLevel', $event)"
                     aria-label="Target loudness in LUFS" />
                   <span class="opt-hint">{{ audioLevelDescription() }}</span>
                 </div>
@@ -162,6 +169,23 @@
                   </div>
                   @if (partsHint(); as hint) {
                     <span class="opt-hint">{{ hint }}</span>
+                  }
+                </div>
+
+                <!-- AI model picker: the connected Crucible's options (app-ai-model-select) -->
+                <div class="opt-block">
+                  <span class="opt-label">Model</span>
+                  <app-ai-model-select
+                    class="opt-model"
+                    ariaLabel="AI model"
+                    [value]="aiModelValue()"
+                    (valueChange)="onAiModelValue($event)" />
+                  @if (aiModelValue() && !aiModelUnavailable()) {
+                    @if (isCurrentModelDefault()) {
+                      <span class="opt-note">This is your default model</span>
+                    } @else {
+                      <button type="button" class="link-btn" (click)="saveAiAsDefault()">Save as default</button>
+                    }
                   }
                 </div>
 
@@ -193,41 +217,26 @@
                   <textarea
                     class="opt-textarea"
                     rows="3"
-                    placeholder="Optional — focus the analysis (e.g. flag logical fallacies)"
+                    placeholder="Optional: focus the analysis (e.g. flag logical fallacies)"
                     aria-label="Custom analysis instructions"
-                    [value]="config(def.type)['customInstructions'] ?? ''"
-                    (input)="onTextOption(def.type, 'customInstructions', $event)"></textarea>
+                    [value]="config(card.def.type)['customInstructions'] ?? ''"
+                    (input)="onTextOption(card.def.type, 'customInstructions', $event)"></textarea>
                   @if (instructionsHistoryError()) {
                     <div class="opt-error">
-                      Couldn't load instruction history
+                      Couldn't load the instructions you used before
                       <button type="button" class="retry-link" (click)="loadInstructionsHistory()">Retry</button>
                     </div>
-                  }
-                </div>
-
-                <!-- AI model picker: the connected Crucible's options (app-ai-model-select) -->
-                <div class="opt-block">
-                  <div class="opt">
-                    <span>Model</span>
-                    <app-ai-model-select
-                      class="opt-model"
-                      ariaLabel="AI model"
-                      [value]="aiModelValue()"
-                      (valueChange)="onAiModelValue($event)" />
-                  </div>
-                  @if (aiModelValue() && !aiModelUnavailable()) {
-                    @if (isCurrentModelDefault()) {
-                      <span class="opt-note">This is your default model</span>
-                    } @else {
-                      <button type="button" class="link-btn" (click)="saveAiAsDefault()">Save as default</button>
-                    }
                   }
                 </div>
               }
             }
           </div>
         }
-      </div>
+      </ui-recipe-step>
+    } @empty {
+      @if (!trimEnabled()) {
+        <p class="empty-note">{{ emptyNote() }}</p>
+      }
     }
   </div>
 
@@ -236,9 +245,14 @@
       <span class="summary" [class.warn]="blockReason()" [class.empty]="steps().length === 0">
         {{ blockReason() ?? summary() }}
       </span>
-      <button type="button" class="submit-btn" [disabled]="!canSubmit()" (click)="submit()">
-        {{ submitLabel() }}
-      </button>
+      <div class="pc-actions">
+        <ui-button size="sm" [variant]="runLabel() ? 'secondary' : 'primary'" [disabled]="!canSubmit()" (pressed)="submit()">
+          {{ submitLabel() }}
+        </ui-button>
+        @if (runLabel()) {
+          <ui-button size="sm" variant="primary" [disabled]="!canSubmit()" (pressed)="run()">{{ runLabel() }}</ui-button>
+        }
+      </div>
     </div>
   }
 </section>
