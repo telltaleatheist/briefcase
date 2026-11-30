@@ -1,0 +1,527 @@
+import {
+  ChangeDetectorRef, Component, ElementRef, EventEmitter, Input, NgZone, OnChanges, OnDestroy, Output, SimpleChanges, ViewChild, inject,
+} from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { HttpClient } from '@angular/common/http';
+import { firstValueFrom } from 'rxjs';
+import { MuteSection, TimelineSection, WaveformData } from '../../models/video-editor.model';
+import { formatHms } from '../../core/format';
+import { getApiBase } from '../../core/runtime-url';
+import { NotificationService } from '../../services/notification.service';
+import { shownRows } from '../export-dialog/export-list';
+import {
+  CutFile, CutRoomState, EMPTY_CUT_ROOM, JOIN_LABEL, TimelineLayout,
+  breakStoriesOf, clipFromSection, clipOrder, filesOf, insertClipAt, isOnTimeline, layoutTimeline, makeStory,
+  newStoryId, removeClips, renameStory, storyOf,
+} from './cut-room-model';
+import { buildExportJobs } from './cut-room-export';
+import { CutRoomService } from './cut-room.service';
+import { previewLookAt } from './preview-look';
+import { CutRoomEdit, CutTimelineComponent } from './timeline/cut-timeline.component';
+
+/** Seconds J jumps back, and ←/→ skip. */
+const SKIP_SECONDS = 5;
+/** L pressed again while playing: these speeds in turn. */
+const L_RATES = [1, 2, 4];
+
+/**
+ * The Cut Room: the video's highlights in a bin, the timeline of what export will produce
+ * (loose clips and stories, in play order), a preview of the file under the playhead, and the
+ * Files list with Export. Everything it edits goes out through `edit`, so Scout records it for
+ * undo and saves it; the view keeps only what is on screen (selection, playhead, the bin's search).
+ */
+@Component({
+  selector: 'app-cut-room',
+  standalone: true,
+  imports: [CommonModule, CutTimelineComponent],
+  templateUrl: './cut-room.component.html',
+  styleUrls: ['./cut-room.component.scss'],
+})
+export class CutRoomComponent implements OnChanges, OnDestroy {
+  private http = inject(HttpClient);
+  private zone = inject(NgZone);
+  private cdr = inject(ChangeDetectorRef);
+  private notifications = inject(NotificationService);
+  private cutRooms = inject(CutRoomService);
+  private readonly API_BASE = getApiBase();
+
+  @Input() videoId: string | null = null;
+  @Input() videoTitle = '';
+  @Input() videoUrl: string | undefined;
+  @Input() state: CutRoomState = EMPTY_CUT_ROOM;
+  /** The Cut Room has loaded from the library (until then nothing can be edited). */
+  @Input() ready = false;
+  /** The source video's length. */
+  @Input() duration = 0;
+  /** The highlights, as Scout's side panel lists them (its order and filters). */
+  @Input() highlights: TimelineSection[] = [];
+  @Input() colorOf: (clipId: string, category: string) => string = () => '#6c757d';
+  @Input() waveformData: WaveformData | null = null;
+  /** Scout's volume (1 = 100%, up to 10). */
+  @Input() volume = 1;
+  @Input() muteSections: MuteSection[] = [];
+
+  @Output() edit = new EventEmitter<CutRoomEdit>();
+  @Output() back = new EventEmitter<void>();
+
+  @ViewChild(CutTimelineComponent) private timeline?: CutTimelineComponent;
+  @ViewChild('preview') private previewRef?: ElementRef<HTMLVideoElement>;
+
+  layout: TimelineLayout = layoutTimeline(EMPTY_CUT_ROOM);
+  files: CutFile[] = [];
+  selected = new Set<string>();
+  private anchorId: string | null = null;
+
+  /** Timeline seconds. */
+  playheadTime = 0;
+  playing = false;
+  private rateIndex = 0;
+  /** The clip of the layout the preview is playing. */
+  private piece = -1;
+  private raf = 0;
+  black = 0;
+
+  search = '';
+  exporting = false;
+
+  /** A drag from the bin: the highlight, the ghost's place, and where it would land. */
+  binDrag: { section: TimelineSection; x: number; y: number; moved: boolean; x0: number; y0: number; gap: number | null; seam: number | null } | null = null;
+
+  /** The Files row whose story name is being edited. */
+  renamingFileId: string | null = null;
+
+  // Web Audio: the preview's volume can go past 100% like Scout's, and fades ramp it.
+  private audio?: { ctx: AudioContext; gain: GainNode };
+
+  readonly joinLabel = JOIN_LABEL;
+  readonly formatHms = formatHms;
+
+  ngOnChanges(changes: SimpleChanges): void {
+    if (changes['state'] || changes['videoId']) {
+      this.layout = layoutTimeline(this.state);
+      this.files = filesOf(this.state);
+      // Clips no longer on the timeline (an undo, a drag off) can't stay selected.
+      for (const id of [...this.selected]) if (!isOnTimeline(this.state, id)) this.selected.delete(id);
+      if (this.playheadTime > this.layout.duration) this.playheadTime = this.layout.duration;
+      if (this.playing) this.piece = this.pieceAt(this.playheadTime);
+      else this.showFrame();
+    }
+    if (changes['videoId'] && !changes['videoId'].firstChange) {
+      this.pause();
+      this.selected.clear();
+      this.playheadTime = 0;
+      this.search = '';
+    }
+    if (changes['volume']) this.applyLook();
+  }
+
+  ngOnDestroy(): void {
+    this.pause();
+    this.endBinDrag();
+    void this.audio?.ctx.close().catch(() => undefined);
+  }
+
+  // Everything that changes this view from outside a template event (window pointer listeners,
+  // the playback frame loop, an HTTP reply) marks it for check: the app shell is OnPush, so
+  // otherwise the change would show only with the next click.
+
+  // ── Bin ───────────────────────────────────────────────────────────────────
+  get binRows(): TimelineSection[] {
+    return shownRows(this.highlights, this.search, new Set());
+  }
+
+  onTimeline(id: string): boolean {
+    return isOnTimeline(this.state, id);
+  }
+
+  /** The + on a bin row: append it to the end of the timeline. */
+  addToEnd(section: TimelineSection, ev: Event): void {
+    ev.stopPropagation();
+    this.insert(section, clipOrder(this.state).length);
+  }
+
+  private insert(section: TimelineSection, gap: number): void {
+    if (!this.ready || this.onTimeline(section.id)) return;
+    this.edit.emit({ next: insertClipAt(this.state, clipFromSection(section, this.duration), gap), label: 'Add to the timeline' });
+    this.selected = new Set([section.id]);
+  }
+
+  onBinPointerDown(section: TimelineSection, ev: PointerEvent): void {
+    if (ev.button !== 0 || !this.ready || this.onTimeline(section.id)) return;
+    if ((ev.target as HTMLElement).closest('button')) return;
+    ev.preventDefault();
+    this.binDrag = { section, x: ev.clientX, y: ev.clientY, x0: ev.clientX, y0: ev.clientY, moved: false, gap: null, seam: null };
+    this.zone.runOutsideAngular(() => {
+      window.addEventListener('pointermove', this.onBinMove);
+      window.addEventListener('pointerup', this.onBinUp);
+      window.addEventListener('pointercancel', this.onBinCancel);
+    });
+  }
+
+  private readonly onBinMove = (ev: PointerEvent) => {
+    const d = this.binDrag;
+    if (!d) return;
+    if (!d.moved && Math.hypot(ev.clientX - d.x0, ev.clientY - d.y0) < 5) return;
+    this.zone.run(() => {
+      this.cdr.markForCheck();
+      d.moved = true;
+      d.x = ev.clientX;
+      d.y = ev.clientY;
+      const target = this.timeline?.dropTargetAt(ev.clientX, ev.clientY) ?? null;
+      d.gap = target?.gap ?? null;
+      d.seam = target?.seam ?? null;
+    });
+  };
+
+  private readonly onBinUp = () => {
+    const d = this.binDrag;
+    this.zone.run(() => {
+      this.cdr.markForCheck();
+      this.endBinDrag();
+      if (d?.moved && d.gap !== null) this.insert(d.section, d.gap);
+    });
+  };
+
+  private readonly onBinCancel = () => this.zone.run(() => {
+    this.cdr.markForCheck();
+    this.endBinDrag();
+  });
+
+  /** Where the bin drag would land on the timeline, for its insertion seam. */
+  get externalDropAt(): number | null {
+    return this.binDrag?.moved ? this.binDrag.seam : null;
+  }
+
+  private endBinDrag(): void {
+    this.binDrag = null;
+    window.removeEventListener('pointermove', this.onBinMove);
+    window.removeEventListener('pointerup', this.onBinUp);
+    window.removeEventListener('pointercancel', this.onBinCancel);
+  }
+
+  // ── Selection and the timeline's tools ─────────────────────────────────────
+  get selectedOnTimeline(): string[] {
+    return clipOrder(this.state).filter(id => this.selected.has(id));
+  }
+
+  /** Two or more clips picked, and not already exactly one story. */
+  get canMakeStory(): boolean {
+    const ids = this.selectedOnTimeline;
+    if (ids.length < 2) return false;
+    const story = storyOf(this.state, ids[0]);
+    return !story || story.clipIds.length !== ids.length || !ids.every(id => story.clipIds.includes(id));
+  }
+
+  get canBreak(): boolean {
+    return this.selectedOnTimeline.some(id => !!storyOf(this.state, id));
+  }
+
+  onClipClick(e: { id: string; time: number; additive: boolean; range: boolean }): void {
+    const order = clipOrder(this.state);
+    if (e.range && this.anchorId && order.includes(this.anchorId)) {
+      const [a, b] = [order.indexOf(this.anchorId), order.indexOf(e.id)].sort((x, y) => x - y);
+      this.selected = new Set([...this.selected, ...order.slice(a, b + 1)]);
+    } else if (e.additive) {
+      const next = new Set(this.selected);
+      if (next.has(e.id)) next.delete(e.id);
+      else next.add(e.id);
+      this.selected = next;
+      this.anchorId = e.id;
+    } else {
+      this.selected = new Set([e.id]);
+      this.anchorId = e.id;
+    }
+    this.seekTo(e.time);
+  }
+
+  onStoryClick(storyId: string): void {
+    const file = this.layout.files.find(f => f.file.id === storyId);
+    if (!file) return;
+    this.selected = new Set(file.file.clips.map(c => c.sectionId));
+    this.seekTo(file.start);
+  }
+
+  clearSelection(): void {
+    this.selected = new Set();
+  }
+
+  makeStory(): void {
+    const ids = this.selectedOnTimeline;
+    if (!this.canMakeStory) return;
+    this.edit.emit({ next: makeStory(this.state, ids, newStoryId()), label: 'Make story' });
+  }
+
+  breakStory(): void {
+    const next = breakStoriesOf(this.state, this.selectedOnTimeline);
+    if (next !== this.state) this.edit.emit({ next, label: 'Break story' });
+  }
+
+  removeSelected(): void {
+    const ids = this.selectedOnTimeline;
+    if (!ids.length) return;
+    this.edit.emit({ next: removeClips(this.state, ids), label: ids.length === 1 ? 'Take off the timeline' : `Take ${ids.length} clips off the timeline` });
+    this.selected = new Set();
+  }
+
+  onTimelineEdit(e: CutRoomEdit): void {
+    this.edit.emit(e);
+  }
+
+  // ── Files ─────────────────────────────────────────────────────────────────
+  get totalLength(): number {
+    return this.files.reduce((t, f) => t + f.length, 0);
+  }
+
+  /** The file under the playhead (what Play plays). */
+  get focusedFileIndex(): number {
+    return this.layout.files.findIndex(f => this.playheadTime >= f.start && this.playheadTime < f.end);
+  }
+
+  fileSub(file: CutFile): string {
+    if (file.kind === 'clip') return `clip · ${formatHms(file.clips[0].in)} - ${formatHms(file.clips[0].out)}`;
+    const joins = [...new Set(file.joins.map(j => JOIN_LABEL[j].replace(' · 0.5s', '').toLowerCase()))].join(', ');
+    return `story · ${file.clips.length} clips joined · ${joins}`;
+  }
+
+  onFileClick(index: number): void {
+    const f = this.layout.files[index];
+    if (!f) return;
+    this.selected = new Set(f.file.clips.map(c => c.sectionId));
+    this.seekTo(f.start);
+  }
+
+  startFileRename(file: CutFile, ev: MouseEvent): void {
+    if (file.kind !== 'story') return;
+    ev.stopPropagation();
+    this.renamingFileId = file.id;
+    setTimeout(() => {
+      const input = document.querySelector('.file-name-input') as HTMLInputElement | null;
+      input?.focus();
+      input?.select();
+    });
+  }
+
+  onFileRenameKeydown(file: CutFile, ev: KeyboardEvent): void {
+    ev.stopPropagation();
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      this.commitFileRename(file, (ev.target as HTMLInputElement).value);
+    } else if (ev.key === 'Escape') {
+      ev.preventDefault();
+      this.renamingFileId = null;
+    }
+  }
+
+  commitFileRename(file: CutFile, value: string): void {
+    if (this.renamingFileId !== file.id) return;
+    this.renamingFileId = null;
+    const next = renameStory(this.state, file.id, value);
+    if (next !== this.state) this.edit.emit({ next, label: 'Rename story' });
+  }
+
+  /** One queue job per Files row, started at once. */
+  async export(): Promise<void> {
+    const libraryId = this.cutRooms.libraryOf(this.videoId);
+    if (!this.videoId || !libraryId || !this.files.length || this.exporting) return;
+    this.exporting = true;
+    const jobs = buildExportJobs(this.files, { videoId: this.videoId, libraryId, muteSections: this.muteSections });
+    try {
+      await firstValueFrom(this.http.post(`${this.API_BASE}/queue/jobs/bulk`, { jobs, paused: false }));
+      const n = jobs.length;
+      this.notifications.success('Export started', `${n} file${n === 1 ? '' : 's'} from the Cut Room queued.`, true);
+    } catch (error) {
+      console.error('Cut Room export failed to queue:', error);
+      this.notifications.error('Export failed', 'The Cut Room could not queue its files.', true);
+    } finally {
+      this.exporting = false;
+      this.cdr.markForCheck();
+    }
+  }
+
+  // ── Preview ───────────────────────────────────────────────────────────────
+  get focusedFile(): CutFile | null {
+    return this.layout.files[this.focusedFileIndex]?.file ?? (this.files.length && this.playheadTime >= this.layout.duration ? this.files[this.files.length - 1] : null);
+  }
+
+  /** Where in the focused file the playhead is, and how long the file plays. */
+  get fileClock(): string {
+    const f = this.layout.files[this.focusedFileIndex] ?? this.layout.files[this.layout.files.length - 1];
+    if (!f) return `${formatHms(0)} / ${formatHms(0)}`;
+    return `${formatHms(Math.min(this.playheadTime, f.end) - f.start)} / ${formatHms(f.end - f.start)}`;
+  }
+
+  private pieceAt(t: number): number {
+    if (!this.layout.clips.length) return -1;
+    const i = this.layout.clips.findIndex(p => t < p.end);
+    return i < 0 ? this.layout.clips.length - 1 : i;
+  }
+
+  seekTo(t: number): void {
+    this.playheadTime = Math.max(0, Math.min(this.layout.duration, t));
+    this.piece = this.pieceAt(this.playheadTime);
+    this.showFrame();
+  }
+
+  /** Put the preview on the source frame under the playhead. */
+  private showFrame(): void {
+    const video = this.previewRef?.nativeElement;
+    const p = this.layout.clips[this.pieceAt(this.playheadTime)];
+    if (video && p) {
+      const src = p.clip.in + Math.max(0, Math.min(p.end, this.playheadTime) - p.start);
+      if (Math.abs(video.currentTime - src) > 0.04) video.currentTime = src;
+    }
+    this.applyLook();
+  }
+
+  togglePlay(): void {
+    if (this.playing) this.pause();
+    else this.play();
+  }
+
+  /** Play the file under the playhead to its end (from its start when the playhead is at the end). */
+  play(rate = 1): void {
+    const video = this.previewRef?.nativeElement;
+    if (!video || !this.layout.clips.length) return;
+    let i = this.pieceAt(this.playheadTime);
+    const file = this.layout.files[this.layout.clips[i].fileIndex];
+    if (this.playheadTime >= file.end - 0.05) {
+      this.playheadTime = file.start;
+      i = this.pieceAt(file.start);
+    }
+    this.piece = i;
+    this.ensureAudio();
+    void this.audio?.ctx.resume().catch(() => undefined);
+    this.showFrame();
+    video.playbackRate = rate;
+    video.play().then(() => {
+      this.playing = true;
+      this.cdr.markForCheck();
+      this.timeline?.refresh();
+      this.zone.runOutsideAngular(() => { this.raf = requestAnimationFrame(this.tick); });
+    }).catch(err => console.error('Cut Room preview could not play:', err));
+  }
+
+  pause(): void {
+    this.playing = false;
+    this.rateIndex = 0;
+    cancelAnimationFrame(this.raf);
+    this.previewRef?.nativeElement.pause();
+  }
+
+  /**
+   * Follow the video: move the playhead with it, go on to the next clip of the file when this one
+   * reaches its out point, and stop at the end of the file.
+   */
+  private readonly tick = () => {
+    const video = this.previewRef?.nativeElement;
+    const p = this.layout.clips[this.piece];
+    if (!this.playing || !video || !p) return;
+    const src = video.currentTime;
+    this.zone.run(() => {
+      this.cdr.markForCheck();
+      if (src >= p.clip.out - 0.03 || video.ended) {
+        const next = this.layout.clips[this.piece + 1];
+        if (next && next.fileIndex === p.fileIndex) {
+          this.piece++;
+          video.currentTime = next.clip.in;
+          this.playheadTime = next.start;
+        } else {
+          this.playheadTime = p.end;
+          this.pause();
+        }
+      } else {
+        this.playheadTime = Math.max(p.start, Math.min(p.end, p.start + (src - p.clip.in)));
+      }
+      this.applyLook();
+      this.timeline?.refresh();
+    });
+    if (this.playing) this.raf = requestAnimationFrame(this.tick);
+  };
+
+  private applyLook(): void {
+    const look = previewLookAt(this.layout, this.playheadTime);
+    this.black = look.black;
+    const level = Math.max(0, this.volume) * look.gain;
+    if (this.audio) this.audio.gain.gain.value = level;
+    else if (this.previewRef) this.previewRef.nativeElement.volume = Math.min(1, level);
+  }
+
+  /** Route the preview through a gain node, so it can be louder than 100% like Scout. */
+  private ensureAudio(): void {
+    const video = this.previewRef?.nativeElement;
+    if (this.audio || !video) return;
+    try {
+      const ctx = new AudioContext();
+      const gain = ctx.createGain();
+      ctx.createMediaElementSource(video).connect(gain);
+      gain.connect(ctx.destination);
+      video.volume = 1;
+      this.audio = { ctx, gain };
+    } catch (error) {
+      // The element still plays at up to 100% through its own volume.
+      console.warn('Cut Room preview: no Web Audio, volume capped at 100%:', error);
+    }
+  }
+
+  // ── Keys (Scout hands them over while the Cut Room is open) ───────────────
+  onKeydown(event: KeyboardEvent): void {
+    const meta = event.metaKey || event.ctrlKey;
+    const key = event.key.toLowerCase();
+    if (meta && key === 'g') {
+      event.preventDefault();
+      if (event.shiftKey) this.breakStory();
+      else this.makeStory();
+    } else if (meta && (key === '=' || key === '+')) {
+      event.preventDefault();
+      this.timeline?.zoomBy(1.25);
+    } else if (meta && key === '-') {
+      event.preventDefault();
+      this.timeline?.zoomBy(1 / 1.25);
+    } else if (meta && key === '0') {
+      event.preventDefault();
+      this.timeline?.zoomToFit();
+    } else if (meta && key === 'a') {
+      event.preventDefault();
+      this.selected = new Set(clipOrder(this.state));
+    } else if (meta && key === 'e') {
+      event.preventDefault();
+      void this.export();
+    } else if (meta) {
+      return;
+    } else if (event.code === 'Space') {
+      event.preventDefault();
+      this.togglePlay();
+    } else if (key === 'k') {
+      event.preventDefault();
+      this.pause();
+    } else if (key === 'l') {
+      event.preventDefault();
+      if (this.playing) {
+        this.rateIndex = Math.min(L_RATES.length - 1, this.rateIndex + 1);
+        const video = this.previewRef?.nativeElement;
+        if (video) video.playbackRate = L_RATES[this.rateIndex];
+      } else {
+        this.play();
+      }
+    } else if (key === 'j' || event.key === 'ArrowLeft') {
+      event.preventDefault();
+      this.skip(-SKIP_SECONDS);
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      this.skip(SKIP_SECONDS);
+    } else if (event.key === 'Delete' || event.key === 'Backspace') {
+      event.preventDefault();
+      this.removeSelected();
+    } else if (event.key === 'Escape') {
+      this.clearSelection();
+    }
+  }
+
+  private skip(seconds: number): void {
+    const wasPlaying = this.playing;
+    if (wasPlaying) this.pause();
+    this.seekTo(this.playheadTime + seconds);
+    this.timeline?.refresh();
+    if (wasPlaying) this.play();
+  }
+}

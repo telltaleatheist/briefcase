@@ -1,0 +1,443 @@
+// The Cut Room in ContentStudio's editor look (editor.component.scss): Final Cut Pro's
+// near-black charcoal chrome and pure-black viewer, whatever the app's theme. Briefcase's orange
+// is the accent (selection, stories, the primary button).
+
+:host {
+  display: block;
+  height: 100%;
+  min-height: 0;
+}
+
+.cut-room {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: #1e1e1e;
+  color: #e8e8ea;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-size: 13px;
+  user-select: none;
+}
+
+.tc,
+.timecode,
+.len,
+.n {
+  font-variant-numeric: tabular-nums;
+}
+
+// ── Top bar ────────────────────────────────────────────────────────────────
+.room-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 36px;
+  padding: 0 12px;
+  background: #252528;
+  border-bottom: 1px solid #0d0d0e;
+
+  .back-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 10px 0 6px;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    color: #e6e6ea;
+    background: #2c2c30;
+    border: 1px solid #3a3a40;
+    border-radius: 5px;
+    cursor: pointer;
+
+    &:hover { background: #37373d; border-color: #4a4a52; }
+    &:focus-visible { outline: 2px solid #ff6b35; outline-offset: 1px; }
+  }
+
+  .room-title {
+    font-weight: 700;
+    letter-spacing: 0.02em;
+  }
+
+  .room-video {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: #9a9aa2;
+  }
+
+  .room-wait {
+    margin-left: auto;
+    font-size: 12px;
+    color: #9a9aa2;
+  }
+}
+
+// ── Bin | preview | files ──────────────────────────────────────────────────
+.room-top {
+  flex: 1 1 auto;
+  min-height: 200px;
+  display: grid;
+  grid-template-columns: minmax(220px, 290px) minmax(0, 1fr) minmax(220px, 300px);
+  border-bottom: 1px solid #0d0d0e;
+}
+
+.bin,
+.files {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: #232326;
+}
+
+.bin { border-right: 1px solid #0d0d0e; }
+.files { border-left: 1px solid #0d0d0e; }
+
+.pane-head {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid #0d0d0e;
+
+  h4 {
+    margin: 0;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #9a9aa2;
+  }
+}
+
+.search {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 9px;
+  font: inherit;
+  font-size: 12.5px;
+  color: #e8e8ea;
+  background: #161618;
+  border: 1px solid #3a3a40;
+  border-radius: 6px;
+  user-select: text;
+
+  &:focus { outline: 2px solid #ff6b35; outline-offset: -1px; }
+}
+
+.bin-list,
+.files-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bin-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  padding: 7px 9px;
+  background: #2a2a2e;
+  border: 1px solid #3a3a40;
+  border-left: 3px solid var(--c, #6c757d);
+  border-radius: 6px;
+  cursor: grab;
+  touch-action: none;
+
+  &:hover { border-color: #55555c; border-left-color: var(--c, #6c757d); }
+  &.on { opacity: 0.5; cursor: default; }
+  &.lifted { opacity: 0.4; }
+
+  .bin-text { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+
+  .t {
+    font-size: 12px;
+    line-height: 1.35;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .on-tag {
+    font-size: 10px;
+    font-weight: 600;
+    color: #ff8c5a;
+  }
+}
+
+.item-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 10.5px;
+  color: #9a9aa2;
+}
+
+.chip {
+  padding: 1px 6px;
+  font-size: 9.5px;
+  font-weight: 600;
+  text-transform: capitalize;
+  color: #fff;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+
+.add-btn {
+  align-self: start;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: #c8c8ce;
+  background: #2c2c30;
+  border: 1px solid #3a3a40;
+  border-radius: 5px;
+  cursor: pointer;
+
+  &:hover:not(:disabled) { color: #fff; border-color: #ff6b35; }
+  &:disabled { opacity: 0.4; cursor: default; }
+  &:focus-visible { outline: 2px solid #ff6b35; outline-offset: 1px; }
+}
+
+.empty {
+  margin: 0;
+  padding: 8px;
+  font-size: 12px;
+  color: #9a9aa2;
+}
+
+// Viewer region: pure black, video centered + letterboxed, transport beneath.
+.stage {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #000;
+  padding: 10px 12px 8px;
+  gap: 8px;
+}
+
+.viewer-box {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.viewer-video {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  background: #000;
+}
+
+// A fade to black, over the video.
+.fade-overlay {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  pointer-events: none;
+}
+
+.viewer-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #55555c;
+  pointer-events: none;
+}
+
+.transport-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  min-width: 0;
+
+  .play-btn {
+    flex: 0 0 auto;
+    width: 32px;
+    height: 32px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: #2c2c30;
+    border: 1px solid #3a3a40;
+    color: #e6e6ea;
+    cursor: pointer;
+
+    &:hover:not(:disabled) { background: #37373d; border-color: #4a4a52; }
+    &:disabled { opacity: 0.4; cursor: default; }
+    &:focus-visible { outline: 2px solid #ff6b35; outline-offset: 2px; }
+  }
+
+  .timecode {
+    flex: 0 0 auto;
+    font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+    font-weight: 300;
+    font-size: 17px;
+    letter-spacing: 0.06em;
+    color: #e6e6ea;
+  }
+
+  .now-playing {
+    min-width: 0;
+    max-width: 40%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    color: #9a9aa2;
+
+    .kind {
+      margin-right: 6px;
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #ff8c5a;
+    }
+  }
+}
+
+// ── Files ──────────────────────────────────────────────────────────────────
+.files-list { gap: 2px; padding: 6px 8px; }
+
+.file-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  align-items: baseline;
+  padding: 7px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+
+  &:hover { background: #2c2c30; }
+  &.focus { background: rgba(255, 107, 53, 0.16); }
+
+  .n { font-size: 11px; color: #9a9aa2; }
+  .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+  .len { font-size: 12px; color: #9a9aa2; }
+  .sub { grid-column: 2 / 4; font-size: 11px; color: #8a8a90; }
+}
+
+.file-name-input {
+  min-width: 0;
+  padding: 1px 5px;
+  font: inherit;
+  font-weight: 500;
+  color: #f4f4f6;
+  background: #141416;
+  border: 1px solid #ff6b35;
+  border-radius: 4px;
+  outline: none;
+  user-select: text;
+}
+
+.files-foot {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: #202022;
+  border-top: 1px solid #0d0d0e;
+
+  .sum { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .btn.primary { margin-left: auto; }
+}
+
+// ── Buttons ────────────────────────────────────────────────────────────────
+.btn {
+  height: 26px;
+  padding: 0 12px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: #e6e6ea;
+  background: #2c2c30;
+  border: 1px solid #3a3a40;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+
+  &:hover:not(:disabled) { background: #37373d; border-color: #4a4a52; }
+  &:disabled { opacity: 0.45; cursor: default; }
+  &:focus-visible { outline: 2px solid #ff6b35; outline-offset: 1px; }
+
+  &.primary {
+    color: #fff;
+    background: #ff6b35;
+    border-color: #ff6b35;
+
+    &:hover:not(:disabled) { background: #ff7f4f; border-color: #ff7f4f; }
+  }
+
+  &.ghost { background: transparent; }
+}
+
+// ── Timeline ───────────────────────────────────────────────────────────────
+// Toolbar strip above the ruler (ContentStudio's .timeline-toolbar).
+.tl-tools {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  background: #202022;
+  border-bottom: 1px solid #0d0d0e;
+
+  .hint {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    color: #9a9aa2;
+  }
+}
+
+.room-timeline {
+  flex: 0 0 196px;
+}
+
+.drag-ghost {
+  position: fixed;
+  z-index: 1000;
+  max-width: 260px;
+  padding: 6px 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: #e8e8ea;
+  background: #2c2c30;
+  border: 1.5px solid #ff6b35;
+  border-radius: 6px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+
+  &.out { border-color: #55555c; color: #9a9aa2; }
+}

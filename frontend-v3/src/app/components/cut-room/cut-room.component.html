@@ -1,0 +1,151 @@
+<div class="cut-room">
+  <div class="room-bar">
+    <button type="button" class="back-btn" (click)="back.emit()" title="Back to Scout, where you were">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
+      Scout
+    </button>
+    <span class="room-title">Cut Room</span>
+    <span class="room-video" [title]="videoTitle">{{ videoTitle }}</span>
+    @if (!ready) {
+      <span class="room-wait">Loading the Cut Room…</span>
+    }
+  </div>
+
+  <div class="room-top">
+    <!-- Bin: the highlights, as the side panel lists them -->
+    <section class="bin" aria-label="Highlights">
+      <div class="pane-head">
+        <h4>Highlights</h4>
+        <input class="search" type="search" placeholder="Search the text" aria-label="Search highlights"
+               [value]="search" (input)="search = $any($event.target).value" />
+      </div>
+      <div class="bin-list">
+        @for (row of binRows; track row.id) {
+          <div class="bin-item"
+               [class.on]="onTimeline(row.id)"
+               [class.lifted]="binDrag?.section?.id === row.id && binDrag?.moved"
+               [style.--c]="row.color"
+               [title]="row.description"
+               (pointerdown)="onBinPointerDown(row, $event)">
+            <span class="bin-text">
+              <span class="item-meta">
+                <span class="tc">{{ formatHms(row.startTime) }} · {{ formatHms(row.endTime - row.startTime) }}</span>
+                <span class="chip" [style.background]="row.color">{{ row.category }}</span>
+              </span>
+              <span class="t">{{ row.description }}</span>
+              @if (onTimeline(row.id)) {
+                <span class="on-tag">On the timeline</span>
+              }
+            </span>
+            @if (!onTimeline(row.id)) {
+              <button type="button" class="add-btn" [disabled]="!ready" (click)="addToEnd(row, $event)"
+                      title="Add to the end of the timeline" aria-label="Add to the end of the timeline">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              </button>
+            }
+          </div>
+        } @empty {
+          <p class="empty">{{ highlights.length ? 'Nothing matches that search.' : 'No highlights yet: add markers or run an analysis in Scout.' }}</p>
+        }
+      </div>
+    </section>
+
+    <!-- Preview: the file under the playhead -->
+    <section class="stage" aria-label="Preview">
+      <div class="viewer-box">
+        <video #preview class="viewer-video" [src]="videoUrl" preload="auto" playsinline (click)="togglePlay()"></video>
+        <div class="fade-overlay" [style.opacity]="black"></div>
+        @if (!files.length) {
+          <div class="viewer-empty">Nothing to preview yet</div>
+        }
+      </div>
+      <div class="transport-bar">
+        <button type="button" class="play-btn" (click)="togglePlay()" [disabled]="!files.length"
+                [title]="playing ? 'Pause (Space)' : 'Play the file under the playhead (Space)'"
+                [attr.aria-label]="playing ? 'Pause' : 'Play'">
+          @if (playing) {
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
+          } @else {
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+          }
+        </button>
+        <div class="timecode">{{ fileClock }}</div>
+        @if (focusedFile; as f) {
+          <div class="now-playing" [title]="f.name">
+            <span class="kind">{{ f.kind === 'story' ? 'Story' : 'Clip' }}</span>{{ f.name }}
+          </div>
+        }
+      </div>
+    </section>
+
+    <!-- Files: exactly what Export produces -->
+    <section class="files" aria-label="Files">
+      <div class="pane-head"><h4>Files</h4></div>
+      <div class="files-list">
+        @for (file of files; track file.id; let i = $index) {
+          <div class="file-row" [class.focus]="i === focusedFileIndex" (click)="onFileClick(i)">
+            <span class="n">{{ i + 1 }}</span>
+            @if (renamingFileId === file.id) {
+              <input class="file-name-input" type="text" aria-label="Story name" [value]="file.name"
+                     (click)="$event.stopPropagation()"
+                     (keydown)="onFileRenameKeydown(file, $event)"
+                     (blur)="commitFileRename(file, $any($event.target).value)" />
+            } @else {
+              <span class="nm" [title]="file.kind === 'story' ? file.name + ' (double-click to rename)' : file.name"
+                    (dblclick)="startFileRename(file, $event)">{{ file.name }}</span>
+            }
+            <span class="len">{{ formatHms(file.length) }}</span>
+            <span class="sub">{{ fileSub(file) }}</span>
+          </div>
+        } @empty {
+          <p class="empty">No files yet. Tick highlights in Scout, or drag them onto the timeline.</p>
+        }
+      </div>
+      <div class="files-foot">
+        <span class="sum">{{ files.length }} file{{ files.length === 1 ? '' : 's' }} · {{ formatHms(totalLength) }}</span>
+        <button type="button" class="btn primary" [disabled]="!files.length || exporting || !ready" (click)="export()"
+                title="Queue one export per file (⌘E)">
+          {{ exporting ? 'Queuing…' : 'Export ' + files.length }}
+        </button>
+      </div>
+    </section>
+  </div>
+
+  <!-- The timeline: what gets exported, in play order -->
+  <div class="tl-tools">
+    <button type="button" class="btn" [disabled]="!canMakeStory || !ready" (click)="makeStory()" title="Join the selected clips into one file (⌘G)">
+      {{ canMakeStory ? 'Make story of ' + selectedOnTimeline.length : 'Make story' }}
+    </button>
+    <button type="button" class="btn" [disabled]="!canBreak || !ready" (click)="breakStory()" title="Split the selected story back into loose clips (⇧⌘G)">Break story</button>
+    <button type="button" class="btn ghost" [disabled]="!selectedOnTimeline.length || !ready" (click)="removeSelected()" title="Back to the bin (Delete)">Remove</button>
+    <span class="hint">
+      @if (selectedOnTimeline.length) {
+        {{ selectedOnTimeline.length }} selected
+      } @else {
+        Click a clip to select it, ⌘-click to add more. Drag a side to trim, drag a clip to move it, drag it off to remove it.
+      }
+    </span>
+  </div>
+  <app-cut-timeline
+    class="room-timeline"
+    [state]="state"
+    [duration]="duration"
+    [waveformData]="waveformData"
+    [colorOf]="colorOf"
+    [selectedIds]="selected"
+    [playheadTime]="playheadTime"
+    [playing]="playing"
+    [externalDropAt]="externalDropAt"
+    (edit)="onTimelineEdit($event)"
+    (seek)="seekTo($event)"
+    (clipClick)="onClipClick($event)"
+    (storyClick)="onStoryClick($event)"
+    (emptyClick)="clearSelection()">
+  </app-cut-timeline>
+
+  @if (binDrag?.moved) {
+    <div class="drag-ghost" [class.out]="binDrag!.gap === null" [style.left.px]="binDrag!.x + 12" [style.top.px]="binDrag!.y + 12">
+      {{ binDrag!.gap === null ? 'Drop it on the timeline' : binDrag!.section.description }}
+    </div>
+  }
+</div>
