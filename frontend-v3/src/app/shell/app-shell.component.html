@@ -18,9 +18,7 @@
         <app-toolbar-actions
           [hasSelection]="selection.hasSelection()"
           [selectionCount]="selection.count()"
-          (submitAdd)="onSubmitAdd($event)"
-          (importFiles)="dispatchToWorkspace({ type: 'import' })"
-          (openAdvanced)="dispatchToWorkspace({ type: 'openDownloadDialog' })"
+          (add)="addSheet.open()"
           (openEditor)="dispatchToWorkspace({ type: 'openEditor' })"
           (revealProcess)="onRevealProcess()" />
       }
@@ -64,6 +62,11 @@
       <app-inspector-panel [collections]="collections()" />
     </div>
   }
+
+  <app-add-sheet
+    (downloads)="dispatchToWorkspace({ type: 'submitDownloads', payload: $event })"
+    (importFiles)="dispatchToWorkspace({ type: 'importFiles', paths: $event.paths, steps: $event.steps, start: $event.start })"
+    (captureWebpages)="dispatchToWorkspace({ type: 'captureWebpages', urls: $event })" />
 
   <app-crucible-prompt />
 

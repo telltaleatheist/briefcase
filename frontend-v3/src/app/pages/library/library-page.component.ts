@@ -11,7 +11,6 @@ import { LibrarySearchResponse, SearchHit, orderSearchHits } from '../../models/
 import { LibraryManagerModalComponent } from '../../components/library-manager-modal/library-manager-modal.component';
 import { QueueItemConfigModalComponent } from '../../components/queue-item-config-modal/queue-item-config-modal.component';
 import { VideoPreviewModalComponent, PreviewItem } from '../../components/video-preview-modal/video-preview-modal.component';
-import { VideoConfigDialogComponent } from '../../components/video-config-dialog/video-config-dialog.component';
 import { TabsTabComponent } from '../../components/tabs-tab/tabs-tab.component';
 import { NewTabDialogComponent } from '../../components/new-tab-dialog/new-tab-dialog.component';
 import { QueueTabComponent } from '../../components/queue-tab/queue-tab.component';
@@ -33,10 +32,10 @@ import { QueueService } from '../../services/queue.service';
 import { LibraryFilterService, ColumnSort, ResultsColumn, DEFAULT_RESULTS_SORT, columnComparator, nextColumnSort } from '../../services/library-filter.service';
 import { WebArchiveService } from '../../services/web-archive.service';
 import { QueueJob, QueueTask, createQueueJob, createQueueTask } from '../../models/queue-job.model';
-import { VideoJobSettings } from '../../models/video-processing.model';
 import { ExportIndicatorComponent } from '../../components/export-indicator/export-indicator.component';
 import { TrimOpenerModalComponent } from '../../components/trim-opener-modal/trim-opener-modal.component';
 import { getApiBase } from '../../core/runtime-url';
+import { formatHms } from '../../core/format';
 import { ErrorSurface, describeError } from '../../core/error-surface.service';
 import { WorkspaceActionsService, AddDownloadsPayload } from '../../core/stores/workspace-actions.service';
 import { QueueSelectionStore } from '../../core/stores/queue-selection.store';
@@ -91,7 +90,6 @@ export interface ProcessingTask {
     LibraryManagerModalComponent,
     QueueItemConfigModalComponent,
     VideoPreviewModalComponent,
-    VideoConfigDialogComponent,
     TabsTabComponent,
     NewTabDialogComponent,
     QueueTabComponent,
@@ -642,7 +640,6 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
   newTabPendingVideos = signal<string[]>([]);
 
   // Download Dialog
-  downloadDialogOpen = signal(false);
 
   // Trim Opener Modal state
   trimModalOpen = signal(false);
@@ -732,15 +729,19 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
     // the buttons; this component owns the handlers/modals they trigger.
     this.workspaceActions.actions$.pipe(takeUntilDestroyed()).subscribe(action => {
       switch (action.type) {
-        case 'import':
-          this.openImportDialog();
-          break;
-        case 'openDownloadDialog':
-          this.openDownloadDialog();
+        case 'importFiles':
+          if (this.requireLibrary()) {
+            void this.importAndProcess(action.paths, action.steps, action.start);
+          }
           break;
         case 'submitDownloads':
           if (this.requireLibrary()) {
-            this.onDownloadSubmit(action.payload.items);
+            this.onDownloadSubmit(action.payload.items, { start: action.payload.start === true });
+          }
+          break;
+        case 'captureWebpages':
+          if (this.requireLibrary()) {
+            void this.onCaptureWebpage(action.urls);
           }
           break;
         case 'openEditor':
@@ -2979,20 +2980,13 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Open download dialog for adding videos from URLs
+   * Stage downloads from the Add sheet: one job per link, its download then
+   * the recipe's steps. A link the sheet already looked up keeps what it found;
+   * one still being looked up is looked up here, and Start waits for its title.
+   * `start` (Download N) starts them at once; otherwise they wait for Start and
+   * the queue opens to show them.
    */
-  openDownloadDialog() {
-    if (!this.requireLibrary()) return;
-    this.downloadDialogOpen.set(true);
-  }
-
-  /**
-   * Handle download dialog submission - add to staging instantly, then fetch video info asynchronously
-   * Now uses QueueService as single source of truth
-   */
-  async onDownloadSubmit(items: AddDownloadsPayload['items']) {
-    this.downloadDialogOpen.set(false);
-
+  onDownloadSubmit(items: AddDownloadsPayload['items'], opts: { start: boolean }) {
     // A download never waits on Crucible: steps that need it are dropped from
     // this batch (with the reason) while it is not ready, and the rest goes.
     if (!this.readiness.ready() && items.some(i => i.steps.some(s => taskNeedsCrucible(s.type)))) {
@@ -3001,14 +2995,10 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
       this.notificationService.warning('Downloading without transcription and analysis', this.readiness.reason());
     }
 
-    const addedJobs: QueueJob[] = [];
-
-    // Add all items to QueueService IMMEDIATELY with placeholder titles
+    const added: { job: QueueJob; url: string; lookUp: boolean }[] = [];
     for (const item of items) {
       // A URL download always begins with download-import (quality rides its
       // options → yt-dlp height cap; 'best'/absent keeps the per-site default).
-      // The Add popover's fully-composed pipeline steps follow verbatim, so every
-      // option survives (stripBlackBars, customInstructions, the AI model).
       const downloadOptions: Record<string, unknown> =
         item.quality && item.quality !== 'best' ? { quality: item.quality } : {};
       if (item.keepRecordingLive) downloadOptions['keepRecordingLive'] = true;
@@ -3017,140 +3007,93 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
         ...item.steps.map(step => createQueueTask(step.type, { ...step.config })),
       ];
 
-      // Add job to QueueService. Per-batch trim amounts (from the Add popover)
-      // ride in-band on the job as trimStartTime/trimEndTime; the dispatch-time
-      // export-clip conversion (queue.service convertTasksToBackendFormat) then
-      // cuts them post-download against the file's real duration.
+      // Trim amounts ride on the job as trimStartTime/trimEndTime; the
+      // dispatch-time export-clip conversion (queue.service) cuts them after
+      // the download, against the file's real length.
       const job = this.queueService.addJob({
         url: item.url,
-        title: item.name || 'Building title...',
-        titleResolved: false,
+        title: item.meta?.title || item.name || 'Building title...',
+        titleResolved: !!item.meta,
+        duration: item.meta?.durationSeconds ? formatHms(item.meta.durationSeconds) : undefined,
+        thumbnail: item.meta?.thumbnail ?? undefined,
         tasks,
         trimStartTime: item.trimStartSeconds && item.trimStartSeconds > 0 ? item.trimStartSeconds : undefined,
         trimEndTime: item.trimEndSeconds && item.trimEndSeconds > 0 ? item.trimEndSeconds : undefined
       });
-
-      addedJobs.push(job);
+      added.push({ job, url: item.url, lookUp: !item.meta });
     }
 
-    // Show notification and switch to queue tab IMMEDIATELY
-    this.notificationService.success(
-      'Videos Added to Staging',
-      `Added ${items.length} ${items.length === 1 ? 'video' : 'videos'} to staging queue. Building titles...`
-    );
-
-    // Switch to Queue tab immediately
-    this.setActiveTab('queue');
-
-    // Now fetch video info asynchronously in the background for each item
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      const job = addedJobs[i];
-
-      console.log(`[FETCH INFO] Starting fetch for job ${job.id}: ${item.url}`);
-
-      // Fetch in background (don't await - let them all run in parallel)
-      this.http.get<any>(`${getApiBase()}/downloader/info?url=${encodeURIComponent(item.url)}`)
-        .subscribe({
-          next: (response) => {
-            console.log(`[FETCH INFO] Response for job ${job.id}:`, response);
-
-            if (response && response.title) {
-              // Update job via QueueService
-              this.queueService.updateJobByUrl(item.url, {
-                title: response.title,
-                duration: this.formatDurationFromSeconds(response.duration),
-                thumbnail: response.thumbnail,
-                titleResolved: true
-              });
-
-              console.log(`[TITLE RESOLVED] job ${job.id}: ${response.title}`);
-            } else {
-              console.error('[FETCH INFO] No title in response for:', item.url, response);
-              this.queueService.updateJobByUrl(item.url, {
-                title: 'Failed to load',
-                titleResolved: false
-              });
-            }
-          },
-          error: (error) => {
-            console.error('[FETCH INFO] Failed to fetch video info for:', item.url, error);
-            this.queueService.updateJobByUrl(item.url, {
-              title: 'Failed to load',
-              titleResolved: false
+    // Links the sheet had no answer for yet are looked up here, in the background.
+    for (const { job, url } of added.filter(a => a.lookUp)) {
+      this.http.get<{ title?: string; duration?: number; thumbnail?: string; error?: string }>(
+        `${getApiBase()}/downloader/info`, { params: { url } }
+      ).subscribe({
+        next: (response) => {
+          if (response?.title && !response.error) {
+            this.queueService.updateJobByUrl(url, {
+              title: response.title,
+              duration: response.duration ? formatHms(response.duration) : undefined,
+              thumbnail: response.thumbnail,
+              titleResolved: true
             });
+          } else {
+            // The download will say what is wrong with the link: name it by its URL.
+            this.queueService.updateJobByUrl(url, { title: url, titleResolved: true });
           }
-        });
-    }
-  }
-
-  /**
-   * Legacy "Advanced…" download dialog submit. That dialog still emits a
-   * VideoJobSettings bag; adapt it to the unified steps-based path (quality +
-   * pipeline steps) so both add surfaces stage jobs through one code path. The
-   * produced tasks are identical to the old settings→tasks conversion — this is
-   * a shape adapter, not a behavior change.
-   */
-  onAdvancedDownloadSubmit(items: { url: string; name: string; settings: VideoJobSettings }[]): void {
-    const adapted: AddDownloadsPayload['items'] = items.map(item => ({
-      url: item.url,
-      name: item.name,
-      quality: item.settings.downloadQuality ?? 'best',
-      steps: this.settingsToSteps(item.settings),
-    }));
-    void this.onDownloadSubmit(adapted);
-  }
-
-  /**
-   * Reconstruct the pipeline steps a VideoJobSettings bag implies, matching the
-   * task options the removed convertSettingsToQueueTasks produced.
-   */
-  private settingsToSteps(settings: VideoJobSettings): PipelineStep[] {
-    const steps: PipelineStep[] = [];
-    if (settings.fixAspectRatio) {
-      steps.push({ type: 'fix-aspect-ratio', config: { targetRatio: settings.aspectRatio || '16:9' } });
-    }
-    if (settings.normalizeAudio) {
-      steps.push({ type: 'normalize-audio', config: { targetLevel: settings.audioLevel || -14 } });
-    }
-    if (settings.transcribe) {
-      steps.push({ type: 'transcribe', config: {} });
-    }
-    if (settings.aiAnalysis) {
-      steps.push({
-        type: 'ai-analyze',
-        config: {
-          aiModel: settings.aiModel,
-          customInstructions: settings.customInstructions,
         },
+        error: (error) => {
+          console.error(`[Add] Couldn't look up ${url} (job ${job.id}):`, error);
+          this.queueService.updateJobByUrl(url, { title: url, titleResolved: true });
+        }
       });
     }
-    return steps;
+
+    const count = added.length;
+    if (opts.start) {
+      void this.queueRun.start(added.map(a => a.job.id));
+      return;
+    }
+    this.notificationService.success(
+      'Added to Queue',
+      `${count} ${count === 1 ? 'link waits' : 'links wait'} for Start`
+    );
+    this.setActiveTab('queue');
   }
 
   /**
-   * Format duration from seconds to hh:mm:ss
+   * Import files from the Add sheet's Files tab, then stage the recipe's steps
+   * for the videos that landed (and start them for Run now / Import N).
    */
-  private formatDurationFromSeconds(seconds: number): string {
-    if (!seconds || seconds <= 0) return '00:00:00';
-    const hrs = Math.floor(seconds / 3600);
-    const mins = Math.floor((seconds % 3600) / 60);
-    const secs = Math.floor(seconds % 60);
-    return `${hrs.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+  private async importAndProcess(paths: string[], steps: PipelineStep[], start: boolean) {
+    const imported = await this.fileImportService.importFilesByPath(paths, () => this.loadLibrary());
+    if (imported.length === 0 || steps.length === 0) return;
+    const allowed = this.readiness.ready() ? steps : steps.filter(s => !taskNeedsCrucible(s.type));
+    if (allowed.length < steps.length) {
+      this.readiness.requireReady();
+      this.notificationService.warning('Imported without transcription and analysis', this.readiness.reason());
+    }
+    if (allowed.length === 0) return;
+    const ids = imported.map(file =>
+      this.queueService.addJob({
+        title: file.filename,
+        videoId: file.videoId,
+        tasks: allowed.map(s => createQueueTask(s.type, { ...s.config })),
+        titleResolved: true
+      }).id
+    );
+    if (start) {
+      void this.queueRun.start(ids);
+      return;
+    }
+    this.notificationService.success(
+      'Added to Queue',
+      `${ids.length} imported ${ids.length === 1 ? 'file waits' : 'files wait'} for Start`
+    );
+    this.setActiveTab('queue');
   }
 
-  /**
-   * Close download dialog
-   */
-  onDownloadDialogClosed() {
-    this.downloadDialogOpen.set(false);
-  }
-
-  /**
-   * Handle webpage capture from download dialog
-   */
+  /** Save the pages at these links as web archives (the Add sheet's "Save as web archives"). */
   async onCaptureWebpage(urls: string[]) {
-    this.downloadDialogOpen.set(false);
     this.setActiveTab('archives');
 
     for (const url of urls) {
@@ -3164,18 +3107,6 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
 
     // Refresh library to show new files
     this.loadLibrary();
-  }
-
-  /**
-   * Open file picker dialog for importing media files using Electron IPC
-   */
-  async openImportDialog() {
-    if (!this.requireLibrary()) return;
-    const filePaths = await this.fileImportService.openFileDialog();
-    if (filePaths && filePaths.length > 0) {
-      this.dragHover.end();
-      await this.fileImportService.importFilesByPath(filePaths, () => this.loadLibrary());
-    }
   }
 
   /**

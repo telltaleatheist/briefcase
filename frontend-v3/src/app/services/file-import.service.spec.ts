@@ -61,6 +61,19 @@ describe('FileImportService import status', () => {
     expect(notifications.toastOnly).toHaveBeenCalledOnceWith('success', 'Import complete', '2 files');
   });
 
+  it('resolves to the videos that landed, so a recipe can run on them', async () => {
+    const done = service.importFilesByPath(['/a/1.mp4', '/a/2.mp4']);
+    resolvers[0].resolve({
+      success: false,
+      results: [
+        { filePath: '/a/1.mp4', success: true, videoId: 'v1', filename: '1.mp4' },
+        { filePath: '/a/2.mp4', success: false, error: 'File not found' },
+      ],
+    });
+    expect(await done).toEqual([{ videoId: 'v1', filename: '1.mp4' }]);
+    expect(notifications.error).toHaveBeenCalled();
+  });
+
   it('clears when the import rejects, and surfaces the error', async () => {
     const done = service.importFilesByPath(['/a/1.mp4']);
 

@@ -166,13 +166,6 @@
 />
 
 <!-- Download Dialog -->
-<app-video-config-dialog
-  [isOpen]="downloadDialogOpen()"
-  (closeDialog)="onDownloadDialogClosed()"
-  (submitConfig)="onAdvancedDownloadSubmit($event)"
-  (captureWebpage)="onCaptureWebpage($event)"
-/>
-
 <!-- Trim Opener Modal -->
 <app-trim-opener-modal
   [show]="trimModalOpen()"

@@ -4,7 +4,8 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NavigationStore, ShellSection } from '../core/stores/navigation.store';
 import { SelectionStore } from '../core/stores/selection.store';
 import { LibraryItemsStore } from '../core/stores/library-items.store';
-import { WorkspaceActionsService, WorkspaceAction, AddDownloadsPayload } from '../core/stores/workspace-actions.service';
+import { WorkspaceActionsService, WorkspaceAction } from '../core/stores/workspace-actions.service';
+import { AddSheetStore } from '../core/stores/add-sheet.store';
 import { SystemEventsService } from '../core/stores/system-events.service';
 import { LibraryService } from '../services/library.service';
 import { QueueService } from '../services/queue.service';
@@ -16,6 +17,7 @@ import { SidebarComponent } from './sidebar/sidebar.component';
 import { libraryVolume } from './sidebar/library-switcher.component';
 import { ToolbarComponent } from './toolbar/toolbar.component';
 import { ToolbarActionsComponent } from './toolbar/toolbar-actions.component';
+import { AddSheetComponent } from './add-sheet/add-sheet.component';
 import { InspectorPanelComponent } from './inspector/inspector-panel.component';
 import { InspectorResizeDirective } from './inspector/inspector-resize.directive';
 import { CruciblePromptComponent } from '../components/crucible-readiness/crucible-prompt.component';
@@ -42,12 +44,17 @@ const SECTION_TITLES: Record<ShellSection, string> = {
 @Component({
   selector: 'app-shell',
   standalone: true,
-  imports: [RouterOutlet, SidebarComponent, ToolbarComponent, ToolbarActionsComponent, InspectorPanelComponent, InspectorResizeDirective, NewTabDialogComponent, CruciblePromptComponent],
+  imports: [RouterOutlet, SidebarComponent, ToolbarComponent, ToolbarActionsComponent, AddSheetComponent, InspectorPanelComponent, InspectorResizeDirective, NewTabDialogComponent, CruciblePromptComponent],
   templateUrl: './app-shell.component.html',
   styleUrls: ['./app-shell.component.scss'],
-  changeDetection: ChangeDetectionStrategy.OnPush
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    '(document:keydown.meta.n)': 'onNewShortcut($event)',
+    '(document:keydown.control.n)': 'onNewShortcut($event)',
+  },
 })
 export class AppShellComponent {
+  readonly addSheet = inject(AddSheetStore);
   nav = inject(NavigationStore);
   selection = inject(SelectionStore);
   private router = inject(Router);
@@ -185,8 +192,11 @@ export class AppShellComponent {
     }
   }
 
-  onSubmitAdd(payload: AddDownloadsPayload): void {
-    this.dispatchToWorkspace({ type: 'submitDownloads', payload });
+  /** ⌘N opens the Add sheet (outside Scout, which has its own keys). */
+  onNewShortcut(event: Event): void {
+    if (!this.nav.chromeVisible()) return;
+    event.preventDefault();
+    this.addSheet.open();
   }
 
   onStartTour(): void {

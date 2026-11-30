@@ -1,0 +1,265 @@
+// The Add sheet: drops from the titlebar, over the dimmed window.
+
+.scrim {
+  position: fixed;
+  inset: var(--titlebar-height) 0 0 0;
+  z-index: 900;
+  background: var(--surface-scrim);
+  animation: fade 140ms ease;
+}
+
+.sheet {
+  position: fixed;
+  z-index: 901;
+  top: var(--titlebar-height);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(960px, calc(100vw - 32px));
+  max-height: calc(100vh - var(--titlebar-height) - 24px);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-pane);
+  border: 1px solid var(--hairline-strong);
+  border-top: 0;
+  border-radius: 0 0 var(--radius-xl) var(--radius-xl);
+  box-shadow: var(--shadow-sheet);
+  color: var(--ink);
+  font-size: var(--text-md);
+  animation: drop 160ms ease-out;
+}
+
+@keyframes drop {
+  from {
+    transform: translate(-50%, -12px);
+    opacity: 0;
+  }
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sheet,
+  .scrim {
+    animation: none;
+  }
+}
+
+.sh-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--hairline);
+
+  b {
+    font-size: 14px;
+    font-weight: 600;
+  }
+}
+
+.grow {
+  flex: 1;
+}
+
+.meta {
+  font-size: 11.5px;
+  color: var(--ink-faint);
+  white-space: nowrap;
+
+  &.warn {
+    color: var(--status-warn);
+  }
+}
+
+.ic {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--ink-faint);
+
+  &:hover {
+    background: var(--surface-hover);
+    color: var(--ink);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+}
+
+.sh-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+}
+
+.links {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 240px;
+  padding: 12px 16px;
+  border-right: 1px solid var(--hairline);
+  overflow-y: auto;
+}
+
+.paste {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px dashed var(--hairline-strong);
+  border-radius: var(--radius-lg);
+  color: var(--ink-faint);
+  cursor: text;
+
+  &:focus-within {
+    border-color: var(--accent);
+  }
+
+  &.first {
+    padding: 22px 14px;
+  }
+
+  textarea {
+    flex: 1;
+    min-width: 0;
+    resize: none;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
+    line-height: 1.4;
+    outline: none;
+
+    &::placeholder {
+      color: var(--ink-faint);
+    }
+  }
+
+  .kbd {
+    flex: none;
+    padding: 1px 5px;
+    border: 1px solid var(--hairline-strong);
+    border-radius: var(--radius-sm);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+  }
+}
+
+.archive {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-sm);
+  color: var(--ink-dim);
+
+  input {
+    margin: 0;
+    accent-color: var(--accent);
+  }
+}
+
+.drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 28px 16px;
+  border: 1px dashed var(--hairline-strong);
+  border-radius: var(--radius-lg);
+  color: var(--ink-faint);
+
+  &.hover {
+    border-color: var(--accent);
+    background: var(--accent-faint);
+  }
+}
+
+.file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-pane-2);
+  color: var(--ink-faint);
+
+  .fn {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--ink);
+  }
+}
+
+.note {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ink-faint);
+}
+
+.recipe-col {
+  min-height: 0;
+  padding: 12px 14px;
+  overflow-y: auto;
+}
+
+.sh-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--hairline);
+  background: var(--surface-pane-2);
+  border-radius: 0 0 var(--radius-xl) var(--radius-xl);
+
+  .crucible {
+    flex: none;
+    max-width: 240px;
+  }
+}
+
+.dd {
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-window);
+  color: var(--ink);
+  font: inherit;
+  font-size: 11.5px;
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+}
+
+@media (max-width: 760px) {
+  .sh-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .links {
+    border-right: 0;
+    border-bottom: 1px solid var(--hairline);
+  }
+
+  .sh-foot {
+    flex-wrap: wrap;
+  }
+}

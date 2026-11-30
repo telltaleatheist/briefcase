@@ -4,9 +4,8 @@
   <button
     type="button"
     class="tb primary"
-    (click)="toggleAdd()"
-    [attr.aria-expanded]="addOpen()"
-    title="Add media: paste links or import files">
+    (click)="add.emit()"
+    title="Add links or files (⌘N)">
     <ui-icon name="plus" [size]="14" />Add
   </button>
 
@@ -29,25 +28,3 @@
     <ui-icon name="scout" [size]="14" />{{ scoutLabel() }}
   </button>
 </div>
-
-@if (addOpen()) {
-  <div
-    class="add-modal-backdrop"
-    tabindex="-1"
-    (click)="onAddBackdropClick($event)"
-    (keydown.escape)="closeAdd()">
-    <div class="add-modal-container" role="dialog" aria-modal="true" aria-label="Add media">
-      <div class="add-modal-header">
-        <h2>Add media</h2>
-        <button type="button" class="close-btn" (click)="closeAdd()" title="Close" aria-label="Close">
-          <ui-icon name="close" [size]="14" />
-        </button>
-      </div>
-      <app-add-popover
-        (submitAdd)="onSubmitAdd($event)"
-        (importFiles)="onImportFiles()"
-        (openAdvanced)="onOpenAdvanced()"
-        (dismissed)="closeAdd()" />
-    </div>
-  </div>
-}

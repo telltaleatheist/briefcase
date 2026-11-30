@@ -3,30 +3,31 @@ import { Observable, Subject } from 'rxjs';
 import { DownloadQuality } from './add-defaults.service';
 import { PipelineStep } from './pipeline-presets.service';
 
-/** One-shot download request from the shell's Add popover. */
+/** Links to download, from the Add sheet. */
 export interface AddDownloadsPayload {
   items: {
     url: string;
     name: string;
     /** Download height cap; 'best'/absent keeps the per-site default format. */
     quality: DownloadQuality;
-    /** Fully-composed pipeline steps from the Add popover's embedded
-     *  process-config (fix-aspect / normalize / transcribe / ai-analyze), in
-     *  canonical run order. Carries EVERY option — stripBlackBars,
-     *  customInstructions, aiModel — that the old settings bag
-     *  silently dropped. The download-import task is injected downstream. */
+    /** The recipe's steps (fix-aspect / normalize / transcribe / ai-analyze),
+     *  in run order, with every option. The download-import task is put first
+     *  downstream. */
     steps: PipelineStep[];
     /** Seconds to remove from the START after download (0/undefined = none).
-     *  Applied per-batch by the popover; set on QueueJob.trimStartTime at
-     *  job creation and dispatched as an export-clip cut post-download. */
+     *  Set on QueueJob.trimStartTime and cut by an export-clip after download. */
     trimStartSeconds?: number;
-    /** Seconds to remove from the END after download — a duration cut off the
-     *  tail (NOT an absolute timestamp), resolved against the file's real
-     *  duration by the backend. Maps to QueueJob.trimEndTime → trimEndSeconds. */
+    /** Seconds to remove from the END after download: a duration cut off the
+     *  tail (NOT a timestamp), resolved against the file's real duration by the
+     *  backend. Maps to QueueJob.trimEndTime → trimEndSeconds. */
     trimEndSeconds?: number;
     /** A live link keeps recording until it ends or is stopped from the queue. */
     keepRecordingLive?: boolean;
+    /** What the Add sheet's lookup already found, so it isn't looked up again. */
+    meta?: { title: string; durationSeconds: number | null; thumbnail: string | null };
   }[];
+  /** Start them now (Download N); otherwise they wait for Start (Add to Queue). */
+  start?: boolean;
 }
 
 /**
@@ -34,9 +35,12 @@ export interface AddDownloadsPayload {
  * The workspace owns the handlers/modals; the shell just dispatches.
  */
 export type WorkspaceAction =
-  | { type: 'import' }
-  | { type: 'openDownloadDialog' } // legacy full config dialog ("Advanced…")
+  // Import files (by path) into the library, then stage the recipe's steps for
+  // them; `start` also starts those jobs.
+  | { type: 'importFiles'; paths: string[]; steps: PipelineStep[]; start: boolean }
   | { type: 'submitDownloads'; payload: AddDownloadsPayload }
+  // Save the pages at these links as web archives
+  | { type: 'captureWebpages'; urls: string[] }
   // Open Scout. With no videoId, opens the current selection; with one, opens
   // that specific item (e.g. a connected item from the inspector).
   | { type: 'openEditor'; videoId?: string }

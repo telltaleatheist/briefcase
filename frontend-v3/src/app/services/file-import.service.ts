@@ -2,6 +2,12 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 import { NotificationService } from './notification.service';
 import { ErrorSurface } from '../core/error-surface.service';
 
+/** A file the import put in the library. */
+export interface ImportedFile {
+  videoId: string;
+  filename: string;
+}
+
 @Injectable({
   providedIn: 'root'
 })
@@ -121,11 +127,13 @@ export class FileImportService {
   }
 
   /**
-   * Import files by file path using Electron IPC
+   * Import files by file path using Electron IPC. Resolves to the videos that
+   * landed in the library (their ids, for a recipe to run on them); empty when
+   * none did, which has been said.
    * @param filePaths - Array of file paths to import
    * @param onSuccess - Callback to execute on successful import (e.g., refresh library)
    */
-  async importFilesByPath(filePaths: string[], onSuccess?: () => void): Promise<void> {
+  async importFilesByPath(filePaths: string[], onSuccess?: () => void): Promise<ImportedFile[]> {
     this.inFlight.update(batches => [...batches, filePaths]);
     try {
       console.log('Importing files:', filePaths);
@@ -135,16 +143,19 @@ export class FileImportService {
 
       console.log('Import response:', response);
 
-      const results: { filePath: string; success: boolean; error?: string }[] =
+      const results: { filePath: string; success: boolean; error?: string; videoId?: string; filename?: string }[] =
         response?.results ?? [];
       const failures = results.filter(r => !r.success);
       const successCount = results.filter(r => r.success).length;
+      const imported: ImportedFile[] = results
+        .filter(r => r.success && !!r.videoId)
+        .map(r => ({ videoId: r.videoId as string, filename: r.filename ?? basename(r.filePath) }));
 
       if (response?.success && failures.length === 0) {
         onSuccess?.();
         console.log(`✓ Successfully imported ${successCount} of ${filePaths.length} file(s)`);
         this.notificationService.toastOnly('success', 'Import complete', describeFiles(filePaths));
-        return;
+        return imported;
       }
 
       // Partial or total failure: the user dragged files in — tell them
@@ -163,8 +174,10 @@ export class FileImportService {
         true
       );
       console.error('Import failures:', response);
+      return imported;
     } catch (error) {
       this.errorSurface.surfaceError('Import failed', error);
+      return [];
     } finally {
       this.inFlight.update(batches => batches.filter(batch => batch !== filePaths));
     }

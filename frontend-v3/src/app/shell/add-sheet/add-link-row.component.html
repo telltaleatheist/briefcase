@@ -1,0 +1,97 @@
+<div class="lk" [class.failed]="failure()" [attr.aria-busy]="meta().state === 'loading'">
+  <div class="th">
+    @if (ready()?.thumbnail; as thumb) {
+      <img [src]="thumb" alt="" referrerpolicy="no-referrer" />
+    } @else if (meta().state === 'loading') {
+      <span class="spin" aria-hidden="true"></span>
+    } @else if (failure()) {
+      <ui-icon name="warning" [size]="18" />
+    } @else {
+      <ui-icon name="film" [size]="18" />
+    }
+    @if (length(); as len) {
+      <span class="len">{{ len }}</span>
+    }
+  </div>
+
+  <div class="txt">
+    <div class="t" [title]="title()">
+      {{ title() }}
+      @if (ready()?.isLive) {
+        <span class="live">LIVE</span>
+      }
+    </div>
+    <div class="m">
+      <span class="site">{{ row().site }}</span>
+      @switch (meta().state) {
+        @case ('loading') { <span>· Looking up…</span> }
+        @case ('failed') {
+          <span class="err" [title]="failure()">· Couldn't look it up: {{ failure() }}</span>
+          <button type="button" class="lnk" (click)="retried.emit()">Retry</button>
+        }
+        @case ('ready') {
+          @if (ready()?.uploader; as who) { <span>· {{ who }}</span> }
+          @if (ready()?.isLive && length()) {
+            <span>· live for <span class="tc">{{ length() }}</span></span>
+          } @else if (length()) {
+            <span>· <span class="tc">{{ length() }}</span></span>
+          }
+          @if (size(); as s) { <span>· {{ s }}</span> }
+        }
+      }
+    </div>
+  </div>
+
+  <div class="opts">
+    <select
+      class="dd"
+      [class.inh]="row().quality === null"
+      [value]="row().quality ?? ''"
+      (change)="onQuality($event)"
+      [attr.aria-label]="'Quality for ' + title()">
+      <option value="">{{ quality() === 'best' ? 'Best' : quality() + 'p' }} (default)</option>
+      @for (q of qualityOptions; track q.value) {
+        <option [value]="q.value">{{ q.label }}</option>
+      }
+    </select>
+    <button
+      type="button"
+      class="ic"
+      [class.on]="showTrim()"
+      [attr.aria-pressed]="showTrim()"
+      [title]="showTrim() ? 'No trim' : 'Trim this one after it downloads'"
+      (click)="toggleTrim()">
+      <ui-icon name="cut" [size]="14" />
+    </button>
+    <button type="button" class="ic" title="Remove" [attr.aria-label]="'Remove ' + title()" (click)="removed.emit()">
+      <ui-icon name="close" [size]="14" />
+    </button>
+  </div>
+
+  @if (showTrim()) {
+    <div class="sub2">
+      <ui-icon class="accent" name="cut" [size]="13" />
+      <span>Trim</span>
+      <ui-timecode-input
+        label="Off the start"
+        [seconds]="row().trimStart"
+        (secondsChange)="onTrimStart($event)"
+        (invalid)="onStartInvalid($event)" />
+      <span>off the start</span>
+      <ui-timecode-input
+        label="Off the end"
+        [seconds]="row().trimEnd"
+        (secondsChange)="onTrimEnd($event)"
+        (invalid)="onEndInvalid($event)" />
+      <span>off the end</span>
+    </div>
+  }
+
+  @if (ready()?.isLive) {
+    <label class="sub2 tog-line">
+      <input type="checkbox" class="tog-box" [checked]="row().keepRecording" (change)="toggleLive()" />
+      <span class="tog" aria-hidden="true"></span>
+      Keep recording until the stream ends, then run the recipe
+    </label>
+  }
+</div>

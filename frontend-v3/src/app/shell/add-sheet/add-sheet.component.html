@@ -1,0 +1,112 @@
+@if (store.isOpen()) {
+  <div class="scrim" aria-hidden="true" (click)="store.close()"></div>
+  <section class="sheet" role="dialog" aria-modal="true" [attr.aria-label]="'Add to ' + libraryName()">
+    <header class="sh-head">
+      <b>Add to {{ libraryName() }}</b>
+      <ui-segmented-control [options]="tabs" [value]="store.tab()" (valueChange)="setTab($event)" />
+      <span class="grow"></span>
+      <span class="meta">Esc to close</span>
+      <button type="button" class="ic" aria-label="Close" (click)="store.close()"><ui-icon name="close" [size]="14" /></button>
+    </header>
+
+    <div class="sh-body">
+      @if (onLinks()) {
+        <div class="links">
+          @for (row of store.rows(); track row.id) {
+            <app-add-link-row
+              [row]="row"
+              [footerQuality]="store.quality()"
+              (changed)="onRowChange(row, $event)"
+              (removed)="store.remove(row.id)"
+              (retried)="store.retry(row.id)" />
+          }
+          <label class="paste" [class.first]="store.rows().length === 0">
+            <ui-icon name="link" [size]="14" />
+            <textarea
+              #pasteBox
+              rows="1"
+              [placeholder]="store.rows().length === 0 ? 'Paste links, one per line' : 'Paste more links, one per line'"
+              aria-label="Paste links"
+              [value]="pasteText()"
+              (input)="onPasteInput($event)"
+              (paste)="onPaste($event)"
+              (keydown.enter)="commitTyped($event)"
+              (blur)="pasteText() && commitTyped()"></textarea>
+            <span class="kbd">⌘V</span>
+          </label>
+          @if (store.rows().length > 0) {
+            <label class="archive">
+              <input type="checkbox" [checked]="store.asWebArchive()" (change)="store.asWebArchive.set(!store.asWebArchive())" />
+              Save the pages as web archives instead of downloading video
+            </label>
+          }
+        </div>
+      } @else {
+        <div class="links">
+          @if (desktop) {
+            <div
+              class="drop"
+              [class.hover]="dropHover()"
+              (dragover)="onDragOver($event)"
+              (dragleave)="dropHover.set(false)"
+              (drop)="onDrop($event)">
+              <ui-icon name="import" [size]="22" />
+              <span>Drop media files here</span>
+              <ui-button size="sm" (pressed)="chooseFiles()">Choose Files…</ui-button>
+            </div>
+            @for (path of store.files(); track path) {
+              <div class="file">
+                <ui-icon name="film" [size]="14" />
+                <span class="fn" [title]="path">{{ fileName(path) }}</span>
+                <button type="button" class="ic" [attr.aria-label]="'Remove ' + fileName(path)" (click)="store.removeFile(path)">
+                  <ui-icon name="close" [size]="14" />
+                </button>
+              </div>
+            }
+          } @else {
+            <p class="note">Importing files from this computer needs the desktop app. Links work here.</p>
+          }
+        </div>
+      }
+
+      <div class="recipe-col" [class.off]="archive()">
+        @if (archive()) {
+          <p class="note">A web archive saves the page itself. The recipe is for video, so it doesn't run.</p>
+        } @else {
+          <app-process-config
+            host="add"
+            [heading]="onLinks() ? 'After download' : 'After import'"
+            [initialSteps]="null"
+            [persistSticky]="true"
+            [selectionCount]="count()"
+            [showFooter]="false"
+            (doorOpened)="$event !== 'start' && store.close()" />
+        }
+      </div>
+    </div>
+
+    <footer class="sh-foot">
+      <app-crucible-status class="crucible" />
+      @if (onLinks() && !archive()) {
+        <span class="meta">Quality for new links:</span>
+        <select class="dd" [value]="store.quality()" (change)="setQuality($event)" aria-label="Quality for links without their own">
+          @for (q of qualityOptions; track q.value) {
+            <option [value]="q.value">{{ q.label }}</option>
+          }
+        </select>
+      }
+      <span class="grow"></span>
+      @if (blockReason(); as why) {
+        @if (count() > 0 || !onLinks()) {
+          <span class="meta warn">{{ why }}</span>
+        }
+      } @else {
+        <span class="meta">{{ summary() }}</span>
+      }
+      @if (!archive()) {
+        <ui-button [disabled]="!!blockReason()" title="Put them in the queue to wait for Start" (pressed)="submit(false)">Add to Queue</ui-button>
+      }
+      <ui-button variant="primary" [disabled]="!!blockReason()" (pressed)="submit(true)">{{ startLabel() }}</ui-button>
+    </footer>
+  </section>
+}
