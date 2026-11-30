@@ -63,7 +63,7 @@
       </div>
       <div class="transport-bar">
         <button type="button" class="play-btn" (click)="togglePlay()" [disabled]="!layout.clips.length"
-                [title]="playing ? 'Pause (Space)' : 'Play the piece under the playhead (Space)'"
+                [title]="playing ? 'Pause (Space)' : playThrough ? 'Play from the playhead to the end of the timeline (Space)' : 'Play the piece under the playhead (Space)'"
                 [attr.aria-label]="playing ? 'Pause' : 'Play'">
           @if (playing) {
             <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
@@ -77,6 +77,14 @@
             <span class="kind">{{ f.kind === 'story' ? 'Merged' : 'Clip' }}</span>{{ f.name }}
           </div>
         }
+        <button type="button" class="through-btn" [class.on]="playThrough" [attr.aria-pressed]="playThrough"
+                (click)="togglePlayThrough()"
+                [title]="playThrough ? 'Play through is on: playback runs on into the next clip, to the end of the timeline (P)' : 'Play through is off: playback stops at the end of each clip or merged file (P)'">
+          <svg width="16" height="12" viewBox="0 0 32 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="6" width="9" height="12" rx="1.5"/><rect x="21" y="6" width="9" height="12" rx="1.5"/><polyline points="12 12 20 12"/><polyline points="17 9 20 12 17 15"/>
+          </svg>
+          Play through
+        </button>
       </div>
     </section>
 

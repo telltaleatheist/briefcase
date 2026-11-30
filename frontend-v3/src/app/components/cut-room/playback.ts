@@ -1,0 +1,60 @@
+// What the Cut Room's preview plays: from the playhead, clip after clip, to the end of the piece
+// under it (a loose clip, or a merged group with its joins), or with Play through on, on into the
+// next piece and to the end of the timeline. Pure, apart from remembering the toggle.
+
+import { TimelineLayout } from './cut-room-model';
+
+/** A playhead this close to the end of what would play (seconds) counts as at its end. */
+const AT_END_SECONDS = 0.05;
+
+/** The index of the layout's clip under timeline time `t` (the last one at the very end), or -1 when empty. */
+export function clipIndexAt(layout: TimelineLayout, t: number): number {
+  if (!layout.clips.length) return -1;
+  const i = layout.clips.findIndex(p => t < p.end);
+  return i < 0 ? layout.clips.length - 1 : i;
+}
+
+/**
+ * Where playback goes when clip `i` reaches its out point: the next clip of the same piece (the
+ * join between them plays), or with Play through on, the next clip of the timeline whatever piece
+ * it is in (a plain cut between pieces). -1: stop there.
+ */
+export function nextClipIndex(layout: TimelineLayout, i: number, playThrough: boolean): number {
+  const here = layout.clips[i];
+  const next = layout.clips[i + 1];
+  if (!here || !next) return -1;
+  return playThrough || next.pieceIndex === here.pieceIndex ? i + 1 : -1;
+}
+
+/**
+ * Where Play starts (timeline seconds): at the playhead, unless it is at the end of what would
+ * play (the piece under it, or with Play through on, the timeline), then from the start of that.
+ */
+export function playStartTime(layout: TimelineLayout, t: number, playThrough: boolean): number {
+  if (playThrough) return t >= layout.duration - AT_END_SECONDS ? 0 : t;
+  const clip = layout.clips[clipIndexAt(layout, t)];
+  if (!clip) return t;
+  const piece = layout.pieces[clip.pieceIndex];
+  return t >= piece.end - AT_END_SECONDS ? piece.start : t;
+}
+
+// ── The toggle, remembered like the app's other view preferences (localStorage) ──
+
+const PLAY_THROUGH_KEY = 'briefcase-cut-room-play-through';
+
+export function loadPlayThrough(): boolean {
+  try {
+    return localStorage.getItem(PLAY_THROUGH_KEY) === 'true';
+  } catch {
+    // Storage unavailable: off, as the Cut Room plays without it.
+    return false;
+  }
+}
+
+export function savePlayThrough(on: boolean): void {
+  try {
+    localStorage.setItem(PLAY_THROUGH_KEY, String(on));
+  } catch {
+    // Remembering a view preference is best-effort; the toggle still works for this session.
+  }
+}

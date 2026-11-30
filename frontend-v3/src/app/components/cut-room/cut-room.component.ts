@@ -17,6 +17,7 @@ import {
 import { buildExportJobs } from './cut-room-export';
 import { CutRoomService } from './cut-room.service';
 import { previewLookAt } from './preview-look';
+import { clipIndexAt, loadPlayThrough, nextClipIndex, playStartTime, savePlayThrough } from './playback';
 import { CutRoomEdit, CutTimelineComponent } from './timeline/cut-timeline.component';
 import { ContextMenuAction, ContextMenuComponent } from '../video-player/context-menu/context-menu.component';
 
@@ -93,6 +94,8 @@ export class CutRoomComponent implements OnChanges, OnDestroy {
   private piece = -1;
   private raf = 0;
   black = 0;
+  /** Play through: playback runs on from clip to clip to the end of the timeline, not just the piece. */
+  playThrough = loadPlayThrough();
 
   search = '';
   exporting = false;
@@ -124,7 +127,7 @@ export class CutRoomComponent implements OnChanges, OnDestroy {
         this.selected = new Set([...this.selected].filter(id => isOnTimeline(this.state, id)));
       }
       if (this.playheadTime > this.layout.duration) this.playheadTime = this.layout.duration;
-      if (this.playing) this.piece = this.pieceAt(this.playheadTime);
+      if (this.playing) this.piece = clipIndexAt(this.layout, this.playheadTime);
       else this.showFrame();
     }
     if (changes['videoId'] && !changes['videoId'].firstChange) {
@@ -464,22 +467,16 @@ export class CutRoomComponent implements OnChanges, OnDestroy {
     return `${formatHms(Math.min(this.playheadTime, f.end) - f.start)} / ${formatHms(f.end - f.start)}`;
   }
 
-  private pieceAt(t: number): number {
-    if (!this.layout.clips.length) return -1;
-    const i = this.layout.clips.findIndex(p => t < p.end);
-    return i < 0 ? this.layout.clips.length - 1 : i;
-  }
-
   seekTo(t: number): void {
     this.playheadTime = Math.max(0, Math.min(this.layout.duration, t));
-    this.piece = this.pieceAt(this.playheadTime);
+    this.piece = clipIndexAt(this.layout, this.playheadTime);
     this.showFrame();
   }
 
   /** Put the preview on the source frame under the playhead. */
   private showFrame(): void {
     const video = this.previewRef?.nativeElement;
-    const p = this.layout.clips[this.pieceAt(this.playheadTime)];
+    const p = this.layout.clips[clipIndexAt(this.layout, this.playheadTime)];
     if (video && p) {
       const src = p.clip.in + Math.max(0, Math.min(p.end, this.playheadTime) - p.start);
       if (Math.abs(video.currentTime - src) > 0.04) video.currentTime = src;
@@ -492,17 +489,12 @@ export class CutRoomComponent implements OnChanges, OnDestroy {
     else this.play();
   }
 
-  /** Play the file under the playhead to its end (from its start when the playhead is at the end). */
+  /** Play the piece under the playhead to its end, or with Play through on, the timeline to its end. */
   play(rate = 1): void {
     const video = this.previewRef?.nativeElement;
     if (!video || !this.layout.clips.length) return;
-    let i = this.pieceAt(this.playheadTime);
-    const file = this.layout.pieces[this.layout.clips[i].pieceIndex];
-    if (this.playheadTime >= file.end - 0.05) {
-      this.playheadTime = file.start;
-      i = this.pieceAt(file.start);
-    }
-    this.piece = i;
+    this.playheadTime = playStartTime(this.layout, this.playheadTime, this.playThrough);
+    this.piece = clipIndexAt(this.layout, this.playheadTime);
     this.ensureAudio();
     void this.audio?.ctx.resume().catch(() => undefined);
     this.showFrame();
@@ -522,9 +514,16 @@ export class CutRoomComponent implements OnChanges, OnDestroy {
     this.previewRef?.nativeElement.pause();
   }
 
+  /** P: Play through on or off (it applies at once, also while playing). Remembered for next time. */
+  togglePlayThrough(): void {
+    this.playThrough = !this.playThrough;
+    savePlayThrough(this.playThrough);
+  }
+
   /**
-   * Follow the video: move the playhead with it, go on to the next clip of the file when this one
-   * reaches its out point, and stop at the end of the file.
+   * Follow the video: move the playhead with it, go on to the next clip when this one reaches its
+   * out point (the next clip of its piece, or with Play through on, of the timeline), and stop at
+   * the end of the piece (or of the timeline).
    */
   private readonly tick = () => {
     const video = this.previewRef?.nativeElement;
@@ -534,11 +533,14 @@ export class CutRoomComponent implements OnChanges, OnDestroy {
     this.zone.run(() => {
       this.cdr.markForCheck();
       if (src >= p.clip.out - 0.03 || video.ended) {
-        const next = this.layout.clips[this.piece + 1];
-        if (next && next.pieceIndex === p.pieceIndex) {
-          this.piece++;
+        const i = nextClipIndex(this.layout, this.piece, this.playThrough);
+        const next = this.layout.clips[i];
+        if (next) {
+          this.piece = i;
           video.currentTime = next.clip.in;
           this.playheadTime = next.start;
+          // A clip that ran to the end of the video stopped it: start it again from the next one.
+          if (video.paused) video.play().catch(err => console.error('Cut Room preview could not go on:', err));
         } else {
           this.playheadTime = p.end;
           this.pause();
@@ -613,6 +615,9 @@ export class CutRoomComponent implements OnChanges, OnDestroy {
     } else if (event.code === 'Space') {
       event.preventDefault();
       this.togglePlay();
+    } else if (key === 'p') {
+      event.preventDefault();
+      this.togglePlayThrough();
     } else if (key === 'k') {
       event.preventDefault();
       this.pause();
