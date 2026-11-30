@@ -2162,7 +2162,7 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
       this.logger.log(`[EXPORT-CLIP] Extraction complete: ${finalOutputPath}`);
       this.logger.log(`[EXPORT-CLIP] Duration: ${extractionResult.duration}s, Size: ${fileSizeMB} MB`);
 
-      const importError = await this.importExport(finalOutputPath, parentVideoId, 'EXPORT-CLIP');
+      const { error: importError } = await this.importExport(finalOutputPath, parentVideoId, 'EXPORT-CLIP');
       if (importError) return { success: false, error: importError };
 
       this.eventService.emitTaskProgress(taskId, 'export-clip', 100, 'Export complete');
@@ -2254,7 +2254,7 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
    * lie (fallback audit #4). The file stays on disk either way, and the error
    * names its path so nothing is lost.
    */
-  private async importExport(filePath: string, parentVideoId: string | undefined, tag: string): Promise<string | null> {
+  private async importExport(filePath: string, parentVideoId: string | undefined, tag: string): Promise<{ error: string | null; videoId: string | null }> {
     try {
       this.logger.log(`[${tag}] Auto-importing to library...`);
       const importResult = await this.fileScannerService.importVideos([filePath], undefined, parentVideoId);
@@ -2262,19 +2262,20 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
         const videoId = importResult.imported[0];
         this.databaseService.updateLastProcessedDate(videoId);
         this.logger.log(`[${tag}] Imported to library as video ID: ${videoId}${parentVideoId ? ` (child of ${parentVideoId})` : ''}`);
+        return { error: null, videoId };
       } else if (importResult.skipped.length > 0) {
         // Already in the library (e.g. re-export of an identical clip) — not a failure.
         this.logger.log(`[${tag}] Already present in library (skipped by import)`);
       } else {
         throw new Error(importResult.errors.join('; ') || 'import returned no video ID');
       }
-      return null;
+      return { error: null, videoId: null };
     } catch (importError) {
       const message =
         `Exported to ${filePath} but could not be imported into the library: ` +
         `${(importError as Error).message}. The file is intact on disk — fix the issue and import it manually.`;
       this.logger.error(`[${tag}] ${message}`);
-      return message;
+      return { error: message, videoId: null };
     }
   }
 
@@ -2362,16 +2363,18 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
       });
       this.logger.log(`[EXPORT-STORY] Rendered ${outputPath}: ${rendered.duration.toFixed(3)}s, ${(rendered.fileSize / 1024 / 1024).toFixed(2)} MB`);
 
-      const importError = await this.importExport(outputPath, parentVideoId, 'EXPORT-STORY');
-      if (importError) return { success: false, error: importError };
+      const imported = await this.importExport(outputPath, parentVideoId, 'EXPORT-STORY');
+      if (imported.error) return { success: false, error: imported.error };
+      // Importing files the export under its library name (the date prefix): note where it is now.
+      const filePath = (imported.videoId && this.databaseService.getVideoById(imported.videoId)?.current_path) || outputPath;
 
-      if (opts.projectId) this.noteProjectExport(job, opts.projectId, outputPath, exportWarnings);
+      if (opts.projectId) this.noteProjectExport(job, opts.projectId, filePath, exportWarnings);
 
       this.eventService.emitTaskProgress(taskId, 'export-story', 100, 'Export complete');
       this.updateTaskProgress(job.id, 100, 'Export complete');
       return {
         success: true,
-        data: { outputPath, duration: rendered.duration, fileSize: rendered.fileSize },
+        data: { outputPath: filePath, duration: rendered.duration, fileSize: rendered.fileSize },
         warnings: exportWarnings.length > 0 ? exportWarnings : undefined,
       };
     } catch (error) {
