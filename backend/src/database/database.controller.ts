@@ -24,6 +24,7 @@ import { FilenameDateUtil } from '../common/utils/filename-date.util';
 import { sectionScoringFields } from './analysis-section-copy';
 import { cutRoomStateError } from './cut-room';
 import { readLibraryRowStatus, withRowStatus } from './library-row-status';
+import { readProcessHistory } from './process-history';
 
 /**
  * DatabaseController - REST API endpoints for database operations
@@ -879,6 +880,28 @@ export class DatabaseController {
     } catch (error: any) {
       this.logger.error(`Failed to restore editor rows on video ${videoId}: ${error?.message}`);
       return { success: false, error: error?.message || 'Failed to restore' };
+    }
+  }
+
+  /**
+   * GET /api/database/videos/:videoId/process-history
+   * What has been done to the video (database/process-history.ts): its source,
+   * when it was transcribed, aligned and analyzed and by which models, its
+   * highlight count, and whether its audio and aspect ratio were fixed. The
+   * inspector's Process history, with Redo beside each step.
+   */
+  @Get('videos/:videoId/process-history')
+  getProcessHistory(@Param('videoId') videoId: string) {
+    try {
+      const history = readProcessHistory(this.databaseService.getDatabase(), videoId);
+      if (!history) {
+        throw new HttpException({ success: false, error: `Video not found: ${videoId}` }, HttpStatus.NOT_FOUND);
+      }
+      return { success: true, history };
+    } catch (error: any) {
+      if (error instanceof HttpException) throw error;
+      this.logger.error(`Failed to read the process history of video ${videoId}: ${error?.message}`);
+      throw new HttpException({ success: false, error: error?.message || 'Failed to read the history' }, HttpStatus.INTERNAL_SERVER_ERROR);
     }
   }
 
