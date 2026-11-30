@@ -264,6 +264,13 @@ export class CutRoomComponent implements OnChanges, OnDestroy {
     this.seekTo(p.start);
   }
 
+  /** A marquee on the timeline: what it selects now (with what it added to, under ⌘ or Shift). */
+  onMarqueeSelect(ids: string[]): void {
+    this.selected = new Set(ids);
+    // Shift-click ranges from a clip of this selection, not from one the marquee left out.
+    if (ids.length && (!this.anchorId || !this.selected.has(this.anchorId))) this.anchorId = ids[0];
+  }
+
   clearSelection(): void {
     this.selected = new Set();
   }

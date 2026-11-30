@@ -139,7 +139,7 @@
       @if (selectedOnTimeline.length) {
         {{ selectedOnTimeline.length }} selected
       } @else if (layout.clips.length) {
-        Click a clip to select it, ⌘-click to add more, right-click to merge or finalize. Drag a side to trim, drag a clip to move it, drag it off to remove it.
+        Click a clip to select it, ⌘-click to add more, drag across empty space to select several, right-click to merge or finalize. Drag a side to trim, drag a clip to move it, drag it off to remove it.
       } @else {
         Drag highlights here from the left. Finalize turns what is here into files.
       }
@@ -164,7 +164,8 @@
     (clipClick)="onClipClick($event)"
     (pieceClick)="onPieceClick($event)"
     (contextMenu)="onTimelineContextMenu($event)"
-    (emptyClick)="clearSelection()">
+    (emptyClick)="clearSelection()"
+    (marqueeSelect)="onMarqueeSelect($event)">
   </app-cut-timeline>
 
   <!-- The timeline's right-click menu (Scout's context menu, in the Cut Room's charcoal). Tracked by

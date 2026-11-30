@@ -14,6 +14,7 @@ import { WaveformCache } from '../../fcp-look/waveform-cache';
 import { RULER_H, RIBBON_H, LANE_PAD_TOP, CLIP_TRACK_H, EDGE_GRAB_PX, JOIN_W, JOIN_H, ZOOM_MAX } from './timeline-metrics';
 import { CLIP_INSET_Y, CLIP_LABEL_H } from '../../fcp-look/fcp-look';
 import { isMultiPick } from './editor-math';
+import { MarqueeBox, MarqueeDrag, MarqueeView, clipsInMarquee, marqueeAutoScroll, marqueeBox } from './marquee';
 
 /** An edit from the timeline. `label` null: live (a trim in progress), not an undo step yet. */
 export interface CutRoomEdit {
@@ -33,6 +34,12 @@ type Gesture =
   | { kind: 'trim'; id: string; side: 'in' | 'out'; x0: number; t0: number; before: CutRoomState }
   | { kind: 'press'; id: string; x0: number; y0: number; time: number; additive: boolean; range: boolean }
   | { kind: 'move'; id: string; gap: number; remove: boolean }
+  /**
+   * A press on empty space: a click (clear the selection, move the playhead) until it moves, then
+   * a marquee. `base` is the selection it adds to (with ⌘ or Shift), `picked` what it touches now
+   * (null until the marquee first selects: a plain one that touches nothing still clears).
+   */
+  | { kind: 'marquee'; drag: MarqueeDrag; x0: number; y0: number; additive: boolean; dragging: boolean; base: string[]; picked: string[] | null }
   | { kind: 'scrollbar'; grabDx: number };
 
 /**
@@ -40,7 +47,7 @@ type Gesture =
  * lane, playhead), its zoom, scroll and scrollbar ported from that editor's shell, and the Cut
  * Room's gestures: drag a clip's side to trim it, drag a clip along to reorder it (or off the
  * timeline to send it back to the bin), click a join to change it, double-click a merged group's
- * name to rename it. The ribbon names each merged group, and each piece back from a file being
+ * name to rename it, drag across empty space to select the clips a marquee touches. The ribbon names each merged group, and each piece back from a file being
  * edited ("Editing File 3").
  */
 @Component({
@@ -79,6 +86,8 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
    */
   @Output() contextMenu = new EventEmitter<{ id: string | null; pieceIndex: number | null; x: number; y: number }>();
   @Output() emptyClick = new EventEmitter<void>();
+  /** A marquee changed what is selected: the whole selection now, in play order. */
+  @Output() marqueeSelect = new EventEmitter<string[]>();
 
   @ViewChild('canvas') private canvasRef?: ElementRef<HTMLCanvasElement>;
   @ViewChild('nameInput') private nameInputRef?: ElementRef<HTMLInputElement>;
@@ -103,6 +112,10 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
   dragNote: { text: string; x: number; y: number } | null = null;
   /** The story being renamed, and where its name input sits (CSS px in the canvas). */
   renaming: { id: string; name: string; left: number; width: number } | null = null;
+  /** The marquee being dragged, drawn over the canvas (CSS px in the canvas). */
+  marquee: MarqueeBox | null = null;
+  /** The frame loop scrolling the view while a marquee is held past a side. */
+  private autoScrollRaf = 0;
   cursor = 'default';
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────
@@ -131,6 +144,7 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
   ngOnDestroy(): void {
     this.resizeObserver?.disconnect();
     this.detachWindow();
+    cancelAnimationFrame(this.autoScrollRaf);
   }
 
   /** Zoom to fit the first time there is something to fit. */
@@ -297,7 +311,7 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     // Keep anchorTime under anchorCssX: scrollOffset = anchorTime - anchorCssX/pxPerSec.
     this.scrollOffset = this.clampScroll(anchorTime - anchorCssX / this.pxPerSec);
     this.closeRename();
-    this.requestRender();
+    this.viewMoved();
   }
 
   // ── Wheel: pan / pinch-zoom (ported) ──────────────────────────────────────
@@ -315,8 +329,14 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
       const delta = ev.deltaX || ev.deltaY;
       this.scrollOffset = this.clampScroll(this.scrollOffset + delta / this.pxPerSec);
       this.closeRename();
-      this.requestRender();
+      this.viewMoved();
     }
+  }
+
+  /** The view zoomed or scrolled: a marquee being dragged keeps its corner on the footage and re-picks. */
+  private viewMoved(): void {
+    if (this.gesture?.kind === 'marquee' && this.gesture.dragging) this.trackMarquee(this.gesture);
+    this.requestRender();
   }
 
   // ── Scrollbar (ported) ────────────────────────────────────────────────────
@@ -473,8 +493,14 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
       this.attachWindow();
       return;
     }
-    this.emptyClick.emit();
-    this.seek.emit(Math.max(0, Math.min(this.layout.duration, this.xToTime(x))));
+    // Empty space: a click, or the start of a marquee.
+    ev.preventDefault();
+    const additive = isMultiPick(ev) || ev.shiftKey;
+    this.gesture = {
+      kind: 'marquee', drag: { anchorTime: this.xToTime(x), anchorY: y, x, y }, x0: ev.clientX, y0: ev.clientY,
+      additive, dragging: false, base: additive ? [...this.selectedIds] : [], picked: null,
+    };
+    this.attachWindow();
   }
 
   /**
@@ -483,7 +509,7 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
    */
   onContextMenu(ev: MouseEvent): void {
     ev.preventDefault();
-    if (this.gesture?.kind === 'press') {
+    if (this.gesture?.kind === 'press' || (this.gesture?.kind === 'marquee' && !this.gesture.dragging)) {
       this.gesture = null;
       this.detachWindow();
     } else if (this.gesture) {
@@ -542,6 +568,16 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
         this.trackMove(ev);
       } else if (g.kind === 'move') {
         this.trackMove(ev);
+      } else if (g.kind === 'marquee') {
+        if (!g.dragging && Math.hypot(ev.clientX - g.x0, ev.clientY - g.y0) < DRAG_THRESHOLD_PX) return;
+        g.dragging = true;
+        const { x, y } = this.local(ev);
+        g.drag.x = x;
+        g.drag.y = y;
+        this.trackMarquee(g);
+        if (marqueeAutoScroll(g.drag, this.marqueeView()) && !this.autoScrollRaf) {
+          this.zone.runOutsideAngular(() => { this.autoScrollRaf = requestAnimationFrame(this.autoScroll); });
+        }
       }
     });
   };
@@ -564,9 +600,51 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
         this.cursor = 'grab';
         if (g.remove) this.edit.emit({ next: removeClips(this.state, [g.id]), label: 'Take off the timeline' });
         else this.edit.emit({ next: moveClip(this.state, g.id, g.gap), label: 'Move clip' });
+      } else if (g.kind === 'marquee') {
+        this.marquee = null;
+        cancelAnimationFrame(this.autoScrollRaf);
+        this.autoScrollRaf = 0;
+        if (!g.dragging) {
+          // A click on empty space moves the playhead there; without ⌘ or Shift it also clears the selection.
+          if (!g.additive) this.emptyClick.emit();
+          this.seek.emit(Math.max(0, Math.min(this.layout.duration, g.drag.anchorTime)));
+        }
       }
       this.requestRender();
     });
+  };
+
+  private marqueeView(): MarqueeView {
+    return { scrollOffset: this.scrollOffset, pxPerSec: this.pxPerSec, viewportWidth: this.viewportWidth };
+  }
+
+  /** Redraw the marquee, and select what it touches now (said only when that changes). */
+  private trackMarquee(g: Extract<Gesture, { kind: 'marquee' }>): void {
+    const view = this.marqueeView();
+    this.marquee = marqueeBox(g.drag, view);
+    const clips = this.layout.clips.map(p => ({ id: p.clip.sectionId, start: p.start, end: p.end }));
+    const touched = clipsInMarquee(clips, g.drag, view, this.laneTop + CLIP_INSET_Y, this.laneTop + this.laneHeight - CLIP_INSET_Y);
+    const was = g.picked;
+    if (was && touched.length === was.length && touched.every((id, i) => id === was[i])) return;
+    g.picked = touched;
+    const pick = new Set([...g.base, ...touched]);
+    this.marqueeSelect.emit(clips.map(c => c.id).filter(id => pick.has(id)));
+  }
+
+  /** While a marquee is held past a side of the canvas, scroll that way and take in what comes into view. */
+  private readonly autoScroll = () => {
+    this.autoScrollRaf = 0;
+    const g = this.gesture;
+    if (g?.kind !== 'marquee' || !g.dragging) return;
+    const before = this.scrollOffset;
+    this.scrollOffset = this.clampScroll(this.scrollOffset + marqueeAutoScroll(g.drag, this.marqueeView()));
+    if (this.scrollOffset === before) return;
+    this.zone.run(() => {
+      this.cdr.markForCheck();
+      this.trackMarquee(g);
+    });
+    this.requestRender();
+    this.autoScrollRaf = requestAnimationFrame(this.autoScroll);
   };
 
   private trackMove(ev: PointerEvent | MouseEvent): void {

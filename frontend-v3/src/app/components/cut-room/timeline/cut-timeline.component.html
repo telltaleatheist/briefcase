@@ -10,6 +10,11 @@
             (contextmenu)="onContextMenu($event)"
             (wheel)="onWheel($event)"></canvas>
 
+    <!-- The marquee being dragged across the timeline -->
+    @if (marquee; as m) {
+      <div class="marquee" [style.left.px]="m.left" [style.top.px]="m.top" [style.width.px]="m.width" [style.height.px]="m.height"></div>
+    }
+
     <!-- A merged group's name, edited in place over its ribbon block -->
     @if (renaming; as r) {
       <input #nameInput
