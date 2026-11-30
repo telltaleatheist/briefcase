@@ -1,5 +1,5 @@
 import { HttpClient } from '@angular/common/http';
-import { Injectable, computed, effect, inject, signal } from '@angular/core';
+import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { getApiBase } from '../runtime-url';
 import { classifyItemKind } from '../item-kind';
@@ -43,7 +43,9 @@ export class ProcessHistoryStore {
       const id = key.split('|')[0];
       let live = true;
       onCleanup(() => (live = false));
-      if (this.view()?.state !== 'ready') this.view.set({ state: 'loading' });
+      // Untracked: the effect writes the view, so reading it tracked would loop
+      // (each answer would start the next request).
+      if (untracked(this.view)?.state !== 'ready') this.view.set({ state: 'loading' });
       void this.read(id).then(view => {
         if (live) this.view.set(view);
       });
