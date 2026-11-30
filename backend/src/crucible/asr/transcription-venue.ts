@@ -16,9 +16,12 @@
  * (ready or busy: busy is the door's question, and parks) and has Qwen and its
  * aligner downloaded → crucible. Otherwise none, with its reason: never
  * another server, never another model.
+ *
+ * A word alignment (an `align` job over a transcript's own text) follows the
+ * same rule with the aligner alone: `qwen3-aligner` on the selected server.
  */
 import type { ServerReach } from '../wire/settings-wire';
-import { qwenUnavailable, type AsrOffer } from './asr-models';
+import { QWEN_ALIGNER_MODEL, alignerUnavailable, qwenUnavailable, type AsrOffer } from './asr-models';
 
 export type TranscriptionRoute =
   | { kind: 'crucible'; server: string; model: string }
@@ -32,12 +35,19 @@ export interface TranscriptionVenueHost {
   asrOffer(server: string): Promise<AsrOffer>;
 }
 
-export async function decideTranscriptionRoute(host: TranscriptionVenueHost): Promise<TranscriptionRoute> {
+/**
+ * What a route is for: a transcription (Qwen3-ASR and its aligner) or a word
+ * alignment of a transcript the video already has (the aligner alone, the
+ * `align` job). The same server, reach and `/v1/info` read decide both.
+ */
+export type RouteNeed = 'transcribe' | 'align';
+
+export async function decideTranscriptionRoute(host: TranscriptionVenueHost, need: RouteNeed = 'transcribe'): Promise<TranscriptionRoute> {
   let server: string;
   try {
     server = host.selected();
   } catch (err) {
-    return { kind: 'none', reason: `${(err as Error).message} Transcription runs on Crucible.` };
+    return { kind: 'none', reason: `${(err as Error).message} ${need === 'align' ? 'Word alignment' : 'Transcription'} runs on Crucible.` };
   }
   const reach = await host.reach(server);
   if (reach.reach !== 'ready' && reach.reach !== 'busy') {
@@ -53,6 +63,10 @@ export async function decideTranscriptionRoute(host: TranscriptionVenueHost): Pr
     offer = await host.asrOffer(server);
   } catch (err) {
     return { kind: 'none', reason: `Crucible on ${server} couldn't say what it offers (${(err as Error)?.message ?? err}).` };
+  }
+  if (need === 'align') {
+    const why = alignerUnavailable(server, offer);
+    return why === null ? { kind: 'crucible', server, model: QWEN_ALIGNER_MODEL } : { kind: 'none', reason: why };
   }
   const why = qwenUnavailable(server, offer);
   return why === null ? { kind: 'crucible', server, model: offer.model } : { kind: 'none', reason: why };

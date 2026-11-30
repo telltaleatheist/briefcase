@@ -18,7 +18,8 @@
  * The main pool (5) is not touched: downloads, imports and every other non-AI
  * task never read anything in this file. A `transcribe` (P5) is placed here
  * too: a GPU lane on the server the transcription setting chose (its reservation is the
- * asr submit), or, when no server can take it, it PARKS with the reason.
+ * asr submit), or, when no server can take it, it PARKS with the reason. So is
+ * an `align-words` (the words of a transcript placed by the `align` job).
  *
  * This service DECIDES; the queue (queue-manager.service.ts) holds the slots.
  *
@@ -83,9 +84,16 @@ export const PARK_FIRST_MS = 5_000;
 export const PARK_MAX_MS = 60_000;
 
 /** The task types that go to lanes: every task that needs Crucible. */
-export const LANE_TASK_TYPES: ReadonlySet<string> = new Set(['analyze', 'analyze-webpage', 'transcribe']);
+export const LANE_TASK_TYPES: ReadonlySet<string> = new Set(['analyze', 'analyze-webpage', 'transcribe', 'align-words']);
 
-/** The asr model a transcribe placement names, in the shape the lanes carry every target in. */
+/**
+ * The lane tasks that run ONE Crucible media job (`asr`, `align`) and reserve
+ * with its submit: a 409 there parks them, and they never load a model or
+ * open a session first (the server loads its own model for the job).
+ */
+export const JOB_TASK_TYPES: ReadonlySet<string> = new Set(['transcribe', 'align-words']);
+
+/** The model a transcribe or align-words placement names (the asr model, the aligner), in the shape the lanes carry every target in. */
 export function asrTarget(model: string): CrucibleTarget {
   return { model, route: 'local', upstream: null, bareModel: model };
 }
@@ -346,6 +354,17 @@ export class CrucibleLanesService implements OnModuleInit, BeforeApplicationShut
    */
   async placeTranscribe(): Promise<TranscribePlaceAnswer> {
     const route = await this.transcription.route();
+    if (route.kind === 'none') return { kind: 'wait', reason: route.reason };
+    return { kind: 'lane', placement: { lane: gpuLaneOf(route.server), server: route.server, target: asrTarget(route.model) } };
+  }
+
+  /**
+   * Where an align-words task runs: the GPU lane of the selected server when
+   * it has the aligner, or 'wait' (the task parks) with why not. Reserved,
+   * like a transcription, by its submit.
+   */
+  async placeAlignWords(): Promise<TranscribePlaceAnswer> {
+    const route = await this.transcription.alignRoute();
     if (route.kind === 'none') return { kind: 'wait', reason: route.reason };
     return { kind: 'lane', placement: { lane: gpuLaneOf(route.server), server: route.server, target: asrTarget(route.model) } };
   }

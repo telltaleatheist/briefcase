@@ -3,6 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import * as path from 'path';
 import * as fs from 'fs';
+import { randomBytes } from 'crypto';
 import { VideoMetadata } from '../common/interfaces/download.interface';
 import { MediaEventService } from '../media/media-event.service';
 import { SharedConfigService } from '../config/shared-config.service';
@@ -1120,6 +1121,38 @@ export class FfmpegService {
         this.eventService.emitTaskProgress(jobId, 'normalize-audio', -1, `Unexpected error: ${error.message}`);
       }
       return null;
+    }
+  }
+
+  /**
+   * One stretch of a file's first audio stream, `startS` for `durationS`
+   * seconds, written to `outFile` as 16 kHz mono FLAC: what Crucible's aligner
+   * hears (it resamples to 16 kHz mono itself, so nothing is lost, and a
+   * 4-minute window is a few MB to send). Seeking on the input is exact when
+   * decoding, so the audio starts where it says. Throws with ffmpeg's reason
+   * (a file with no sound, say), or FfmpegAbortedError when `signal` aborts.
+   */
+  async extractAudioWindow(source: string, startS: number, durationS: number, outFile: string, signal?: AbortSignal): Promise<void> {
+    this.ensureFfmpegReady();
+    if (signal?.aborted) throw new FfmpegAbortedError('Cancelled before the audio was cut');
+    const processId = randomBytes(8).toString('hex');
+    const onAbort = (): void => { this.ffmpeg.abort(processId); };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    try {
+      const result = await this.ffmpeg.run([
+        '-hide_banner', '-nostdin', '-y',
+        '-ss', startS.toFixed(3),
+        '-i', source,
+        '-t', durationS.toFixed(3),
+        '-map', '0:a:0', '-vn',
+        '-ac', '1', '-ar', '16000',
+        '-c:a', 'flac',
+        outFile,
+      ], { processId });
+      if (signal?.aborted) throw new FfmpegAbortedError('Cancelled while the audio was cut');
+      if (!result.success) throw new Error(result.error || `ffmpeg exited with code ${result.exitCode}`);
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
     }
   }
 

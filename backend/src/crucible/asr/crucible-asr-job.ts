@@ -1,6 +1,9 @@
 /**
- * ONE CRUCIBLE `asr` JOB, END TO END: upload → submit → follow events → fetch
- * `transcript.json` (migration plan §6.6, P5).
+ * ONE CRUCIBLE MEDIA JOB, END TO END: upload → submit → follow events → fetch
+ * its artifact. The `asr` job (migration plan §6.6, P5: the video in,
+ * `transcript.json` out) and the `align` job (one audio window per input,
+ * `alignment.json` out: crucible-align.ts) both run here, through
+ * {@link runCrucibleJob}; {@link runAsrJob} is the asr job's shape of it.
  *
  * Salvaged from the reference branch's `crucible-job.ts` (bbb7ef6, itself cut
  * down from BookForge's electron/crucible/job.ts). Kept: uploads streamed from
@@ -63,8 +66,15 @@ export class CrucibleAsrUnavailable extends Error {
 
 /** The server ran the job and it failed. Not retried: time was spent and the server said why. */
 export class CrucibleAsrJobFailed extends Error {
-  constructor(readonly server: string, readonly jobId: string, readonly code: string, readonly serverMessage: string) {
-    super(`Crucible on ${server} could not transcribe this video (${code}): ${serverMessage}`);
+  constructor(
+    readonly server: string,
+    readonly jobId: string,
+    readonly code: string,
+    readonly serverMessage: string,
+    /** What the server could not do, as a sentence's verb phrase. */
+    failedTo = 'transcribe this video',
+  ) {
+    super(`Crucible on ${server} could not ${failedTo} (${code}): ${serverMessage}`);
     this.name = 'CrucibleAsrJobFailed';
   }
 }
@@ -145,8 +155,21 @@ export type AsrJobProgress =
   /** `message`: the engine's readiness line, or null when the frame carried none. */
   | { readonly kind: 'warming'; readonly message: string | null }
   | { readonly kind: 'decoding'; readonly processedS: number | null; readonly totalS: number | null; readonly message: string | null }
-  /** `fraction`: the server's own, or where it last put it when a frame states none (0 before any). */
-  | { readonly kind: 'transcribing'; readonly fraction: number; readonly processedS: number | null; readonly totalS: number | null; readonly message: string | null };
+  /**
+   * The job's own work (transcribing, aligning). `fraction`: the server's own,
+   * or where it last put it when a frame states none (0 before any).
+   * `processedS`/`totalS`: seconds of media, when the frame states them;
+   * `processed`/`total`: pieces of work (an align job's windows), when it does.
+   */
+  | {
+    readonly kind: 'working';
+    readonly fraction: number;
+    readonly processedS: number | null;
+    readonly totalS: number | null;
+    readonly processed: number | null;
+    readonly total: number | null;
+    readonly message: string | null;
+  };
 
 /** The asr params (asr-models.ts asrParamsFor): the three the server requires. */
 export type { AsrParams } from './asr-models';
@@ -174,16 +197,44 @@ export interface AsrJobLedger {
   settle(jobId: string): void;
 }
 
-export interface RunAsrJobOptions {
+/** One input of a job: a file on disk, sent under `filename`. */
+export interface CrucibleJobInput {
+  readonly file: string;
+  /**
+   * Its name on the server, which is also the input's key. The extension is
+   * load-bearing: ffmpeg reads the container off it (and an align window's
+   * name is `<index>.<ext>`).
+   */
+  readonly filename: string;
+  /** An earlier run's upload of this file on this server, reused when the server still has it. */
+  readonly blobCache?: AsrBlobCache;
+}
+
+/** How the job's sentences name what it does (`The transcription was cancelled`, `could not transcribe this video`). */
+export interface CrucibleJobWords {
+  /** The work, as a noun: "transcription", "word alignment". */
+  readonly work: string;
+  /** What the server could not do: "transcribe this video". */
+  readonly failedTo: string;
+  /** While the server did it: "while it transcribed". */
+  readonly during: string;
+  /** What the input files are: "video", "audio". */
+  readonly media: string;
+}
+
+export const ASR_JOB_WORDS: CrucibleJobWords = {
+  work: 'transcription',
+  failedTo: 'transcribe this video',
+  during: 'while it transcribed',
+  media: 'video',
+};
+
+/** What every job run takes, whatever its type. */
+export interface CrucibleJobRunOptions {
   readonly client: CrucibleClient;
   /** The registry name, for every sentence and the ledger. */
   readonly server: string;
   readonly model: string;
-  readonly params: AsrParams;
-  /** The media file. Any container ffmpeg reads; the server windows it. */
-  readonly file: string;
-  /** Its name on the server. The extension is load-bearing: ffmpeg reads the container off it. */
-  readonly filename: string;
   /**
    * Names this submission on the server. Make it unique per call: a submit
    * whose answer was lost is found again by it (`GET /v1/activity`, then each
@@ -194,13 +245,11 @@ export interface RunAsrJobOptions {
   readonly onProgress?: (progress: AsrJobProgress) => void;
   readonly onLog?: (line: string) => void;
   readonly ledger?: AsrJobLedger;
-  /** An earlier run's upload of this file on this server, reused when the server still has it. */
-  readonly blobCache?: AsrBlobCache;
   /**
-   * Uploads the file streamed from disk (CrucibleClientFactory.uploadFile,
-   * stream-upload.ts): the way every real transcription uploads. Absent, the
-   * SDK's upload, which holds the whole body in memory and stalls on a
-   * multi-GB video; only specs that call this directly go that way.
+   * Uploads a file streamed from disk (CrucibleClientFactory.uploadFile,
+   * stream-upload.ts): the way every real job uploads. Absent, the SDK's
+   * upload, which holds the whole body in memory and stalls on a multi-GB
+   * video; only specs that call this directly go that way.
    */
   readonly uploadFile?: (file: string, filename: string, options: { signal?: AbortSignal; onBytes: (n: number) => void }) => Promise<UploadResult>;
   /** Only a spec overrides these. */
@@ -208,6 +257,33 @@ export interface RunAsrJobOptions {
   readonly streamDelaysMs?: readonly number[];
   /** How often an upload in flight reports (bytes sent, or at least that it is alive). */
   readonly uploadTickMs?: number;
+}
+
+export interface RunCrucibleJobOptions extends CrucibleJobRunOptions {
+  /** The job type: `asr`, `align`. */
+  readonly jobType: string;
+  readonly params: Readonly<Record<string, unknown>>;
+  /** Every input, uploaded in order; at least one. */
+  readonly inputs: readonly CrucibleJobInput[];
+  /** The artifact a done job is read for: `transcript.json`, `alignment.json`. */
+  readonly artifact: string;
+  readonly words: CrucibleJobWords;
+}
+
+export interface CrucibleJobOutcome {
+  readonly jobId: string;
+  /** The artifact's bytes, as the server wrote them. */
+  readonly bytes: Uint8Array;
+}
+
+export interface RunAsrJobOptions extends CrucibleJobRunOptions {
+  readonly params: AsrParams;
+  /** The media file. Any container ffmpeg reads; the server windows it. */
+  readonly file: string;
+  /** Its name on the server. The extension is load-bearing: ffmpeg reads the container off it. */
+  readonly filename: string;
+  /** An earlier run's upload of this file on this server, reused when the server still has it. */
+  readonly blobCache?: AsrBlobCache;
 }
 
 export interface AsrJobOutcome {
@@ -295,16 +371,16 @@ async function isOurs(client: CrucibleClient, jobId: string, clientRef: string):
 }
 
 /**
- * An admitted asr job carrying `clientRef`, or null. Crucible has no lookup by
- * client_ref, so the lane's running and queued jobs are read from
- * `/v1/activity` and each asr one's own record is asked. Any failure is "not
+ * An admitted job of `jobType` carrying `clientRef`, or null. Crucible has no
+ * lookup by client_ref, so the lane's running and queued jobs are read from
+ * `/v1/activity` and each such job's own record is asked. Any failure is "not
  * found": the resend's refusal gets a second look (jobNamedBy).
  */
-export async function findByClientRef(client: CrucibleClient, clientRef: string): Promise<string | null> {
+export async function findByClientRef(client: CrucibleClient, clientRef: string, jobType = 'asr'): Promise<string | null> {
   try {
     const activity = await client.activity();
     for (const job of [...activity.running, ...activity.queued]) {
-      if (job.type === 'asr' && await isOurs(client, job.jobId, clientRef)) return job.jobId;
+      if (job.type === jobType && await isOurs(client, job.jobId, clientRef)) return job.jobId;
     }
   } catch {
     // Not found is the safe reading: the resend is still checked.
@@ -312,29 +388,58 @@ export async function findByClientRef(client: CrucibleClient, clientRef: string)
   return null;
 }
 
+/** One `asr` job: the video in, `transcript.json` (parsed) out. */
 export async function runAsrJob(options: RunAsrJobOptions): Promise<AsrJobOutcome> {
-  const { client, server, signal } = options;
+  const { file, filename, blobCache, params, ...run } = options;
+  const outcome = await runCrucibleJob({
+    ...run,
+    jobType: 'asr',
+    params: { ...params },
+    inputs: [{ file, filename, ...(blobCache === undefined ? {} : { blobCache }) }],
+    artifact: 'transcript.json',
+    words: ASR_JOB_WORDS,
+  });
+  let transcript: unknown;
+  try {
+    transcript = JSON.parse(Buffer.from(outcome.bytes).toString('utf-8'));
+  } catch (err) {
+    throw new CrucibleAsrJobFailed(options.server, outcome.jobId, 'crucible_asr_transcript_unreadable', `transcript.json is not JSON (${(err as Error).message})`);
+  }
+  return { jobId: outcome.jobId, transcript };
+}
+
+export async function runCrucibleJob(options: RunCrucibleJobOptions): Promise<CrucibleJobOutcome> {
+  const { client, server, signal, jobType, words } = options;
   const log = options.onLog ?? ((): void => undefined);
   const doorDelays = options.doorDelaysMs ?? DOOR_DELAYS_MS;
   const streamDelays = options.streamDelaysMs ?? STREAM_DELAYS_MS;
+  const Media = words.media.charAt(0).toUpperCase() + words.media.slice(1);
   const cancelledBeforeSubmit = (): CrucibleAsrCancelled =>
-    new CrucibleAsrCancelled(server, null, 'The transcription was cancelled before it reached Crucible.');
+    new CrucibleAsrCancelled(server, null, `The ${words.work} was cancelled before it reached Crucible.`);
 
   if (signal?.aborted) throw cancelledBeforeSubmit();
-  let size: number;
-  try {
-    size = fs.statSync(options.file).size;
-  } catch {
-    throw new Error(`Video file not found: ${options.file}`);
-  }
-  if (size === 0) throw new Error(`The video file is empty: ${options.file}`);
+  if (options.inputs.length === 0) throw new Error(`A ${jobType} job needs at least one input.`);
+  const sizes: number[] = options.inputs.map((input) => {
+    let size: number;
+    try {
+      size = fs.statSync(input.file).size;
+    } catch {
+      throw new Error(`${Media} file not found: ${input.file}`);
+    }
+    if (size === 0) throw new Error(`The ${words.media} file is empty: ${input.file}`);
+    return size;
+  });
+  const totalBytes = sizes.reduce((a, b) => a + b, 0);
   if (options.uploadFile === undefined && openAsBlob === undefined) {
     throw new CrucibleAsrUnavailable('crucible_runtime_too_old', server,
       `uploading to Crucible needs fs.openAsBlob (Node 19.8+), which this runtime (${process.versions.node}) lacks.`);
   }
 
   // ── Upload. A re-upload is harmless (a second blob), so weather is retried. ──
-  const upload = async (): Promise<string> => {
+  // Bytes are counted across every input: one bar for the whole send.
+  let sentBefore = 0;
+  const upload = async (at: number): Promise<string> => {
+    const input = options.inputs[at]!;
     let uploaded: UploadResult | undefined;
     for (let attempt = 0; uploaded === undefined; attempt++) {
       // Reported at once, then every tick until the server answers: bytes sent
@@ -346,17 +451,21 @@ export async function runAsrJob(options: RunAsrJobOptions): Promise<AsrJobOutcom
       let counting = true;
       const send = async (): Promise<UploadResult> => {
         if (options.uploadFile !== undefined) {
-          return options.uploadFile(options.file, options.filename, {
+          return options.uploadFile(input.file, input.filename, {
             ...(signal === undefined ? {} : { signal }),
             onBytes: (n) => { sent += n; },
           });
         }
-        const blob = await openAsBlob!(options.file);
-        const counted = countingBlob(blob, options.filename, (n) => { sent += n; });
+        const blob = await openAsBlob!(input.file);
+        const counted = countingBlob(blob, input.filename, (n) => { sent += n; });
         counting = counted !== null;
-        return client.upload(counted ?? blob, { filename: options.filename });
+        return client.upload(counted ?? blob, { filename: input.filename });
       };
-      const report = (): void => options.onProgress?.({ kind: 'uploading', sentBytes: counting ? Math.min(sent, size) : null, totalBytes: size });
+      const report = (): void => options.onProgress?.({
+        kind: 'uploading',
+        sentBytes: counting ? Math.min(sentBefore + Math.min(sent, sizes[at]!), totalBytes) : null,
+        totalBytes,
+      });
       report();
       const ticker = setInterval(report, options.uploadTickMs ?? UPLOAD_TICK_MS);
       ticker.unref?.();
@@ -380,22 +489,31 @@ export async function runAsrJob(options: RunAsrJobOptions): Promise<AsrJobOutcom
         clearInterval(ticker);
       }
     }
-    options.blobCache?.set(uploaded);
+    sentBefore = Math.min(totalBytes, sentBefore + sizes[at]!);
+    input.blobCache?.set(uploaded);
     return uploaded.blobId;
   };
 
-  // A parked task's earlier upload, when there is one: the server is asked for
-  // it by name at the submit, and a refusal saying it is gone uploads once more.
-  const cached = options.blobCache?.get() ?? null;
-  let reusing = cached !== null;
-  let blobId: string;
-  if (cached !== null) {
-    blobId = cached.blobId;
-    log(`reusing the earlier upload of this video on ${server} (blob ${cached.blobId}, sha256 ${cached.sha256?.slice(0, 12) ?? 'not stated'})`);
-  } else {
-    blobId = await upload();
+  // A parked task's earlier uploads, where there are any: the server is asked
+  // for them by name at the submit, and a refusal saying one is gone uploads
+  // those once more.
+  const blobIds: string[] = [];
+  const reusing: boolean[] = [];
+  for (let at = 0; at < options.inputs.length; at++) {
+    const input = options.inputs[at]!;
+    const cached = input.blobCache?.get() ?? null;
+    reusing.push(cached !== null);
+    if (cached !== null) {
+      blobIds.push(cached.blobId);
+      sentBefore = Math.min(totalBytes, sentBefore + sizes[at]!);
+      log(`reusing the earlier upload of this ${words.media} on ${server} (blob ${cached.blobId}, sha256 ${cached.sha256?.slice(0, 12) ?? 'not stated'})`);
+    } else {
+      blobIds.push(await upload(at));
+    }
+    if (signal?.aborted) throw cancelledBeforeSubmit();
   }
-  if (signal?.aborted) throw cancelledBeforeSubmit();
+  const inputsOnServer = (): Record<string, { blobId: string }> =>
+    Object.fromEntries(options.inputs.map((input, at) => [input.filename, { blobId: blobIds[at]! }]));
 
   // ── Submit: THE RESERVATION. ──
   // A submit that got no answer may still have been admitted (the answer, not
@@ -409,10 +527,10 @@ export async function runAsrJob(options: RunAsrJobOptions): Promise<AsrJobOutcom
   for (let attempt = 0; jobId === undefined; attempt++) {
     try {
       jobId = await client.submit({
-        type: 'asr',
+        type: jobType,
         model: options.model,
         params: { ...options.params },
-        inputs: { [options.filename]: { blobId } },
+        inputs: inputsOnServer(),
         ...(clientRef === undefined ? {} : { clientRef }),
         // No `queue`: since 1.0.79 waiting in Crucible's line is the default
         // (a busy card holds the job instead of refusing it, QUEUE.md).
@@ -422,45 +540,49 @@ export async function runAsrJob(options: RunAsrJobOptions): Promise<AsrJobOutcom
       if (unanswered && clientRef !== undefined) {
         const named = jobNamedBy(err);
         if (named !== null && await isOurs(client, named, clientRef)) {
-          log(`${server} named asr job ${named} as ours (${clientRef}); the earlier unanswered submit was admitted`);
+          log(`${server} named ${jobType} job ${named} as ours (${clientRef}); the earlier unanswered submit was admitted`);
           jobId = named;
           break;
         }
       }
-      if (reusing && isStaleBlob(err)) {
-        reusing = false;
-        options.blobCache?.drop();
-        log(`${server} no longer holds the earlier upload (${(err as CrucibleRefused).code}); uploading the video again`);
-        blobId = await upload();
-        if (signal?.aborted) throw cancelledBeforeSubmit();
+      if (reusing.some(Boolean) && isStaleBlob(err)) {
+        log(`${server} no longer holds an earlier upload (${(err as CrucibleRefused).code}); uploading again`);
+        for (let at = 0; at < options.inputs.length; at++) {
+          if (!reusing[at]) continue;
+          reusing[at] = false;
+          options.inputs[at]!.blobCache?.drop();
+          sentBefore = Math.max(0, sentBefore - sizes[at]!); // counted as reused; it is sent now
+          blobIds[at] = await upload(at);
+          if (signal?.aborted) throw cancelledBeforeSubmit();
+        }
         attempt -= 1; // the re-upload is not a door retry
         continue;
       }
       if (err instanceof CrucibleUnreachable) {
         unanswered = true;
         if (clientRef !== undefined) {
-          const found = await findByClientRef(client, clientRef);
+          const found = await findByClientRef(client, clientRef, jobType);
           if (found !== null) {
-            log(`${server} had admitted the unanswered asr submit as job ${found} (${clientRef}); following it`);
+            log(`${server} had admitted the unanswered ${jobType} submit as job ${found} (${clientRef}); following it`);
             jobId = found;
             break;
           }
         }
         if (attempt < doorDelays.length) {
-          log(`${server} did not answer the asr submit (${err.message}); asking again in ${doorDelays[attempt]! / 1000}s`);
+          log(`${server} did not answer the ${jobType} submit (${err.message}); asking again in ${doorDelays[attempt]! / 1000}s`);
           await sleep(doorDelays[attempt]!, signal);
           if (signal?.aborted) throw cancelledBeforeSubmit();
           continue;
         }
       }
-      throw classifyAsrRefusal(err, server, 'the asr job');
+      throw classifyAsrRefusal(err, server, `the ${jobType} job`);
     }
   }
   const admitted = jobId;
-  // The job took the blob (an upload is moved into the job that names it).
-  options.blobCache?.drop();
+  // The job took the blobs (an upload is moved into the job that names it).
+  for (const input of options.inputs) input.blobCache?.drop();
   options.ledger?.record(admitted);
-  log(`${server} admitted asr job ${admitted} (${options.model})`);
+  log(`${server} admitted ${jobType} job ${admitted} (${options.model})`);
 
   // ── Cancel is a DELETE. ──
   let cancelAsked = false;
@@ -468,18 +590,20 @@ export async function runAsrJob(options: RunAsrJobOptions): Promise<AsrJobOutcom
   const cancel = async (why: string): Promise<void> => {
     if (cancelAsked) return;
     cancelAsked = true;
-    log(`cancelling asr job ${admitted} on ${server} (${why})`);
+    log(`cancelling ${jobType} job ${admitted} on ${server} (${why})`);
     try {
       const result = await client.cancel(admitted);
       cancelAccepted = true;
-      log(`asr job ${admitted} on ${server} is ${result.status}`);
+      log(`${jobType} job ${admitted} on ${server} is ${result.status}`);
     } catch (err) {
-      log(`the cancel of asr job ${admitted} on ${server} was not accepted: ${(err as Error)?.message ?? err}`);
+      log(`the cancel of ${jobType} job ${admitted} on ${server} was not accepted: ${(err as Error)?.message ?? err}`);
     }
   };
   const onAbort = (): void => { void cancel('cancel requested'); };
   signal?.addEventListener('abort', onAbort, { once: true });
   if (signal?.aborted) onAbort();
+  const cancelledByUs = (): CrucibleAsrCancelled =>
+    new CrucibleAsrCancelled(server, admitted, `The ${words.work} was cancelled (Crucible job ${admitted} on ${server}).`);
 
   // ── Follow the events, re-opening above the last one on weather. ──
   let terminal: JobEvent | null = null;
@@ -522,7 +646,15 @@ export async function runAsrJob(options: RunAsrJobOptions): Promise<AsrJobOutcom
             } else {
               // A frame that states no fraction leaves it where the server last put it.
               if (event.data.fraction !== null) lastFraction = event.data.fraction;
-              options.onProgress?.({ kind: 'transcribing', fraction: lastFraction, processedS, totalS, message: event.data.message });
+              options.onProgress?.({
+                kind: 'working',
+                fraction: lastFraction,
+                processedS,
+                totalS,
+                processed: numOrNull(extra['processed']),
+                total: numOrNull(extra['total']),
+                message: event.data.message,
+              });
             }
           } else if (event.event === 'done' || event.event === 'failed' || event.event === 'cancelled' || event.event === 'removed') {
             terminal = event;
@@ -531,20 +663,18 @@ export async function runAsrJob(options: RunAsrJobOptions): Promise<AsrJobOutcom
         if (terminal === null) throw new CrucibleUnreachable('', `the event stream for ${admitted} ended with no terminal event`);
       } catch (err) {
         const wire = crucibleUnavailableCause(err);
-        if (cancelAsked) {
-          throw new CrucibleAsrCancelled(server, admitted, `The transcription was cancelled (Crucible job ${admitted} on ${server}).`);
-        }
+        if (cancelAsked) throw cancelledByUs();
         if (wire === null) {
           // Not weather (a protocol or auth error on the stream): the job is
           // still admitted and holding the card. DELETE it before the task
-          // parks, or a retry and the orphan transcribe the same video at once.
+          // parks, or a retry and the orphan run the same work at once.
           await cancel(`the event stream failed: ${(err as Error)?.message ?? err}`);
-          throw classifyAsrRefusal(err, server, `the events of asr job ${admitted}`);
+          throw classifyAsrRefusal(err, server, `the events of ${jobType} job ${admitted}`);
         }
         if (failures >= streamDelays.length) {
           await cancel('event stream lost past its budget');
           throw new CrucibleAsrUnavailable('crucible_stream_lost', server,
-            `Lost the connection to Crucible on ${server} while it transcribed (${wire}); the job was cancelled rather than left holding the card.`);
+            `Lost the connection to Crucible on ${server} ${words.during} (${wire}); the job was cancelled rather than left holding the card.`);
         }
         const wait = streamDelays[failures]!;
         failures += 1;
@@ -563,43 +693,36 @@ export async function runAsrJob(options: RunAsrJobOptions): Promise<AsrJobOutcom
   // Taken out of Crucible's queue before it ran (waited past its limit, the
   // operator removed it, a restart): not run, not failed. The task parks.
   if (ended.event === 'removed') {
-    if (cancelAsked) throw new CrucibleAsrCancelled(server, admitted, `The transcription was cancelled (Crucible job ${admitted} on ${server}).`);
-    throw new CrucibleParkedError(server, `Crucible on ${server} took the transcription out of its queue (${ended.data.reason}): ${ended.data.message}`);
+    if (cancelAsked) throw cancelledByUs();
+    throw new CrucibleParkedError(server, `Crucible on ${server} took the ${words.work} out of its queue (${ended.data.reason}): ${ended.data.message}`);
   }
   if (ended.event === 'cancelled') {
-    throw new CrucibleAsrCancelled(server, admitted, cancelAsked
-      ? `The transcription was cancelled (Crucible job ${admitted} on ${server}).`
-      : `Crucible on ${server} cancelled the transcription (job ${admitted}).`);
+    throw cancelAsked
+      ? cancelledByUs()
+      : new CrucibleAsrCancelled(server, admitted, `Crucible on ${server} cancelled the ${words.work} (job ${admitted}).`);
   }
   if (ended.event === 'failed') {
     // Failed at the front of the line because the card is busy after all
     // (another process holds its memory): not run, so the task parks.
     if (BUSY_REFUSAL_CODES.has(ended.data.error.code)) throw new CrucibleParkedError(server, ended.data.error.message);
-    throw new CrucibleAsrJobFailed(server, admitted, ended.data.error.code, ended.data.error.message);
+    throw new CrucibleAsrJobFailed(server, admitted, ended.data.error.code, ended.data.error.message, words.failedTo);
   }
 
-  // ── Fetch transcript.json, retrying weather on the long budget. ──
+  // ── Fetch the artifact, retrying weather on the long budget. ──
   let bytes: Uint8Array | undefined;
   for (let attempt = 0; bytes === undefined; attempt++) {
     try {
-      bytes = await client.artifact(admitted, 'transcript.json');
+      bytes = await client.artifact(admitted, options.artifact);
     } catch (err) {
       const wire = crucibleUnavailableCause(err);
       if (wire !== null && attempt < streamDelays.length) {
-        log(`fetching transcript.json of ${admitted} failed (${wire}); trying again in ${streamDelays[attempt]! / 1000}s`);
+        log(`fetching ${options.artifact} of ${admitted} failed (${wire}); trying again in ${streamDelays[attempt]! / 1000}s`);
         await sleep(streamDelays[attempt]!);
         continue;
       }
-      const classified = classifyAsrRefusal(err, server, `fetching transcript.json of job ${admitted}`);
-      throw classified;
+      throw classifyAsrRefusal(err, server, `fetching ${options.artifact} of job ${admitted}`);
     }
   }
-  let transcript: unknown;
-  try {
-    transcript = JSON.parse(Buffer.from(bytes).toString('utf-8'));
-  } catch (err) {
-    throw new CrucibleAsrJobFailed(server, admitted, 'crucible_asr_transcript_unreadable', `transcript.json is not JSON (${(err as Error).message})`);
-  }
-  log(`asr job ${admitted} on ${server} done`);
-  return { jobId: admitted, transcript };
+  log(`${jobType} job ${admitted} on ${server} done`);
+  return { jobId: admitted, bytes };
 }

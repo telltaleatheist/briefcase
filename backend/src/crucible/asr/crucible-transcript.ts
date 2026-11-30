@@ -210,7 +210,7 @@ function oneLine(text: string): string {
  * that word starts where it is first heard. Such words left at the end (none
  * follows in the cue) are dropped with their nothing.
  */
-function cueWords(timed: readonly TranscriptWord[]): TranscriptWord[] {
+export function cueWords(timed: readonly TranscriptWord[]): TranscriptWord[] {
   const out: TranscriptWord[] = [];
   let pendingStart: number | null = null;
   for (const w of timed) {

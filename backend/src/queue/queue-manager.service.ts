@@ -4,6 +4,7 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@ne
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { MediaEventService } from '../media/media-event.service';
 import { MediaOperationsService } from '../media/media-operations.service';
+import { AlignWordsService } from '../media/align-words.service';
 import { LibraryManagerService } from '../database/library-manager.service';
 import { DatabaseService } from '../database/database.service';
 import { FileScannerService } from '../database/file-scanner.service';
@@ -31,6 +32,7 @@ import { CrucibleReadinessService, crucibleTasksIn } from '../crucible/readiness
 import {
   CLOUD_LANE,
   CrucibleLanesService,
+  JOB_TASK_TYPES,
   LANE_STALL_MS,
   LANE_TASK_TYPES,
   STARVATION_MS,
@@ -40,6 +42,14 @@ import {
   type LanesStatus,
   type LaneTaskView,
 } from './crucible-lanes';
+
+/** How the readiness refusal names each kind of AI work a job holds. */
+const CRUCIBLE_WORK_NAMES: Readonly<Record<string, string>> = {
+  'transcribe': 'Transcription',
+  'align-words': 'Word alignment',
+  'analyze': 'AI analysis',
+  'analyze-webpage': 'Webpage analysis',
+};
 
 /**
  * THE TWO CHAINS OF A JOB THAT RUN SIDE BY SIDE (the user, 2026-09-27: "fix
@@ -162,6 +172,8 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
      * AI task never reads it.
      */
     private readonly readiness: CrucibleReadinessService,
+    /** An align-words task's body (the words of a transcript placed by Crucible's align job). */
+    private readonly alignWords: AlignWordsService,
   ) {}
 
   /**
@@ -578,7 +590,7 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
   private assertCrucibleFor(jobs: Array<Pick<QueueJob, 'tasks'>>): void {
     const needs = [...new Set(jobs.flatMap((j) => crucibleTasksIn(j.tasks)))];
     if (needs.length === 0) return;
-    const what = needs.map((t) => (t === 'transcribe' ? 'Transcription' : t === 'analyze' ? 'AI analysis' : 'Webpage analysis')).join(' and ');
+    const what = needs.map((t) => CRUCIBLE_WORK_NAMES[t] ?? t).join(' and ');
     this.readiness.assertCanQueue(what);
   }
 
@@ -936,7 +948,7 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
         server: placement.server,
         model: placement.target.model,
         abort: new AbortController(),
-        message: task.type === 'transcribe'
+        message: JOB_TASK_TYPES.has(task.type)
           ? `Sending to Crucible on ${placement.server}...`
           : `Reserving ${placement.target.ceilingB === undefined ? placement.target.model : ceilingWords(placement.target.ceilingB)} on ${placement.server}...`,
       }),
@@ -964,10 +976,10 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
     // Set when this task parked: its own lane freeing then says nothing about
     // the server being free (someone else holds it), so nothing is re-asked.
     let parkedHere = false;
-    // P5: a transcription placed on a GPU lane reserves with its asr submit
-    // (a 409 there parks it), not with a model load and lease.
-    const asrOnLane = placement !== undefined && task.type === 'transcribe';
-    const transcribeRoute: WhisperRoute | undefined = asrOnLane
+    // P5: a transcription (or a word alignment) placed on a GPU lane reserves
+    // with its job's submit (a 409 there parks it), not with a model load and lease.
+    const jobOnLane = placement !== undefined && JOB_TASK_TYPES.has(task.type);
+    const jobRoute: WhisperRoute | undefined = jobOnLane
       ? { kind: 'crucible', server: placement!.server, model: placement!.target.model, signal: activeTask.abort!.signal }
       : undefined;
     try {
@@ -1000,14 +1012,14 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
         });
 
         // Execute the task
-        return this.executeTaskLogic(job, task, taskId, transcribeRoute);
+        return this.executeTaskLogic(job, task, taskId, jobRoute);
       };
 
       // A lane task RESERVES first (load + lease on its server, §7.2 step 3)
       // and only then switches library and starts, so a task that parks at
       // the door never touched the shared DB connection. The reservation is
       // held (heartbeaten) across the whole task and released when it settles.
-      const result = placement === undefined || asrOnLane
+      const result = placement === undefined || jobOnLane
         ? await run()
         : await this.lanes.runAdmitted({
             ...placement,
@@ -1058,7 +1070,7 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
 
       // Update last_processed_date for tasks that process the video
       // (not for get-info or download which don't have a video ID yet)
-      const processingTasks = ['import', 'transcribe', 'analyze', 'analyze-webpage', 'fix-aspect-ratio', 'strip-black-bars', 'normalize-audio', 'process-video'];
+      const processingTasks = ['import', 'transcribe', 'align-words', 'analyze', 'analyze-webpage', 'fix-aspect-ratio', 'strip-black-bars', 'normalize-audio', 'process-video'];
       if (job.videoId && processingTasks.includes(task.type)) {
         try {
           this.databaseService.updateLastProcessedDate(job.videoId);
@@ -1140,11 +1152,11 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
         return;
       }
 
-      // P5/P7: Crucible stopped answering or lost the stream mid-transcription.
-      // PARK, like any other "not now" from Crucible: the task is asked again
-      // (a re-run reuses its upload) and is never done some other way.
-      // A cancel never gets here (isJobCancelled above).
-      if (asrOnLane && isTranscriptionRetryable(error) && !activeTask.abandoned) {
+      // P5/P7: Crucible stopped answering or lost the stream mid-transcription
+      // (or mid-alignment). PARK, like any other "not now" from Crucible: the
+      // task is asked again (a re-run reuses its upload) and is never done
+      // some other way. A cancel never gets here (isJobCancelled above).
+      if (jobOnLane && isTranscriptionRetryable(error) && !activeTask.abandoned) {
         const reason = isAsrUnavailable(error) ? error.message : (error as Error).message;
         this.parkJob(job, reason, placement!.server, activeTask.libraryId);
         parkedHere = true; // the server is not free because this lane is: re-ask nothing
@@ -1288,14 +1300,18 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
     // 1. Venue, once per model per pass.
     const decisions = new Map<string, ReturnType<CrucibleLanesService['place']>>();
     let transcribeDecision: ReturnType<CrucibleLanesService['placeTranscribe']> | null = null;
+    let alignDecision: ReturnType<CrucibleLanesService['placeAlignWords']> | null = null;
     const byLane = new Map<string, Array<{ task: Task; job: QueueJob; index: number; placement: LanePlacement }>>();
     for (const { task, job, index } of candidates) {
       if (!this.canStartJobLibrary(job)) continue;
-      if (task.type === 'transcribe') {
-        // P5: the transcription venue rule, once per pass. No server that can
-        // take it: the task PARKS with why (P7: there is no other transcriber).
-        transcribeDecision ??= lanes.placeTranscribe();
-        const answer = await transcribeDecision;
+      if (JOB_TASK_TYPES.has(task.type)) {
+        // P5: the transcription (or align) venue rule, once per pass. No server
+        // that can take it: the task PARKS with why (P7: there is no other
+        // transcriber, and no other aligner).
+        const decision = task.type === 'transcribe'
+          ? (transcribeDecision ??= lanes.placeTranscribe())
+          : (alignDecision ??= lanes.placeAlignWords());
+        const answer = await decision;
         if (!this.stillWaiting(job, index)) continue;
         if (answer.kind === 'wait') {
           this.parkJob(job, answer.reason, null);
@@ -1348,7 +1364,7 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
         if (free <= 0) break;
         if (!this.stillWaiting(c.job, c.index) || !this.canStartJobLibrary(c.job)) continue;
         if (isGpu) {
-          const busy = c.task.type === 'transcribe'
+          const busy = JOB_TASK_TYPES.has(c.task.type)
             ? await lanes.preflightJob(c.placement.server)
             : await lanes.preflight(c.placement.server, c.placement.target);
           if (!this.stillWaiting(c.job, c.index)) continue;
@@ -1527,8 +1543,8 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
     job: QueueJob,
     task: Task,
     taskId: string,
-    /** P5: the engine a transcribe task was placed on; absent, the venue rule decides in place. */
-    transcribeRoute?: WhisperRoute,
+    /** P5: the engine a transcribe or align-words task was placed on; absent, the venue rule decides in place. */
+    jobRoute?: WhisperRoute,
   ): Promise<TaskResult> {
     let result: TaskResult;
 
@@ -1802,12 +1818,19 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
         result = await this.mediaOps.transcribeVideo(
           job.videoId || job.videoPath!,
           taskId,
-          transcribeRoute,
+          jobRoute,
         );
         if (result.success && result.data) {
           job.transcriptPath = result.data.transcriptPath;
         }
         // Note: has_transcript flag is automatically set by database trigger
+        break;
+
+      case 'align-words':
+        if (!job.videoId) {
+          return { success: false, error: 'No video ID available for align-words task' };
+        }
+        result = await this.alignWords.alignWords(job.videoId, taskId, jobRoute);
         break;
 
       case 'analyze':

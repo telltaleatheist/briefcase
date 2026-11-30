@@ -16,6 +16,7 @@ export const TASK_LABELS: Record<string, string> = {
   'normalize': 'Normalizing audio...',
   'process-video': 'Processing video...',
   'transcribe': 'Transcribing...',
+  'align-words': 'Aligning words...',
   'analyze': 'Analyzing...',
   'export-clip': 'Exporting clip...',
   'export-story': 'Exporting story...',

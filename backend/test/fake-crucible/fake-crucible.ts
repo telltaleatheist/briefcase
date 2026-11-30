@@ -262,6 +262,37 @@ export interface FakeAsrScript {
   holdAfterFrames?: number;
 }
 
+/** One align chunk as the job posted it. */
+export interface FakeAlignChunk {
+  index: number;
+  text: string;
+}
+
+/** How an align job runs on this fake. */
+export interface FakeAlignScript {
+  /** Milliseconds between frames. Default 5. */
+  stepMs?: number;
+  /**
+   * A chunk's result: its items (seconds from the chunk's audio start), or
+   * `{error}` for a chunk the aligner failed. Default: {@link defaultAlignItems}.
+   */
+  result?: (chunk: FakeAlignChunk) => Array<{ text: string; start: number; end: number }> | { error: string };
+  /** The job fails after warming with this `{code, message}`. */
+  failWith?: { code: string; message: string };
+  /** Stop after this many chunks, running, until DELETEd (a cancel mid-run). */
+  holdAfterChunks?: number;
+}
+
+/**
+ * The aligner's own tokens for `text`, as Qwen3-ForcedAligner gives them: no
+ * punctuation, an apostrophe splitting a word ("don't" is "don", "t"), each
+ * 0.4 s from 0.5 s into the chunk's audio (its pad).
+ */
+export function defaultAlignItems(chunk: FakeAlignChunk): Array<{ text: string; start: number; end: number }> {
+  const tokens = chunk.text.split(/\s+/).flatMap((w) => w.split("'")).map((t) => t.replace(/[^\p{L}\p{N}]+/gu, '')).filter((t) => t !== '');
+  return tokens.map((text, i) => ({ text, start: +(0.5 + i * 0.4).toFixed(3), end: +(0.5 + (i + 1) * 0.4).toFixed(3) }));
+}
+
 /** Aligner items (no punctuation), one per word of `text`, spread over [start, end]. */
 function alignedWords(start: number, end: number, text: string): Array<Record<string, unknown>> {
   const items = text.trim().split(/\s+/).map((w) => w.replace(/[^\p{L}\p{N}']+/gu, '').replace(/'/g, ''));
@@ -469,6 +500,8 @@ export interface FakeCrucibleOptions {
   asrInstalled?: string[];
   /** How asr jobs run. */
   asr?: FakeAsrScript;
+  /** How align jobs run. */
+  align?: FakeAlignScript;
   /**
    * P6: how `/v1/decide` reads a question. Returns each option's RAW
    * next-token probability (full vocabulary), keyed by option name (a level,
@@ -549,6 +582,8 @@ export interface FakeCrucible {
   forgetBlobs(): void;
   /** Change how the next asr jobs run. */
   setAsr(script: FakeAsrScript): void;
+  /** Change how the next align jobs run. */
+  setAlign(script: FakeAlignScript): void;
   /** P6: change how `/v1/decide` reads questions. */
   setDecideProbs(fn: FakeDecideProbs | undefined): void;
   /** P6: bodies of every `/v1/decide` posted, in order. */
@@ -722,6 +757,7 @@ export async function startFakeCrucible(options: FakeCrucibleOptions = {}): Prom
   const blobs = new Map<string, { filename: string; data: Buffer }>();
   const consumedBlobs = new Map<string, string>();
   let asrScript: FakeAsrScript = { ...(options.asr ?? {}) };
+  let alignScript: FakeAlignScript = { ...(options.align ?? {}) };
   const asrInstalled = (): Set<string> => new Set(options.asrInstalled
     ?? catalog.filter((row) => row.jobType === 'asr' && row.installed).map((row) => row.id));
   const asrRows = (): Array<Record<string, unknown>> => {
@@ -1367,6 +1403,10 @@ export async function startFakeCrucible(options: FakeCrucibleOptions = {}): Prom
       postAsr(req, res, body);
       return;
     }
+    if (type === 'align') {
+      postAlign(req, res, body);
+      return;
+    }
     if (type !== 'load-model' && type !== 'unload-model') {
       refusal(res, 400, 'unknown_job_type', `this fake runs load-model, unload-model and asr jobs, not ${type}`);
       return;
@@ -1578,6 +1618,131 @@ export async function startFakeCrucible(options: FakeCrucibleOptions = {}): Prom
     send(res, 202, { job_id: job.jobId });
     pushJobEvent(job, 'queued', { position: 0 });
     throughLine(job, body, () => runAsr(job, { ...asrScript }));
+  }
+
+  // ── align: known text placed in short audio windows, one input per chunk ──
+  function postAlign(req: http.IncomingMessage, res: http.ServerResponse, body: Record<string, unknown>): void {
+    if (!installedJobTypes.includes('align')) {
+      refusal(res, 400, 'job_type_disabled', 'align is not installed on this server');
+      return;
+    }
+    const model = typeof body['model'] === 'string' ? body['model'] : null;
+    if (model !== 'qwen3-aligner') {
+      refusal(res, 400, 'unknown_model', `no align model '${String(model)}'`, { model, offered: ['qwen3-aligner'] });
+      return;
+    }
+    if (!alignerInstalled()) {
+      refusal(res, 409, 'model_not_installed', "'qwen3-aligner' is not installed");
+      return;
+    }
+    const params = (body['params'] ?? {}) as Record<string, unknown>;
+    if (Object.keys(params).sort().join(',') !== 'chunks,language') {
+      refusal(res, 400, 'invalid_params', `align params are language and chunks; got ${Object.keys(params).sort().join(', ') || 'none'}`);
+      return;
+    }
+    if (!QWEN_LANGUAGES.has(String(params['language']))) {
+      refusal(res, 400, 'language_unsupported', `the aligner takes one of ${[...QWEN_LANGUAGES].join(', ')}, not '${String(params['language'])}'`);
+      return;
+    }
+    const chunks = params['chunks'];
+    if (!Array.isArray(chunks) || chunks.length === 0
+      || chunks.some((c) => typeof (c as FakeAlignChunk)?.index !== 'number' || typeof (c as FakeAlignChunk)?.text !== 'string' || (c as FakeAlignChunk).text.trim() === '')) {
+      refusal(res, 400, 'invalid_params', 'chunks are at least one {index, text} with text');
+      return;
+    }
+    const inputs = (body['inputs'] ?? {}) as Record<string, { blob_id?: string }>;
+    const byIndex = new Map<number, string>();
+    for (const name of Object.keys(inputs)) {
+      const m = /^(\d+)\.[a-z0-9]+$/.exec(name);
+      if (m === null || typeof inputs[name]?.blob_id !== 'string') {
+        refusal(res, 400, 'invalid_inputs', `input '${name}' is not <index>.<ext> naming an uploaded blob`);
+        return;
+      }
+      byIndex.set(Number(m[1]), name);
+    }
+    const indexes = (chunks as FakeAlignChunk[]).map((c) => c.index);
+    if (new Set(indexes).size !== indexes.length || indexes.length !== byIndex.size || indexes.some((i) => !byIndex.has(i))) {
+      refusal(res, 400, 'invalid_inputs', 'every chunk needs a file and every file a chunk');
+      return;
+    }
+    for (const name of Object.keys(inputs)) {
+      const blobId = inputs[name].blob_id!;
+      const takenBy = consumedBlobs.get(blobId);
+      if (takenBy !== undefined) {
+        refusal(res, 409, 'blob_consumed', `blob '${blobId}' was consumed by job ${takenBy}. Upload them again for this job`, { blob_id: blobId, job_id: takenBy });
+        return;
+      }
+      if (!blobs.has(blobId)) {
+        refusal(res, 400, 'unknown_blob', `input '${name}' names blob '${blobId}', which this server does not hold`);
+        return;
+      }
+    }
+    const client = (req.headers['x-crucible-client'] as string | undefined) ?? null;
+    const job: FakeJob = {
+      jobId: `job-${nextJob++}`, type: 'align', model, params, status: 'queued', events: [], client,
+      inputs: Object.fromEntries(Object.entries(inputs).map(([name, input]) => [name, input.blob_id!])),
+      clientRef: typeof body['client_ref'] === 'string' ? body['client_ref'] : null,
+    };
+    for (const blobId of Object.values(job.inputs!)) {
+      blobs.delete(blobId);
+      consumedBlobs.set(blobId, job.jobId);
+    }
+    jobs.push(job);
+    send(res, 202, { job_id: job.jobId });
+    pushJobEvent(job, 'queued', { position: 0 });
+    throughLine(job, body, () => runAlign(job, chunks as FakeAlignChunk[], String(params['language']), { ...alignScript }));
+  }
+
+  function runAlign(job: FakeJob, chunks: FakeAlignChunk[], language: string, script: FakeAlignScript): void {
+    const stepMs = script.stepMs ?? 5;
+    const result = script.result ?? defaultAlignItems;
+    const landed: Array<Record<string, unknown>> = [];
+    const steps: Array<() => boolean | 'hold' | void> = [];
+    steps.push(() => {
+      job.status = 'running';
+      pushJobEvent(job, 'warming', { message: 'loading qwen3-aligner — worker: weights mapped' });
+    });
+    if (script.failWith !== undefined) {
+      steps.push(() => {
+        job.status = 'failed';
+        pushJobEvent(job, 'failed', { error: { ...script.failWith! } });
+        return true;
+      });
+    } else {
+      chunks.forEach((chunk, i) => {
+        steps.push(() => {
+          const out = result(chunk);
+          const row = Array.isArray(out) ? { index: chunk.index, items: out } : { index: chunk.index, error: out.error };
+          landed.push(row);
+          pushJobEvent(job, 'cue', row);
+          pushJobEvent(job, 'progress', {
+            fraction: (i + 1) / chunks.length, message: `aligned ${i + 1} of ${chunks.length} chunk(s)`, stage: 'align', processed: i + 1, total: chunks.length,
+          });
+          if (script.holdAfterChunks !== undefined && i + 1 >= script.holdAfterChunks) return 'hold';
+        });
+      });
+      steps.push(() => {
+        const doc = { model: 'qwen3-aligner', revision: 'a'.repeat(40), language, chunks: landed };
+        job.artifacts = { 'alignment.json': Buffer.from(JSON.stringify(doc), 'utf-8') };
+        job.status = 'done';
+        pushJobEvent(job, 'done', {
+          artifacts: ['alignment.json'], chunks: landed.length,
+          failed: landed.filter((r) => 'error' in r).map((r) => r['index']), resident: null,
+        });
+        return true;
+      });
+    }
+    let at = 0;
+    const tick = (): void => {
+      if (job.status === 'cancelled') return;
+      const step = steps[at];
+      at += 1;
+      if (step === undefined) return;
+      const outcome = step();
+      if (outcome === true || outcome === 'hold') return;
+      setTimeout(tick, stepMs).unref?.();
+    };
+    setTimeout(tick, stepMs).unref?.();
   }
 
   function runAsr(job: FakeJob, script: FakeAsrScript): void {
@@ -2402,6 +2567,9 @@ export async function startFakeCrucible(options: FakeCrucibleOptions = {}): Prom
     },
     setAsr(script: FakeAsrScript): void {
       asrScript = { ...script };
+    },
+    setAlign(script: FakeAlignScript): void {
+      alignScript = { ...script };
     },
     setDecideProbs(fn: FakeDecideProbs | undefined): void {
       decideProbs = fn;

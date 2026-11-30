@@ -83,6 +83,25 @@ export function takesSpeechOnly(version: string | null | undefined): boolean {
 }
 
 /**
+ * The ISO code a Qwen job names for `requested` (a language code, or anything
+ * meaning "not stated", which is English). Refused by name, before anything
+ * is sent, for a language Qwen and its aligner do not take; `who` starts the
+ * sentence ("Qwen3-ASR transcribes", "Qwen3's aligner places words in").
+ */
+export function qwenLanguage(requested: string | undefined | null, who: string): string {
+  const raw = (requested ?? '').trim().toLowerCase();
+  const unstated = raw === '' || raw === 'auto' || raw === 'und' || raw === 'undetermined' || raw === 'unknown' || raw === 'mul';
+  const language = unstated ? QWEN_DEFAULT_LANGUAGE : raw;
+  if (!QWEN_ASR_LANGUAGES.has(language)) {
+    throw new CrucibleAsrRefused(
+      'crucible_asr_language_unsupported',
+      `${who} ${[...QWEN_ASR_LANGUAGES].join(', ')}; "${language}" is not one of them.`,
+    );
+  }
+  return language;
+}
+
+/**
  * The params for a Qwen job in `requested` (a language code, or anything
  * meaning "not stated"). Refused by name, before anything is sent, for a
  * language Qwen does not take.
@@ -92,17 +111,8 @@ export function qwenAsrParams(
   context?: string | null,
   options: { speechOnly?: boolean } = {},
 ): AsrParams {
-  const raw = (requested ?? '').trim().toLowerCase();
-  const unstated = raw === '' || raw === 'auto' || raw === 'und' || raw === 'undetermined' || raw === 'unknown' || raw === 'mul';
-  const language = unstated ? QWEN_DEFAULT_LANGUAGE : raw;
-  if (!QWEN_ASR_LANGUAGES.has(language)) {
-    throw new CrucibleAsrRefused(
-      'crucible_asr_language_unsupported',
-      `Qwen3-ASR transcribes ${[...QWEN_ASR_LANGUAGES].join(', ')}; "${language}" is not one of them.`,
-    );
-  }
   return {
-    language,
+    language: qwenLanguage(requested, 'Qwen3-ASR transcribes'),
     vad_filter: false,
     word_timestamps: true,
     ...(context ? { context } : {}),
@@ -123,6 +133,8 @@ export interface AsrOffer {
   readonly backend: string | null;
   /** `asr` is an installed job type on it. */
   readonly offersAsr: boolean;
+  /** `align` is an installed job type on it. */
+  readonly offersAlign: boolean;
   /** The model Briefcase uses on this host (qwenAsrModelFor), and its standing. */
   readonly model: string;
   readonly qwen: AsrModelState;
@@ -145,6 +157,7 @@ export function asrOfferOf(info: ServerInfo): AsrOffer {
   return {
     backend: info.host.backend,
     offersAsr: info.jobTypes.includes('asr'),
+    offersAlign: info.jobTypes.includes('align'),
     model,
     qwen: modelState(info, 'asr', model),
     aligner: modelState(info, 'align', QWEN_ALIGNER_MODEL),
@@ -163,5 +176,18 @@ export function qwenUnavailable(server: string, offer: AsrOffer): string | null 
   if (!offer.qwen.installed) return `${at} has not downloaded ${offer.model} yet.`;
   if (!offer.aligner.offered) return `${at} does not offer ${QWEN_ALIGNER_MODEL}, which Qwen's word timings need.`;
   if (!offer.aligner.installed) return `${at} has not downloaded ${QWEN_ALIGNER_MODEL} (Qwen's word timings) yet.`;
+  return null;
+}
+
+/**
+ * Why `server` can't align a transcript's words right now, or null when it
+ * can: the `align` job and its one model, Qwen3's forced aligner (nothing
+ * else places words; the asr model is not needed).
+ */
+export function alignerUnavailable(server: string, offer: AsrOffer): string | null {
+  const at = `Crucible on ${server}`;
+  if (!offer.offersAlign) return `${at} has no word aligner (the align job is not installed).`;
+  if (!offer.aligner.offered) return `${at} does not offer ${QWEN_ALIGNER_MODEL}, which aligns the words.`;
+  if (!offer.aligner.installed) return `${at} has not downloaded ${QWEN_ALIGNER_MODEL} (the word aligner) yet.`;
   return null;
 }

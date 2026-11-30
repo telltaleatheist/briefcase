@@ -69,6 +69,10 @@ export class StubMedia {
   transcribe?: (videoId: string, taskId: string, route: WhisperRoute | undefined) => Promise<TaskResult>;
   /** The route every transcribeVideo call was given, in call order (P5). */
   readonly transcribeRoutes: Array<{ taskId: string; route: WhisperRoute | undefined }> = [];
+  /** Replaces alignWords's body (AlignWordsService): sees the route the queue placed it on. */
+  align?: (videoId: string, taskId: string, route: WhisperRoute | undefined) => Promise<TaskResult>;
+  /** The route every alignWords call was given, in call order. */
+  readonly alignRoutes: Array<{ taskId: string; route: WhisperRoute | undefined }> = [];
   private nextVideo = 1;
 
   private async op(op: string, arg: string, taskId: string, result: () => TaskResult): Promise<TaskResult> {
@@ -110,6 +114,15 @@ export class StubMedia {
       return this.transcribe(id, taskId, route);
     }
     return this.op('transcribe', id, taskId, () => ({ success: true, data: { transcriptPath: '/tmp/t.srt' } }));
+  };
+  /** AlignWordsService.alignWords, the align-words task's body. */
+  alignWords = (id: string, taskId: string, route?: WhisperRoute): Promise<TaskResult> => {
+    this.alignRoutes.push({ taskId, route });
+    if (this.align) {
+      this.calls.push({ op: 'align-words', arg: id, taskId });
+      return this.align(id, taskId, route);
+    }
+    return this.op('align-words', id, taskId, () => ({ success: true, data: { wordCount: 3 } }));
   };
   normalizeAudio = (id: string, _o: unknown, taskId: string) => this.op('normalize-audio', id, taskId, () => ({ success: true, data: {} }));
   fixAspectRatio = (id: string, _o: unknown, taskId: string) => this.op('fix-aspect-ratio', id, taskId, () => ({ success: true, data: {} }));
@@ -169,6 +182,9 @@ export class StubLanes {
    */
   transcribeTo: { server: string; model: string } | { wait: string } = { server: 'mac', model: 'qwen3-asr-0.6b-mlx' };
   placeTranscribeCalls = 0;
+  /** Where an align-words goes: the aligner on mac by default, or `{wait: reason}` (it parks). */
+  alignTo: { server: string; model: string } | { wait: string } = { server: 'mac', model: 'qwen3-aligner' };
+  placeAlignCalls = 0;
   /** server → holder sentence at the asr (job-lane) preflight. */
   jobBusy = new Map<string, string>();
   resident = new Map<string, string>();
@@ -198,6 +214,12 @@ export class StubLanes {
   async placeTranscribe(): Promise<TranscribePlaceAnswer> {
     this.placeTranscribeCalls++;
     const to = this.transcribeTo;
+    if ('wait' in to) return { kind: 'wait', reason: to.wait };
+    return { kind: 'lane', placement: { lane: gpuLaneOf(to.server), server: to.server, target: asrTarget(to.model) } };
+  }
+  async placeAlignWords(): Promise<TranscribePlaceAnswer> {
+    this.placeAlignCalls++;
+    const to = this.alignTo;
     if ('wait' in to) return { kind: 'wait', reason: to.wait };
     return { kind: 'lane', placement: { lane: gpuLaneOf(to.server), server: to.server, target: asrTarget(to.model) } };
   }
@@ -289,6 +311,7 @@ export function makeRig(lanes: StubLanes | CrucibleLanesService = new StubLanes(
     {} as never,
     lanes as never,
     readiness as never,
+    media as never,
   );
   return { qm, media, libraries, emitter, events, db, readiness };
 }
@@ -304,6 +327,10 @@ export function analyzeJob(videoId: string, aiModel: string, extra: Record<strin
 
 export function transcribeJob(videoId: string, options: Record<string, unknown> = {}) {
   return { videoId, displayName: `video ${videoId}`, tasks: [{ type: 'transcribe', options } as Task] };
+}
+
+export function alignWordsJob(videoId: string) {
+  return { videoId, displayName: `video ${videoId}`, tasks: [{ type: 'align-words', options: {} } as Task] };
 }
 
 export function downloadJob(url: string, withAnalyze?: string) {

@@ -22,7 +22,7 @@ import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import type { UploadResult } from '@crucible/client';
+import { readAlignment, type UploadResult } from '@crucible/client';
 import { CrucibleClientFactory } from '../client-factory';
 import { CRUCIBLE_IN_FLIGHT_LEDGER } from '../crucible.constants';
 import { CrucibleServersService } from '../crucible-servers.service';
@@ -30,7 +30,17 @@ import type { InFlightLedger } from '../in-flight-ledger';
 import { CrucibleProbeService } from '../probe';
 import type { TranscriptionServerView, TranscriptionView } from '../wire/transcription-wire';
 import { QWEN_ALIGNER_MODEL, QWEN_ASR_MODEL, asrOfferOf, qwenAsrParams, qwenUnavailable, type AsrOffer } from './asr-models';
-import { classifyAsrRefusal, runAsrJob, type AsrBlobCache, type AsrJobProgress, type RunAsrJobOptions } from './crucible-asr-job';
+import {
+  CrucibleAsrJobFailed,
+  classifyAsrRefusal,
+  runAsrJob,
+  runCrucibleJob,
+  type AsrBlobCache,
+  type AsrJobProgress,
+  type CrucibleJobRunOptions,
+  type CrucibleJobWords,
+} from './crucible-asr-job';
+import { alignmentToWords, type AlignWindowPlan } from './crucible-align';
 import { transcriptToSrt, type TranscriptWord } from './crucible-transcript';
 import { decideTranscriptionRoute, type TranscriptionRoute, type TranscriptionVenueHost } from './transcription-venue';
 
@@ -69,6 +79,35 @@ export interface CrucibleTranscriptionOutcome {
   readonly revision: string;
   readonly language: string;
 }
+
+export interface CrucibleAlignRequest {
+  readonly server: string;
+  /** The aligner (`qwen3-aligner`). */
+  readonly model: string;
+  /** One of the aligner's ISO codes (asr-models.ts qwenLanguage). */
+  readonly language: string;
+  /** Every window of the run (crucible-align.ts planAlignWindows), each with its audio cut. */
+  readonly windows: ReadonlyArray<{ readonly plan: AlignWindowPlan; readonly file: string }>;
+  /** Briefcase's queue job id: the ledger's `localId`, the log prefix and the clientRef's stem. */
+  readonly localId: string;
+  readonly signal?: AbortSignal;
+  readonly onProgress?: (percent: number, message: string) => void;
+}
+
+export interface CrucibleAlignOutcome {
+  readonly jobId: string;
+  /** The aligner that placed them, as alignment.json names it. */
+  readonly model: string;
+  /** Every word of every window, in the video's time, with the transcript's punctuated text. */
+  readonly words: readonly TranscriptWord[];
+}
+
+const ALIGN_JOB_WORDS: CrucibleJobWords = {
+  work: 'word alignment',
+  failedTo: "align this video's words",
+  during: 'while it aligned the words',
+  media: 'audio',
+};
 
 /** `812.0 KB`, `1.4 GB`: one decimal, binary units. */
 export function formatBytes(bytes: number): string {
@@ -120,9 +159,44 @@ export function asrProgressToTask(server: string, p: AsrJobProgress): { percent:
       const share = p.processedS !== null && p.totalS !== null && p.totalS > 0 ? Math.min(1, Math.max(0, p.processedS / p.totalS)) : 0;
       return { percent: 10 + Math.round(share * 4), message: `Reading the audio on ${server}...${where(p.processedS, p.totalS)}` };
     }
-    case 'transcribing': {
+    case 'working': {
       const fraction = Math.min(1, Math.max(0, Number.isFinite(p.fraction) ? p.fraction : 0));
       return { percent: 15 + Math.round(fraction * 80), message: `Transcribing on ${server}...${where(p.processedS, p.totalS)}` };
+    }
+  }
+}
+
+/**
+ * Crucible's progress → the align-words task's `{percent, message}`.
+ *
+ *   0–9     AlignWordsService: cutting each stretch's audio
+ *   10–14   sending the stretches' audio
+ *   15      queued on the server
+ *   17      warming (the aligner loading)
+ *   20–94   aligning: the SERVER's fraction (stretches done of all)
+ *   95–100  saving (AlignWordsService)
+ */
+export function alignProgressToTask(server: string, p: AsrJobProgress): { percent: number; message: string } {
+  switch (p.kind) {
+    case 'uploading': {
+      if (p.sentBytes === null || p.totalBytes <= 0 || p.sentBytes <= 0) {
+        return { percent: 10, message: `Sending the audio to Crucible on ${server}...` };
+      }
+      const share = Math.min(1, p.sentBytes / p.totalBytes);
+      return { percent: 10 + Math.round(share * 4), message: `Sending the audio to Crucible on ${server}... ${formatBytes(p.sentBytes)} of ${formatBytes(p.totalBytes)}` };
+    }
+    case 'queued':
+      return { percent: 15, message: `Queued on Crucible on ${server}${p.position !== null && p.position > 0 ? ` (position ${p.position})` : ''}...` };
+    case 'waiting-card':
+      return { percent: 15, message: p.line };
+    case 'warming':
+      return { percent: 17, message: `Crucible on ${server}: ${p.message ?? 'loading the word aligner...'}` };
+    case 'decoding':
+      return { percent: 18, message: `Reading the audio on ${server}...` };
+    case 'working': {
+      const fraction = Math.min(1, Math.max(0, Number.isFinite(p.fraction) ? p.fraction : 0));
+      const count = p.processed !== null && p.total !== null && p.total > 0 ? ` ${p.processed} of ${p.total} stretches` : '';
+      return { percent: 20 + Math.round(fraction * 74), message: `Aligning words on ${server}...${count}` };
     }
   }
 }
@@ -142,7 +216,7 @@ export class CrucibleTranscriptionService {
   /** Replaceable by a spec. */
   now: () => number = Date.now;
   /** Only a spec shortens these. */
-  jobTiming: Pick<RunAsrJobOptions, 'doorDelaysMs' | 'streamDelaysMs' | 'uploadTickMs'> = {};
+  jobTiming: Pick<CrucibleJobRunOptions, 'doorDelaysMs' | 'streamDelaysMs' | 'uploadTickMs'> = {};
 
   constructor(
     private readonly servers: CrucibleServersService,
@@ -172,6 +246,17 @@ export class CrucibleTranscriptionService {
       const why = (err as Error)?.message ?? String(err);
       this.logger.warn(`The transcription venue could not be decided (${why}).`);
       return { kind: 'none', reason: `Where to transcribe could not be decided (${why}).` };
+    }
+  }
+
+  /** Where a word alignment runs right now (the aligner alone). Never throws, as {@link route}. */
+  async alignRoute(): Promise<TranscriptionRoute> {
+    try {
+      return await decideTranscriptionRoute(this.host(), 'align');
+    } catch (err) {
+      const why = (err as Error)?.message ?? String(err);
+      this.logger.warn(`The word alignment venue could not be decided (${why}).`);
+      return { kind: 'none', reason: `Where to align the words could not be decided (${why}).` };
     }
   }
 
@@ -295,6 +380,65 @@ export class CrucibleTranscriptionService {
     fs.writeFileSync(txtFile, plainText, 'utf-8');
     log(`${server} transcribed it: ${cues} cue(s), ${words.length} timed word(s)${transcript.durationS !== null ? `, ${hms(transcript.durationS)}` : ''}, language ${transcript.language}, ${transcript.model}${transcript.revision ? `@${transcript.revision.slice(0, 12)}` : ''}`);
     return { srtFile, txtFile, jobId: outcome.jobId, cues, words, model: transcript.model, revision: transcript.revision, language: transcript.language };
+  }
+
+  /**
+   * One word alignment on `server`: every window's audio uploaded, ONE `align`
+   * job over all of them, `alignment.json` mapped to words in the video's
+   * time (crucible-align.ts). Rejects with the runner's outcomes (parked,
+   * unavailable, cancelled, failed), or AlignWindowsFailed when any window
+   * came back without its words: then nothing is returned at all.
+   */
+  async align(request: CrucibleAlignRequest): Promise<CrucibleAlignOutcome> {
+    const { server, model, localId } = request;
+    const log = (line: string): void => this.logger.log(`[${localId}] ${line}`);
+    let client;
+    try {
+      client = await this.factory.clientFor(server);
+    } catch (err) {
+      throw classifyAsrRefusal(err, server, 'the word alignment');
+    }
+    let last = 0;
+    const plans = request.windows.map((w) => w.plan);
+    log(`aligning the words of ${plans.length} stretch(es) on ${server} with ${model} (language ${request.language})`);
+    const outcome = await runCrucibleJob({
+      client,
+      server,
+      model,
+      jobType: 'align',
+      params: { language: request.language, chunks: plans.map((plan) => ({ index: plan.index, text: plan.text })) },
+      inputs: request.windows.map((w) => ({ file: w.file, filename: `${w.plan.index}.flac` })),
+      artifact: 'alignment.json',
+      words: ALIGN_JOB_WORDS,
+      // Unique per submission: a lost submit answer is found again by it.
+      clientRef: `briefcase:align-words:${localId}:${randomBytes(4).toString('hex')}`,
+      ...(request.signal === undefined ? {} : { signal: request.signal }),
+      onLog: log,
+      onProgress: (p) => {
+        const mapped = alignProgressToTask(server, p);
+        // Never backwards: the queue's bar must not bounce.
+        const percent = Math.max(last, mapped.percent);
+        last = percent;
+        request.onProgress?.(percent, mapped.message);
+      },
+      uploadFile: (file, filename, opts) => this.factory.uploadFile(server, file, filename, opts),
+      ...(this.ledger === undefined ? {} : {
+        ledger: {
+          record: (jobId: string) => this.ledger!.record({ server, kind: 'job', id: jobId, jobType: 'align', model, localId }),
+          settle: (jobId: string) => this.ledger!.settle(server, 'job', jobId),
+        },
+      }),
+      ...this.jobTiming,
+    });
+    let alignment;
+    try {
+      alignment = readAlignment(outcome.bytes);
+    } catch (err) {
+      throw new CrucibleAsrJobFailed(server, outcome.jobId, 'crucible_alignment_unreadable', `alignment.json is unreadable (${(err as Error).message})`, ALIGN_JOB_WORDS.failedTo);
+    }
+    const words = alignmentToWords(plans, alignment, server);
+    log(`${server} aligned ${words.length} word(s) over ${plans.length} stretch(es) with ${alignment.model}`);
+    return { jobId: outcome.jobId, model: alignment.model, words };
   }
 
   private blobCacheFor(server: string, file: string): AsrBlobCache | undefined {

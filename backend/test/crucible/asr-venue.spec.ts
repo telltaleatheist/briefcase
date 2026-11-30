@@ -37,7 +37,7 @@ describe('the transcriber: Qwen3-ASR-1.7B, and nothing else', () => {
 
   it('reads that model and its aligner off /v1/info', () => {
     expect(asrOfferOf(info({ installed: READY }))).toEqual({
-      backend: 'mlx-darwin', offersAsr: true, model: 'qwen3-asr-0.6b-mlx',
+      backend: 'mlx-darwin', offersAsr: true, offersAlign: true, model: 'qwen3-asr-0.6b-mlx',
       qwen: { offered: true, installed: true }, aligner: { offered: true, installed: true }, speechOnly: false,
     });
   });

@@ -76,4 +76,4 @@ export interface CrucibleRequiredRefusal {
 export const CRUCIBLE_REQUIRED_CODE = 'crucible_required';
 
 /** The queue task types that need Crucible. Everything else never touches it. */
-export const CRUCIBLE_TASK_TYPES: readonly string[] = ['transcribe', 'analyze', 'analyze-webpage'];
+export const CRUCIBLE_TASK_TYPES: readonly string[] = ['transcribe', 'align-words', 'analyze', 'analyze-webpage'];

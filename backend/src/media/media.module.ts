@@ -7,6 +7,7 @@ import { MediaOperationsService } from './media-operations.service';
 import { MediaController } from './media.controller';
 import { FfmpegModule } from '../ffmpeg/ffmpeg.module';
 import { WhisperService } from './whisper.service';
+import { AlignWordsService } from './align-words.service';
 import { JobStateManagerModule } from '../common/job-state-manager.module';
 import { DatabaseModule } from '../database/database.module';
 import { DownloaderModule } from '../downloader/downloader.module';
@@ -32,6 +33,7 @@ import { CrucibleAsrModule } from '../crucible/asr/crucible-asr.module';
     MediaRelationshipService,
     MediaOperationsService,
     WhisperService,
+    AlignWordsService,
   ],
   exports: [
     MediaEventService,
@@ -39,6 +41,7 @@ import { CrucibleAsrModule } from '../crucible/asr/crucible-asr.module';
     MediaRelationshipService,
     MediaOperationsService,
     WhisperService,
+    AlignWordsService,
   ],
 })
 export class MediaModule {}

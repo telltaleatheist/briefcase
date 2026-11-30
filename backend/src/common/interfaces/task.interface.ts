@@ -11,6 +11,7 @@ export type TaskType =
   | 'normalize-audio'
   | 'process-video'  // Combined: aspect ratio + audio normalization in single pass
   | 'transcribe'
+  | 'align-words'
   | 'analyze'
   | 'analyze-webpage'
   | 'export-clip'
@@ -83,6 +84,17 @@ export interface ProcessVideoTask extends BaseTask {
  */
 export interface TranscribeTask extends BaseTask {
   type: 'transcribe';
+  options?: Record<string, never>;
+}
+
+/**
+ * Words with their times for a transcript the video already has, placed by
+ * Crucible's `align` job over its own text (media/align-words.service.ts).
+ * For a video transcribed before words were kept. No options: the aligner is
+ * Crucible's one, on the selected server.
+ */
+export interface AlignWordsTask extends BaseTask {
+  type: 'align-words';
   options?: Record<string, never>;
 }
 
@@ -168,6 +180,7 @@ export type Task =
   | NormalizeAudioTask
   | ProcessVideoTask
   | TranscribeTask
+  | AlignWordsTask
   | AnalyzeTask
   | AnalyzeWebpageTask
   | ExportClipTask

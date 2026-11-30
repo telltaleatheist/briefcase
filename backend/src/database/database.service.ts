@@ -69,6 +69,19 @@ export interface VideoRecordWithFlags extends VideoRecord {
   has_connections: number;
 }
 
+/**
+ * A video's words were stored or removed (DatabaseService.onTranscriptWordsChanged):
+ * pushed to the renderer as `transcript-words-changed`, so whatever shows or
+ * snaps to the words reads them again.
+ */
+export interface TranscriptWordsChange {
+  videoId: string;
+  /** How many words the video has now (0: none). */
+  wordCount: number;
+  /** Where they came from, or null when it has none. */
+  source: WordSource | null;
+}
+
 export interface TranscriptRecord {
   video_id: string;
   plain_text: string;
@@ -284,6 +297,8 @@ export class DatabaseService {
   private momentIndexing: MomentIndexing | null = null;
   /** Told when the library's transcript index may have new work (see onTranscriptsIndexed). */
   private readonly transcriptsIndexedListeners = new Set<() => void>();
+  /** Told when a video's words were stored or removed (see onTranscriptWordsChanged). */
+  private readonly wordsChangedListeners = new Set<(change: TranscriptWordsChange) => void>();
   private dbPath: string | null = null;
   private readonly appDataPath: string;
 
@@ -396,6 +411,27 @@ export class DatabaseService {
   onTranscriptsIndexed(listener: () => void): () => void {
     this.transcriptsIndexedListeners.add(listener);
     return () => this.transcriptsIndexedListeners.delete(listener);
+  }
+
+  /**
+   * Call `listener` whenever a video's words (database/transcript-words.ts)
+   * were stored or removed, in any library: a transcription saved with or
+   * without them, an alignment stored, a transcript deleted. Returns the
+   * unsubscribe.
+   */
+  onTranscriptWordsChanged(listener: (change: TranscriptWordsChange) => void): () => void {
+    this.wordsChangedListeners.add(listener);
+    return () => this.wordsChangedListeners.delete(listener);
+  }
+
+  private notifyWordsChanged(change: TranscriptWordsChange): void {
+    for (const listener of this.wordsChangedListeners) {
+      try {
+        listener(change);
+      } catch (error) {
+        this.logger.error(`A transcript-words listener failed: ${(error as Error).message}`);
+      }
+    }
   }
 
   private notifyTranscriptsIndexed(): void {
@@ -2993,6 +3029,11 @@ export class DatabaseService {
 
     this.saveDatabase();
     this.notifyTranscriptsIndexed();
+    this.notifyWordsChanged({
+      videoId: transcript.videoId,
+      wordCount: transcript.words?.words.length ?? 0,
+      source: transcript.words && transcript.words.words.length > 0 ? transcript.words.source : null,
+    });
     this.logger.log(`Set has_transcript flag for video ${transcript.videoId}${transcript.words ? ` (${transcript.words.words.length} words with their times)` : ''}`);
   }
 
@@ -3005,13 +3046,20 @@ export class DatabaseService {
    * Store words for the transcript a video already has (an `align` job over
    * its text), in the library at `dbPath`. Throws when the video has no
    * transcript there: words without their transcript would match nothing.
+   * With `forSrt` (the SRT the words were placed from), also throws when the
+   * transcript is no longer that one: it was replaced while the words were
+   * being placed, and they would not match the new one.
    */
-  saveTranscriptWordsAt(dbPath: string, videoId: string, words: readonly TimedWord[], source: WordSource, model: string | null): void {
+  saveTranscriptWordsAt(dbPath: string, videoId: string, words: readonly TimedWord[], source: WordSource, model: string | null, forSrt?: string): void {
     this.withDatabaseAt(dbPath, (db) => {
-      const has = db.prepare('SELECT 1 FROM transcripts WHERE video_id = ?').get(videoId);
-      if (!has) throw new Error(`Video ${videoId} has no transcript in this library to keep words for`);
+      const row = db.prepare('SELECT srt_format FROM transcripts WHERE video_id = ?').get(videoId) as { srt_format: string | null } | undefined;
+      if (!row) throw new Error(`Video ${videoId} has no transcript in this library to keep words for`);
+      if (forSrt !== undefined && row.srt_format !== forSrt) {
+        throw new Error(`The transcript of video ${videoId} changed while its words were being placed; they were not kept`);
+      }
       writeTranscriptWords(db, videoId, words, source, model);
     });
+    this.notifyWordsChanged({ videoId, wordCount: words.length, source: words.length > 0 ? source : null });
   }
 
   /**
@@ -3232,11 +3280,14 @@ export class DatabaseService {
     const db = this.ensureInitialized();
     const txn = db.transaction((id: string) => {
       db.prepare('DELETE FROM transcripts WHERE video_id = ?').run(id);
+      // Words are only ever kept beside the transcript they came from.
+      deleteTranscriptWords(db, id);
       removeVideoMoments(db, id);
       // Clear the denormalized flag so the videos table stays consistent
       db.prepare('UPDATE videos SET has_transcript = 0 WHERE id = ?').run(id);
     });
     txn(videoId);
+    this.notifyWordsChanged({ videoId, wordCount: 0, source: null });
     this.logger.log(`Deleted transcript for video ${videoId}`);
   }
 
