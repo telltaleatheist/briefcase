@@ -1,13 +1,13 @@
-import { EMPTY_CUT_ROOM, appendClip, clipFromSection, layoutTimeline, makeStory, setJoin } from './cut-room-model';
+import { CutProject, ProjectClip, layoutProject, setJoins } from './cut-room-model';
 import { previewLookAt } from './preview-look';
 
-const clip = (id: string, start: number, end: number) =>
-  clipFromSection({ id, startTime: start, endTime: end, description: id, category: 'hate' }, 1000);
+const clip = (id: string, start: number, end: number): ProjectClip =>
+  ({ id, videoId: 'v', sectionId: id, in: start, out: end, text: id, category: 'hate', boxStart: start, boxEnd: end, join: null });
 
 describe('Cut Room preview look', () => {
-  // [a b] story with a fade (a: 0-10, b: 10-20), then loose c (20-30).
-  const state = makeStory([clip('a', 0, 10), clip('b', 100, 110), clip('c', 200, 210)].reduce(appendClip, EMPTY_CUT_ROOM), ['a', 'b'], 's');
-  const layout = layoutTimeline(state);
+  // a (0-10), b (10-20) after a fade, c (20-30) after a cut.
+  const project: CutProject = { id: 'p', name: 'P', clips: [clip('a', 0, 10), { ...clip('b', 100, 110), join: 'fade' }, { ...clip('c', 200, 210), join: 'cut' }] };
+  const layout = layoutProject(project);
 
   it('plays normally away from a join', () => {
     expect(previewLookAt(layout, 5)).toEqual({ black: 0, gain: 1 });
@@ -20,15 +20,16 @@ describe('Cut Room preview look', () => {
     expect(previewLookAt(layout, 10.6)).toEqual({ black: 0, gain: 1 });
   });
 
-  it('two files never fade into each other', () => {
+  it('a cut is a cut, and a crossfade is a short dip', () => {
     expect(previewLookAt(layout, 19.9)).toEqual({ black: 0, gain: 1 });
     expect(previewLookAt(layout, 20.05)).toEqual({ black: 0, gain: 1 });
-  });
-
-  it('a cut is a cut, and a crossfade is a short dip', () => {
-    expect(previewLookAt(layoutTimeline(setJoin(state, 'b', 'cut')), 10)).toEqual({ black: 0, gain: 1 });
-    const x = previewLookAt(layoutTimeline(setJoin(state, 'b', 'crossfade')), 10);
+    const x = previewLookAt(layoutProject(setJoins(project, ['c'], 'crossfade')), 20);
     expect(x.black).toBeGreaterThan(0);
     expect(x.black).toBeLessThan(0.5);
+  });
+
+  it('the project\'s own ends never fade', () => {
+    expect(previewLookAt(layout, 0)).toEqual({ black: 0, gain: 1 });
+    expect(previewLookAt(layout, 29.9)).toEqual({ black: 0, gain: 1 });
   });
 });

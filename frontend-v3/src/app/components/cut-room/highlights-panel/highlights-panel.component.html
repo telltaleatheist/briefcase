@@ -1,0 +1,97 @@
+<div class="head">
+  <h4>Highlights</h4>
+  <span class="count">{{ total() }}</span>
+  <span class="grow"></span>
+  <button type="button" class="head-btn" [disabled]="!ready() || !shownRows().length" (click)="onAddAll()"
+          [title]="narrowed() ? 'Add the highlights shown here to the end of the open project, in this order (⌘Z undoes it)' : 'Add every highlight here to the end of the open project, in this order (⌘Z undoes it)'">
+    {{ addAllLabel() }}
+  </button>
+  <button type="button" class="head-btn" [disabled]="!ready()" (click)="onImport($event)"
+          title="Import from another video…: list another video's highlights here too, to use in these projects">
+    <ui-icon name="import" [size]="13" />Import…
+  </button>
+</div>
+
+<label class="search">
+  <ui-icon name="search" [size]="14" />
+  <input type="search" placeholder="Search the text" aria-label="Search highlights"
+         [value]="search()" (input)="search.set($any($event.target).value)" />
+</label>
+
+@if (chips().length) {
+  <div class="chips">
+    @for (chip of chips(); track chip.category) {
+      <button type="button" class="chip" [class.off]="hidden().has(chip.category)"
+              [attr.aria-pressed]="!hidden().has(chip.category)"
+              [title]="(hidden().has(chip.category) ? 'Show ' : 'Hide ') + chip.category"
+              (click)="toggleChip(chip.category)">
+        <i class="swatch" [style.background]="chip.color"></i>{{ chip.category }}<span class="n">{{ chip.count }}</span>
+      </button>
+    }
+    @if (hidden().size) {
+      <button type="button" class="chip-all" (click)="showAll()" title="Show every category">All</button>
+    }
+  </div>
+}
+
+<div class="list" role="listbox" aria-label="Highlights" aria-multiselectable="true">
+  @for (group of shown(); track group.videoId) {
+    @if (hasImports()) {
+      <div class="group-head" [title]="group.title">
+        <span class="group-title">{{ group.own ? 'This video' : group.title }}</span>
+        @if (group.status === 'ready') {
+          <span class="n">{{ group.rows.length }}</span>
+        }
+        @if (!group.own) {
+          <button type="button" class="group-remove" (click)="removeSource.emit(group.videoId)"
+                  [title]="'Stop listing ' + group.title + '\'s highlights here (projects keep the clips they made of them)'"
+                  [attr.aria-label]="'Remove ' + group.title">
+            <ui-icon name="close" [size]="12" />
+          </button>
+        }
+      </div>
+    }
+    @if (group.status === 'loading') {
+      <p class="note">Reading its highlights…</p>
+    } @else if (group.status === 'error') {
+      <p class="note bad">Couldn't read its highlights: {{ group.message }}</p>
+    }
+    @for (row of group.rows; track row.key) {
+      <div class="row" role="option"
+           [class.selected]="selectedKeys().has(row.key)"
+           [class.lifted]="draggingKey() === row.key"
+           [attr.aria-selected]="selectedKeys().has(row.key)"
+           [style.--stripe]="row.color"
+           [title]="row.highlight.description"
+           (click)="onRowClick(row, $event)"
+           (pointerdown)="onRowPointerDown(row, $event)"
+           (contextmenu)="onRowMenu(row, $event)">
+        <span class="stripe"></span>
+        <div class="body">
+          <div class="t1">
+            <span class="tc">{{ formatHms(row.highlight.startTime) }} – {{ formatHms(row.highlight.endTime) }}</span>
+            <span class="tc faint">{{ formatHms(row.highlight.endTime - row.highlight.startTime) }}</span>
+            <span class="cat">{{ row.highlight.category }}</span>
+          </div>
+          <div class="t2">{{ row.highlight.description }}</div>
+          @if (row.usage) {
+            <div class="used"><span class="dot"></span>{{ row.usage }}</div>
+          }
+        </div>
+        <button type="button" class="plus" [disabled]="!ready()" (click)="onAdd(row, $event)"
+                [title]="addTitle()" [attr.aria-label]="addTitle()">
+          <ui-icon name="plus" [size]="14" />
+        </button>
+      </div>
+    }
+  }
+  @if (!shownRows().length) {
+    <p class="empty">
+      @if (!total()) {
+        No highlights yet: add markers or run an analysis in Scout, or import another video's.
+      } @else {
+        Nothing here matches that search.
+      }
+    </p>
+  }
+</div>

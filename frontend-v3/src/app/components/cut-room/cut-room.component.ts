@@ -1,537 +1,863 @@
 import {
-  ChangeDetectorRef, Component, ElementRef, EventEmitter, Input, NgZone, OnChanges, OnDestroy, Output, SimpleChanges, ViewChild, inject,
+  ChangeDetectionStrategy, Component, DestroyRef, ElementRef, NgZone, ViewChild, computed, effect, inject, input, output, signal, untracked,
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { MuteSection, TimelineSection } from '../../models/video-editor.model';
 import { VideoWaveform } from '../fcp-look/video-waveform';
-import { formatHms } from '../../core/format';
+import { formatHms, formatHmsHundredths } from '../../core/format';
 import { getApiBase } from '../../core/runtime-url';
+import { ErrorSurface } from '../../core/error-surface.service';
 import { NotificationService } from '../../services/notification.service';
-import { shownRows } from '../export-dialog/export-list';
+import { ElectronService } from '../../services/electron.service';
+import { MenuOverlayService } from '../../ui/menu/menu-overlay.service';
+import { MenuEntry } from '../../ui/menu/menu-entry';
+import { UiIconComponent } from '../../ui/icon/ui-icon.component';
 import {
-  CutFile, CutRoomState, EMPTY_CUT_ROOM, FileExportState, FinalFile, JOIN_LABEL, TimelineLayout,
-  appendSections, breakStoriesOf, clipFromSection, clipOrder, deleteFile, editFile, fileExportState, fileOutput, finalize, insertClipAt,
-  isKept, isOnTimeline, layoutTimeline, makeStory, markExported, newStoryId, pieceFileLinks, removeClips, storyOf,
+  CutProject, CutRoomState, EMPTY_CUT_ROOM, JOIN_KINDS, JOIN_NAME, JoinKind, ProjectClip, ProjectExportState, SourcedHighlight,
+  addHighlights, addSource, commonJoin, createProject, deleteProjects, duplicateProjects, joinTargets, layoutProject, markExported,
+  newId, openProject, projectById, projectExportState, projectFromSelection, projectLength, projectsFromEach, removeClips, removeSource,
+  renameProject, replaceProject, setJoins, setOpenProject, videosUsed,
 } from './cut-room-model';
-import { buildExportJobs } from './cut-room-export';
-import { CutRoomService } from './cut-room.service';
+import { buildExportJobs, exportProblem } from './cut-room-export';
+import { CutRoomService, SaveStatus } from './cut-room.service';
+import { CutRoomSourcesService, PickableVideo } from './cut-room-sources.service';
 import { WordSnapService, readyWords, snapUnavailableReason } from '../word-snap/word-snap.service';
 import { SNAP_KEY, WordTimes } from '../word-snap/word-snap';
 import { previewLookAt } from './preview-look';
 import { clipIndexAt, loadPlayThrough, nextClipIndex, playStartTime, savePlayThrough } from './playback';
-import { CutRoomEdit, CutTimelineComponent } from './timeline/cut-timeline.component';
-import { ContextMenuAction, ContextMenuComponent } from '../video-player/context-menu/context-menu.component';
+import { CutTimelineComponent, ProjectEdit } from './timeline/cut-timeline.component';
+import { ProjectRow, ProjectsPanelComponent } from './projects-panel/projects-panel.component';
+import { HighlightsPanelComponent } from './highlights-panel/highlights-panel.component';
+import { HighlightGroup, HighlightRow, pickKeys, rowsOf } from './highlights-panel/highlight-list';
+import { ImportPickerOverlay } from './import-picker/import-picker-overlay.service';
+
+/** An edit of a video's Cut Room. `label` null: live (a trim being dragged), not an undo step yet. */
+export interface CutRoomEdit {
+  next: CutRoomState;
+  label: string | null;
+  /** The state the step undoes to, when it is not the current one (the end of a trim). */
+  before?: CutRoomState;
+}
 
 /** Seconds J jumps back, and ←/→ skip. */
 const SKIP_SECONDS = 5;
 /** L pressed again while playing: these speeds in turn. */
 const L_RATES = [1, 2, 4];
+/** How far a highlight is dragged before it is a drag onto the timeline. */
+const DRAG_THRESHOLD_PX = 5;
+/** How many clip colours a project's mini strip shows. */
+const STRIP_CLIPS = 6;
 
-/** One row of the Files list. */
-export interface FileRow {
-  file: FinalFile;
-  /** What it exports as (its last finalized copy, also while it is being edited). */
-  out: CutFile;
-  /** Its number in Files, from 1. */
-  n: number;
-  exportState: FileExportState;
+const EXPORT_NOTE: Record<ProjectExportState, string> = { new: 'Not exported yet', exported: 'Exported', changed: 'Changed since export' };
+
+/** A drag of highlights from the list onto the timeline. */
+interface HighlightDrag {
+  rows: HighlightRow[];
+  key: string;
+  x0: number;
+  y0: number;
+  x: number;
+  y: number;
+  moved: boolean;
+  gap: number | null;
+  seam: number | null;
 }
 
 /**
- * The Cut Room: the video's highlights that are in neither place below (the bin), the timeline
- * where pieces are put together (loose clips and merged groups, in play order), a preview of the
- * piece under the playhead, and the finished Files with Export. Finalize moves pieces from the
- * timeline into Files; clicking a file brings it back to the timeline to edit, and finalizing it
- * again updates it in place. Everything it edits goes out through `edit`, so Scout records it for
- * undo and saves it; the view keeps only what is on screen (selection, playhead, the bin's search).
+ * The Cut Room, Final Cut style: Projects on the left (one open at a time, each one finished
+ * video), the viewer in the middle playing the open project, the Highlights on the right (this
+ * video's, and any imported from other videos), and the open project's timeline underneath.
+ * Highlights are never used up: + (or E) adds them to the open project, dragging places them.
+ *
+ * Every change goes out through `edit`, so Scout records it on the video's undo stack and the
+ * Cut Room service saves it; the room keeps only what is on screen (selections, the playhead,
+ * what is being renamed or dragged).
  */
 @Component({
   selector: 'app-cut-room',
   standalone: true,
-  imports: [CommonModule, CutTimelineComponent, ContextMenuComponent],
+  imports: [CutTimelineComponent, ProjectsPanelComponent, HighlightsPanelComponent, UiIconComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './cut-room.component.html',
   styleUrls: ['./cut-room.component.scss'],
 })
-export class CutRoomComponent implements OnChanges, OnDestroy {
+export class CutRoomComponent {
   private http = inject(HttpClient);
   private zone = inject(NgZone);
-  private cdr = inject(ChangeDetectorRef);
+  private errors = inject(ErrorSurface);
   private notifications = inject(NotificationService);
+  private electron = inject(ElectronService);
+  private menus = inject(MenuOverlayService);
+  private picker = inject(ImportPickerOverlay);
   private cutRooms = inject(CutRoomService);
+  private sources = inject(CutRoomSourcesService);
   private wordSnap = inject(WordSnapService);
   private readonly API_BASE = getApiBase();
 
-  @Input() videoId: string | null = null;
-  @Input() videoTitle = '';
-  @Input() videoUrl: string | undefined;
-  @Input() state: CutRoomState = EMPTY_CUT_ROOM;
+  readonly videoId = input<string | null>(null);
+  readonly videoTitle = input('');
+  /** Where the Cut Room's own video streams from. */
+  readonly videoUrl = input<string | undefined>(undefined);
+  readonly state = input<CutRoomState>(EMPTY_CUT_ROOM);
   /** The Cut Room has loaded from the library (until then nothing can be edited). */
-  @Input() ready = false;
-  /** The source video's length. */
-  @Input() duration = 0;
-  /** The highlights, as Scout's side panel lists them (its order and filters). */
-  @Input() highlights: TimelineSection[] = [];
-  @Input() colorOf: (clipId: string, category: string) => string = () => '#6c757d';
-  @Input() waveform: VideoWaveform | null = null;
+  readonly ready = input(false);
+  /** The Cut Room's own video's length. */
+  readonly duration = input(0);
+  /** This video's highlights, as Scout's side panel lists them (its order and flag filter). */
+  readonly highlights = input<readonly TimelineSection[]>([]);
+  /** A highlight of this video's colour, as Scout draws it (its category's once it is gone). */
+  readonly colorOf = input<(sectionId: string, category: string) => string>(() => '#6c757d');
+  /** A category's colour, for another video's highlights. */
+  readonly categoryColor = input<(category: string) => string>(() => '#6c757d');
+  /** This video's waveform (Scout's, shared). */
+  readonly waveform = input<VideoWaveform | null>(null);
   /** Scout's volume (1 = 100%, up to 10). */
-  @Input() volume = 1;
-  @Input() muteSections: MuteSection[] = [];
+  readonly volume = input(1);
+  readonly muteSections = input<readonly MuteSection[]>([]);
 
-  @Output() edit = new EventEmitter<CutRoomEdit>();
-  @Output() back = new EventEmitter<void>();
+  readonly edit = output<CutRoomEdit>();
+  readonly back = output<void>();
 
   @ViewChild(CutTimelineComponent) private timeline?: CutTimelineComponent;
   @ViewChild('preview') private previewRef?: ElementRef<HTMLVideoElement>;
 
-  layout: TimelineLayout = layoutTimeline(EMPTY_CUT_ROOM);
-  fileRows: FileRow[] = [];
-  selected = new Set<string>();
-  private anchorId: string | null = null;
+  // ── What is on screen ─────────────────────────────────────────────────────
+  /** Clips selected on the timeline (only those in the open project count). */
+  private readonly selectedClips = signal<ReadonlySet<string>>(new Set());
+  private clipAnchor: string | null = null;
+  /** Highlights selected in the list, by row key. */
+  readonly selectedKeys = signal<ReadonlySet<string>>(new Set());
+  private keyAnchor: string | null = null;
+  /** Projects picked to export together (⌘-click, Shift-click). */
+  private readonly pickedIds = signal<ReadonlySet<string>>(new Set());
+  private pickAnchor: string | null = null;
+  readonly renamingId = signal<string | null>(null);
+  readonly drag = signal<HighlightDrag | null>(null);
 
   /** Timeline seconds. */
-  playheadTime = 0;
-  playing = false;
+  readonly playheadTime = signal(0);
+  readonly playing = signal(false);
+  /** The preview's fade to black (0..1). */
+  readonly black = signal(0);
+  /** Play through: playback runs on from clip to clip to the end of the project, not just the clip. */
+  readonly playThrough = signal(loadPlayThrough());
+  readonly exporting = signal(false);
+
   private rateIndex = 0;
   /** The clip of the layout the preview is playing. */
   private piece = -1;
   private raf = 0;
-  black = 0;
-  /** Play through: playback runs on from clip to clip to the end of the timeline, not just the piece. */
-  playThrough = loadPlayThrough();
-
-  search = '';
-  exporting = false;
-
-  /** The timeline's right-click menu, where it opened and what it offers. */
-  menu: { position: { x: number; y: number }; actions: ContextMenuAction[] } | null = null;
-  /**
-   * Set while the right-click that opened the menu is still being handled: the open menu hears
-   * that same right-click on the document and would close itself (a right-click on another clip
-   * while a menu is open opens the menu there instead).
-   */
-  private menuOpening = false;
-
-  /** A drag from the bin: the highlight, the ghost's place, and where it would land. */
-  binDrag: { section: TimelineSection; x: number; y: number; moved: boolean; x0: number; y0: number; gap: number | null; seam: number | null } | null = null;
-
+  /** The video the preview element is loaded with, and a seek waiting for it to load. */
+  private previewSource: string | null = null;
+  private pendingCue: { time: number; play: boolean } | null = null;
   // Web Audio: the preview's volume can go past 100% like Scout's, and fades ramp it.
   private audio?: { ctx: AudioContext; gain: GainNode };
+  /** The import picker's last list, for the step's name. */
+  private pickable: PickableVideo[] = [];
 
-  readonly joinLabel = JOIN_LABEL;
-  readonly formatHms = formatHms;
-
-  ngOnChanges(changes: SimpleChanges): void {
-    if (changes['state'] || changes['videoId']) {
-      this.layout = layoutTimeline(this.state);
-      this.fileRows = this.state.files.map((file, i) => ({ file, out: fileOutput(file), n: i + 1, exportState: fileExportState(this.state, file) }));
-      // Clips no longer on the timeline (an undo, a drag off, Finalize) can't stay selected.
-      if ([...this.selected].some(id => !isOnTimeline(this.state, id))) {
-        this.selected = new Set([...this.selected].filter(id => isOnTimeline(this.state, id)));
-      }
-      if (this.playheadTime > this.layout.duration) this.playheadTime = this.layout.duration;
-      if (this.playing) this.piece = clipIndexAt(this.layout, this.playheadTime);
-      else this.showFrame();
-    }
-    if (changes['videoId'] && !changes['videoId'].firstChange) {
-      this.pause();
-      this.selected.clear();
-      this.playheadTime = 0;
-      this.search = '';
-    }
-    if (changes['volume']) this.applyLook();
-  }
-
-  ngOnDestroy(): void {
-    this.pause();
-    this.endBinDrag();
-    void this.audio?.ctx.close().catch(() => undefined);
-  }
-
-  // Everything that changes this view from outside a template event (window pointer listeners,
-  // the playback frame loop, an HTTP reply) marks it for check: the app shell is OnPush, so
-  // otherwise the change would show only with the next click.
-
-  // ── Bin: the highlights on neither the timeline nor in a file ─────────────
-  get binRows(): TimelineSection[] {
-    return shownRows(this.highlights, this.search, new Set()).filter(row => !isKept(this.state, row.id));
-  }
-
-  /** How many highlights are out of the bin (on the timeline or in a file). */
-  get keptCount(): number {
-    return this.highlights.filter(row => isKept(this.state, row.id)).length;
-  }
-
-  /** The + on a bin row: append it to the end of the timeline. */
-  addToEnd(section: TimelineSection, ev: Event): void {
-    ev.stopPropagation();
-    this.insert(section, clipOrder(this.state).length);
-  }
-
-  /** The bin's Add all button: "Add all", or "Add all 4 shown" while a search narrows the bin. */
-  get addAllLabel(): string {
-    const n = this.binRows.length;
-    return this.search.trim() ? `Add all ${n} shown` : 'Add all';
-  }
-
-  /**
-   * Add all: every highlight the bin lists (what the search leaves showing, when there is one) to
-   * the end of the timeline, in the bin's order, as one change (one ⌘Z takes them all back).
-   */
-  addAll(): void {
-    const rows = this.binRows;
-    if (!this.ready || !rows.length) return;
-    const next = appendSections(this.state, rows, this.duration);
-    if (next === this.state) return;
-    this.edit.emit({ next, label: rows.length === 1 ? 'Add to the timeline' : `Add ${rows.length} highlights to the timeline` });
-    this.selected = new Set(rows.map(r => r.id));
-  }
-
-  private insert(section: TimelineSection, gap: number): void {
-    if (!this.ready || isKept(this.state, section.id)) return;
-    this.edit.emit({ next: insertClipAt(this.state, clipFromSection(section, this.duration), gap), label: 'Add to the timeline' });
-    this.selected = new Set([section.id]);
-  }
-
-  onBinPointerDown(section: TimelineSection, ev: PointerEvent): void {
-    if (ev.button !== 0 || !this.ready || isKept(this.state, section.id)) return;
-    if ((ev.target as HTMLElement).closest('button')) return;
-    ev.preventDefault();
-    this.binDrag = { section, x: ev.clientX, y: ev.clientY, x0: ev.clientX, y0: ev.clientY, moved: false, gap: null, seam: null };
-    this.zone.runOutsideAngular(() => {
-      window.addEventListener('pointermove', this.onBinMove);
-      window.addEventListener('pointerup', this.onBinUp);
-      window.addEventListener('pointercancel', this.onBinCancel);
-    });
-  }
-
-  private readonly onBinMove = (ev: PointerEvent) => {
-    const d = this.binDrag;
-    if (!d) return;
-    if (!d.moved && Math.hypot(ev.clientX - d.x0, ev.clientY - d.y0) < 5) return;
-    this.zone.run(() => {
-      this.cdr.markForCheck();
-      d.moved = true;
-      d.x = ev.clientX;
-      d.y = ev.clientY;
-      const target = this.timeline?.dropTargetAt(ev.clientX, ev.clientY) ?? null;
-      d.gap = target?.gap ?? null;
-      d.seam = target?.seam ?? null;
-    });
-  };
-
-  private readonly onBinUp = () => {
-    const d = this.binDrag;
-    this.zone.run(() => {
-      this.cdr.markForCheck();
-      this.endBinDrag();
-      if (d?.moved && d.gap !== null) this.insert(d.section, d.gap);
-    });
-  };
-
-  private readonly onBinCancel = () => this.zone.run(() => {
-    this.cdr.markForCheck();
-    this.endBinDrag();
+  // ── Derived ───────────────────────────────────────────────────────────────
+  readonly project = computed(() => openProject(this.state()));
+  readonly layout = computed(() => layoutProject(this.project()));
+  readonly projectLength = computed(() => this.layout().duration);
+  readonly selectedIds = computed<ReadonlySet<string>>(() => {
+    const p = this.project();
+    const sel = this.selectedClips();
+    return new Set(p ? p.clips.filter(c => sel.has(c.id)).map(c => c.id) : []);
   });
 
-  /** Where the bin drag would land on the timeline, for its insertion seam. */
-  get externalDropAt(): number | null {
-    return this.binDrag?.moved ? this.binDrag.seam : null;
-  }
+  /** Every video the room draws on besides its own: the imported ones and those in its projects. */
+  private readonly otherVideos = computed(() => {
+    const own = this.videoId();
+    return own ? videosUsed(this.state(), own) : [];
+  });
 
-  private endBinDrag(): void {
-    this.binDrag = null;
-    window.removeEventListener('pointermove', this.onBinMove);
-    window.removeEventListener('pointerup', this.onBinUp);
-    window.removeEventListener('pointercancel', this.onBinCancel);
-  }
+  readonly projectRows = computed<ProjectRow[]>(() => {
+    const state = this.state();
+    const picked = this.pickedIds();
+    const colorOf = this.clipColor();
+    return state.projects.map(p => ({
+      id: p.id,
+      name: p.name,
+      clipCount: p.clips.length,
+      length: projectLength(p),
+      exportState: p.clips.length ? projectExportState(state, p) : null,
+      strip: p.clips.slice(0, STRIP_CLIPS).map(colorOf),
+      open: p.id === state.openProjectId,
+      picked: picked.has(p.id),
+    }));
+  });
 
-  // ── Selection and the timeline's tools ─────────────────────────────────────
-  get selectedOnTimeline(): string[] {
-    return clipOrder(this.state).filter(id => this.selected.has(id));
-  }
-
-  /** Two or more clips picked, and not already exactly one merged group. */
-  get canMerge(): boolean {
-    const ids = this.selectedOnTimeline;
-    if (ids.length < 2) return false;
-    const story = storyOf(this.state, ids[0]);
-    return !story || story.clipIds.length !== ids.length || !ids.every(id => story.clipIds.includes(id));
-  }
-
-  get canUnmerge(): boolean {
-    return this.selectedOnTimeline.some(id => !!storyOf(this.state, id));
-  }
-
-  onClipClick(e: { id: string; time: number; additive: boolean; range: boolean }): void {
-    const order = clipOrder(this.state);
-    if (e.range && this.anchorId && order.includes(this.anchorId)) {
-      const [a, b] = [order.indexOf(this.anchorId), order.indexOf(e.id)].sort((x, y) => x - y);
-      this.selected = new Set([...this.selected, ...order.slice(a, b + 1)]);
-    } else if (e.additive) {
-      const next = new Set(this.selected);
-      if (next.has(e.id)) next.delete(e.id);
-      else next.add(e.id);
-      this.selected = next;
-      this.anchorId = e.id;
-    } else {
-      this.selected = new Set([e.id]);
-      this.anchorId = e.id;
+  readonly highlightGroups = computed<HighlightGroup[]>(() => {
+    const state = this.state();
+    const own = this.videoId();
+    if (!own) return [];
+    const ownColor = this.colorOf();
+    const catColor = this.categoryColor();
+    const groups: HighlightGroup[] = [{
+      videoId: own,
+      title: this.videoTitle(),
+      own: true,
+      status: 'ready',
+      rows: rowsOf(state, own, this.highlights(), h => ownColor(h.id, h.category)),
+    }];
+    for (const id of state.sources) {
+      const info = this.sources.infoOf(id)();
+      if (info.status === 'ready') {
+        // The passages its flag verifier rejected stay out, as Scout leaves them out by default.
+        const shown = info.highlights.filter(h => h.verdict !== 'skip');
+        groups.push({ videoId: id, title: info.title, own: false, status: 'ready', rows: rowsOf(state, id, shown, h => catColor(h.category)) });
+      } else {
+        groups.push({
+          videoId: id,
+          title: info.status === 'error' ? 'A video that couldn’t be read' : 'Reading…',
+          own: false,
+          status: info.status,
+          message: info.status === 'error' ? info.message : undefined,
+          rows: [],
+        });
+      }
     }
-    this.seekTo(e.time);
+    return groups;
+  });
+
+  private readonly rowsByKey = computed(() => new Map(this.highlightGroups().flatMap(g => g.rows).map(r => [r.key, r] as const)));
+
+  /** The selected highlights still listed, in list order. */
+  private readonly selectedRows = computed(() => {
+    const keys = this.selectedKeys();
+    return this.highlightGroups().flatMap(g => g.rows).filter(r => keys.has(r.key));
+  });
+
+  /** What ⌘E, the File menu and the title bar's Export act on: the picked projects, else the open one. */
+  readonly exportTargets = computed<CutProject[]>(() => {
+    const state = this.state();
+    const picked = this.pickedIds();
+    const targets = picked.size ? state.projects.filter(p => picked.has(p.id)) : [this.project()].filter((p): p is CutProject => !!p);
+    return targets;
+  });
+
+  readonly exportLabel = computed(() => {
+    const n = this.exportTargets().length;
+    return n > 1 ? `Export ${n}` : 'Export';
+  });
+
+  readonly openExportNote = computed(() => {
+    const p = this.project();
+    return p?.clips.length ? EXPORT_NOTE[projectExportState(this.state(), p)] : null;
+  });
+  readonly openExportState = computed(() => {
+    const p = this.project();
+    return p?.clips.length ? projectExportState(this.state(), p) : null;
+  });
+
+  readonly saveStatus = computed<SaveStatus>(() => this.cutRooms.statusOf(this.videoId()));
+
+  /** The joins Between clips sets: between the selected clips, into a lone one, or all of them. */
+  readonly joinTargetIds = computed(() => {
+    const p = this.project();
+    return p ? joinTargets(p, this.selectedIds()) : [];
+  });
+  readonly currentJoin = computed<JoinKind | null>(() => {
+    const p = this.project();
+    const ids = this.joinTargetIds();
+    return p && ids.length ? commonJoin(p, ids) : null;
+  });
+
+  readonly emptyText = computed(() => {
+    if (!this.ready()) return 'Loading the Cut Room…';
+    if (!this.project()) return this.state().projects.length ? 'Open a project on the left.' : 'New Project starts one; + on a highlight starts one too.';
+    return 'Drag highlights here from the right, or press + on one.';
+  });
+
+  /** Words of each video, when it has them (read as asked for). */
+  readonly wordsOf = (videoId: string): WordTimes | null => readyWords(this.wordSnap.wordsOf(videoId)());
+  readonly durationOf = (videoId: string): number => {
+    if (videoId === this.videoId()) return this.duration();
+    const info = this.sources.infoOf(videoId)();
+    return info.status === 'ready' ? info.duration : 0;
+  };
+  readonly waveformOf = (videoId: string): VideoWaveform | null =>
+    videoId === this.videoId() ? this.waveform() : this.sources.waveformOf(videoId);
+
+  /** A clip's colour: its highlight's, in this video; its category's for another video's. */
+  readonly clipColor = computed(() => {
+    const own = this.videoId();
+    const ownColor = this.colorOf();
+    const catColor = this.categoryColor();
+    return (clip: ProjectClip) => (clip.videoId === own ? ownColor(clip.sectionId, clip.category) : catColor(clip.category));
+  });
+
+  /** The snap toggle (shared with Scout), and why it can't work for the open project's videos. */
+  readonly snapToWords = this.wordSnap.enabled;
+  readonly snapUnavailable = computed(() => {
+    const ids = new Set(this.project()?.clips.map(c => c.videoId) ?? []);
+    const own = this.videoId();
+    if (!ids.size && own) ids.add(own);
+    const reasons = [...ids].map(id => snapUnavailableReason(this.wordSnap.wordsOf(id)()));
+    // Snapping works while any of its videos has words.
+    return reasons.every(r => r) ? reasons[0] ?? null : null;
+  });
+
+  readonly formatHms = formatHms;
+  readonly formatHmsHundredths = formatHmsHundredths;
+  readonly joinKinds = JOIN_KINDS;
+  readonly joinName = JOIN_NAME;
+
+  constructor() {
+    const destroyRef = inject(DestroyRef);
+
+    // The other videos the room draws on are read as soon as they are named (durations for
+    // trims, titles, highlights, mutes for export).
+    effect(() => {
+      for (const id of this.otherVideos()) this.sources.infoOf(id);
+    });
+
+    // Another project opened (a click, an undo): stop, and start at its beginning.
+    let lastOpen: string | null | undefined;
+    effect(() => {
+      const id = this.state().openProjectId;
+      if (id === lastOpen) return;
+      const first = lastOpen === undefined;
+      lastOpen = id;
+      untracked(() => {
+        if (first) return;
+        this.pause();
+        this.selectedClips.set(new Set());
+        this.playheadTime.set(0);
+      });
+    }, { allowSignalWrites: true });
+
+    // The project changed: hold the playhead to it, and show the frame under it.
+    effect(() => {
+      const layout = this.layout();
+      untracked(() => {
+        if (this.playheadTime() > layout.duration) this.playheadTime.set(layout.duration);
+        if (this.playing()) this.piece = clipIndexAt(layout, this.playheadTime());
+        else this.showFrame();
+      });
+    }, { allowSignalWrites: true });
+
+    effect(() => {
+      this.volume();
+      untracked(() => this.applyLook());
+    });
+
+    // The File menu's Export… is on while the Cut Room is showing, and comes here.
+    this.electron.setCutRoomShowing(true);
+    const stopMenu = this.electron.onCutRoomExport(() => this.zone.run(() => void this.export()));
+    destroyRef.onDestroy(() => {
+      stopMenu();
+      this.electron.setCutRoomShowing(false);
+      this.menus.close();
+      this.picker.close();
+      this.pause();
+      this.endDrag();
+      void this.audio?.ctx.close().catch(error => console.warn('Cut Room preview: audio context did not close:', error));
+    });
   }
 
-  /** A block in the ribbon (a merged group, or a clip back from a file): select the piece. */
-  onPieceClick(index: number): void {
-    const p = this.layout.pieces[index];
-    if (!p) return;
-    this.selected = new Set(p.piece.clips.map(c => c.sectionId));
-    this.seekTo(p.start);
+  // ── Edits ─────────────────────────────────────────────────────────────────
+  private commit(next: CutRoomState, label: string | null, before?: CutRoomState): void {
+    if (!this.ready() || next === this.state()) return;
+    this.edit.emit({ next, label, before });
+  }
+
+  /** An edit of the open project from the timeline. */
+  onProjectEdit(e: ProjectEdit): void {
+    const state = this.state();
+    this.commit(replaceProject(state, e.next), e.label, e.before ? replaceProject(state, e.before) : undefined);
+  }
+
+  // ── Projects ──────────────────────────────────────────────────────────────
+  newProject(): void {
+    if (!this.ready()) return;
+    const id = newId('project');
+    this.commit(createProject(this.state(), id), 'New Project');
+    this.pickedIds.set(new Set());
+    this.renamingId.set(id);
+  }
+
+  openProjectById(id: string): void {
+    if (!this.ready()) return;
+    this.pickedIds.set(new Set());
+    const next = setOpenProject(this.state(), id);
+    // Opening is not an edit: nothing to undo, but it is saved.
+    if (next !== this.state()) this.edit.emit({ next, label: null });
+  }
+
+  onProjectPick(e: { id: string; additive: boolean; range: boolean }): void {
+    const order = this.state().projects.map(p => p.id);
+    const open = this.state().openProjectId;
+    // The open project counts as picked when picking starts from it.
+    const base = this.pickedIds().size || !open ? this.pickedIds() : new Set([open]);
+    const anchor = this.pickAnchor ?? open;
+    const next = pickKeys(order, base, anchor, e.id, { additive: e.additive || e.range, range: e.range });
+    this.pickedIds.set(next.selected);
+    this.pickAnchor = next.anchor;
+  }
+
+  clearPicked(): void {
+    this.pickedIds.set(new Set());
+  }
+
+  /** What a project's menu (or its shortcut) acts on: the picked projects when it is one of them, else it alone. */
+  private projectsFor(id: string | null): CutProject[] {
+    const state = this.state();
+    const picked = this.pickedIds();
+    if (id && picked.has(id)) return state.projects.filter(p => picked.has(p.id));
+    const p = projectById(state, id);
+    return p ? [p] : [];
+  }
+
+  startRename(id: string): void {
+    if (this.ready()) this.renamingId.set(id);
+  }
+
+  onRename(e: { id: string; name: string | null }): void {
+    if (this.renamingId() !== e.id) return;
+    this.renamingId.set(null);
+    if (e.name === null) return;
+    this.commit(renameProject(this.state(), e.id, e.name), 'Rename Project');
+  }
+
+  duplicate(projects: CutProject[]): void {
+    if (!projects.length) return;
+    this.commit(duplicateProjects(this.state(), projects.map(p => p.id)), projects.length === 1 ? 'Duplicate Project' : `Duplicate ${projects.length} projects`);
+  }
+
+  deleteProjectsOf(projects: CutProject[]): void {
+    if (!projects.length) return;
+    this.commit(deleteProjects(this.state(), projects.map(p => p.id)), projects.length === 1 ? `Delete "${projects[0].name}"` : `Delete ${projects.length} projects`);
+    this.pickedIds.set(new Set());
+  }
+
+  onProjectMenu(e: { id: string; x: number; y: number }): void {
+    if (!this.ready()) return;
+    const targets = this.projectsFor(e.id);
+    const n = targets.length;
+    const one = n === 1 ? targets[0] : null;
+    const exported = !!one && projectExportState(this.state(), one) !== 'new' && this.electron.isElectron;
+    const entries: MenuEntry[] = [
+      { kind: 'item', id: 'open', label: 'Open', shortcut: '↩', disabled: !one },
+      { kind: 'item', id: 'rename', label: 'Rename', disabled: !one },
+      { kind: 'item', id: 'duplicate', label: n > 1 ? `Duplicate ${n} Projects` : 'Duplicate', shortcut: '⌘D' },
+      { kind: 'divider' },
+      { kind: 'item', id: 'export', label: n > 1 ? `Export ${n} Projects…` : 'Export…', shortcut: '⌘E', icon: 'export' },
+      ...(exported ? [{ kind: 'item' as const, id: 'reveal', label: 'Show exported file in Finder', icon: 'folder' as const }] : []),
+      { kind: 'divider' },
+      { kind: 'item', id: 'delete', label: n > 1 ? `Delete ${n} Projects` : 'Delete Project', shortcut: '⌘⌫', danger: true },
+    ];
+    this.menus.open({ x: e.x, y: e.y }, entries, choice => this.zone.run(() => {
+      if (choice === 'open' && one) this.openProjectById(one.id);
+      else if (choice === 'rename' && one) this.startRename(one.id);
+      else if (choice === 'duplicate') this.duplicate(targets);
+      else if (choice === 'export') void this.export(targets);
+      else if (choice === 'reveal' && one) void this.revealExport(one);
+      else if (choice === 'delete') this.deleteProjectsOf(targets);
+    }));
+  }
+
+  /** Show a project's exported file in Finder (it is noted on the project when its export finishes). */
+  private async revealExport(project: CutProject): Promise<void> {
+    const videoId = this.videoId();
+    if (!videoId) return;
+    try {
+      const path = await this.cutRooms.exportedFile(videoId, project.id);
+      if (!path) {
+        this.notifications.info('Not exported yet', `"${project.name}" has no finished export yet: its export may still be running in the queue.`, true);
+        return;
+      }
+      await this.electron.showInFolder(path);
+    } catch (error) {
+      this.errors.surfaceError(`Couldn't show "${project.name}"'s exported file`, error);
+    }
+  }
+
+  // ── Highlights ────────────────────────────────────────────────────────────
+  private highlightsOf(rows: readonly HighlightRow[]): SourcedHighlight[] {
+    return rows.map(r => r.highlight);
+  }
+
+  private addLabel(n: number): string {
+    const name = this.project()?.name;
+    const what = n === 1 ? 'highlight' : `${n} highlights`;
+    return name ? `Add ${what} to ${name}` : `Add ${what} to a new project`;
+  }
+
+  /** + on a row, Add all, E, or a drop: these highlights onto the open project (a new one if none is open). */
+  addRows(rows: readonly HighlightRow[], gap: number | null = null): void {
+    if (!this.ready() || !rows.length) return;
+    const next = addHighlights(this.state(), this.highlightsOf(rows), this.durationOf, gap);
+    this.commit(next, this.addLabel(rows.length));
+  }
+
+  onHighlightPick(e: { key: string; additive: boolean; range: boolean; order: string[] }): void {
+    const next = pickKeys(e.order, this.selectedKeys(), this.keyAnchor, e.key, e);
+    this.selectedKeys.set(next.selected);
+    this.keyAnchor = next.anchor;
+  }
+
+  onHighlightMenu(e: { row: HighlightRow; x: number; y: number }): void {
+    if (!this.ready()) return;
+    if (!this.selectedKeys().has(e.row.key)) {
+      this.selectedKeys.set(new Set([e.row.key]));
+      this.keyAnchor = e.row.key;
+    }
+    const rows = this.selectedRows();
+    const n = rows.length;
+    const name = this.project()?.name;
+    const entries: MenuEntry[] = [
+      { kind: 'item', id: 'add', label: name ? `Add to ${name}` : 'Add to a new project', shortcut: 'E', icon: 'plus' },
+      { kind: 'divider' },
+      ...(n > 1
+        ? [
+            { kind: 'item' as const, id: 'each', label: `New Project from each (${n})` },
+            { kind: 'item' as const, id: 'selection', label: `New Project from selection (${n} clips)` },
+          ]
+        : [{ kind: 'item' as const, id: 'each', label: 'New Project from this highlight' }]),
+    ];
+    this.menus.open({ x: e.x, y: e.y }, entries, choice => this.zone.run(() => {
+      if (choice === 'add') this.addRows(rows);
+      else if (choice === 'each') this.newProjectsFromEach(rows);
+      else if (choice === 'selection') this.newProjectFromSelection(rows);
+    }));
+  }
+
+  newProjectsFromEach(rows: readonly HighlightRow[]): void {
+    if (!rows.length) return;
+    this.commit(projectsFromEach(this.state(), this.highlightsOf(rows), this.durationOf), rows.length === 1 ? 'New Project from highlight' : `New Project from each (${rows.length})`);
+  }
+
+  newProjectFromSelection(rows: readonly HighlightRow[]): void {
+    if (!rows.length) return;
+    this.commit(projectFromSelection(this.state(), this.highlightsOf(rows), this.durationOf), 'New Project from selection');
+  }
+
+  openImportPicker(origin: HTMLElement): void {
+    const own = this.videoId();
+    if (!own || !this.ready()) return;
+    const exclude = new Set([own, ...this.state().sources]);
+    this.picker.open(
+      origin,
+      exclude,
+      () => this.sources.pickableVideos().then(list => (this.pickable = list)),
+      id => this.zone.run(() => this.importFrom(id)),
+    );
+  }
+
+  private importFrom(videoId: string): void {
+    const own = this.videoId();
+    if (!own) return;
+    const title = this.pickable.find(v => v.id === videoId)?.title;
+    this.sources.reload(videoId);
+    this.commit(addSource(this.state(), videoId, own), title ? `Import highlights from ${title}` : 'Import highlights');
+  }
+
+  removeSourceVideo(videoId: string): void {
+    const info = this.sources.infoOf(videoId)();
+    const title = info.status === 'ready' ? info.title : 'a video';
+    this.commit(removeSource(this.state(), videoId), `Remove ${title}'s highlights`);
+    this.selectedKeys.set(new Set([...this.selectedKeys()].filter(k => !k.startsWith(`${videoId}:`))));
+  }
+
+  // ── Dragging highlights onto the timeline ─────────────────────────────────
+  onRowPress(e: { row: HighlightRow; event: PointerEvent }): void {
+    if (!this.ready()) return;
+    const ev = e.event;
+    // Dragging a selected row takes the whole selection; another row goes alone.
+    const rows = this.selectedKeys().has(e.row.key) ? this.selectedRows() : [e.row];
+    this.drag.set({ rows, key: e.row.key, x0: ev.clientX, y0: ev.clientY, x: ev.clientX, y: ev.clientY, moved: false, gap: null, seam: null });
+    this.zone.runOutsideAngular(() => {
+      window.addEventListener('pointermove', this.onDragMove);
+      window.addEventListener('pointerup', this.onDragUp);
+      window.addEventListener('pointercancel', this.onDragCancel);
+    });
+  }
+
+  private readonly onDragMove = (ev: PointerEvent) => {
+    const d = this.drag();
+    if (!d) return;
+    if (!d.moved && Math.hypot(ev.clientX - d.x0, ev.clientY - d.y0) < DRAG_THRESHOLD_PX) return;
+    ev.preventDefault();
+    const target = this.timeline?.dropTargetAt(ev.clientX, ev.clientY) ?? null;
+    this.zone.run(() => this.drag.set({ ...d, moved: true, x: ev.clientX, y: ev.clientY, gap: target?.gap ?? null, seam: target?.seam ?? null }));
+  };
+
+  private readonly onDragUp = () => {
+    const d = this.drag();
+    this.zone.run(() => {
+      this.endDrag();
+      if (d?.moved && d.gap !== null) this.addRows(d.rows, d.gap);
+    });
+  };
+
+  private readonly onDragCancel = () => this.zone.run(() => this.endDrag());
+
+  private endDrag(): void {
+    this.drag.set(null);
+    window.removeEventListener('pointermove', this.onDragMove);
+    window.removeEventListener('pointerup', this.onDragUp);
+    window.removeEventListener('pointercancel', this.onDragCancel);
+  }
+
+  readonly externalDropAt = computed(() => {
+    const d = this.drag();
+    return d?.moved ? d.seam : null;
+  });
+
+  readonly draggingKey = computed(() => (this.drag()?.moved ? this.drag()!.key : null));
+
+  // ── The timeline: selection, joins, removal ───────────────────────────────
+  onClipClick(e: { id: string; time: number; additive: boolean; range: boolean }): void {
+    const order = this.project()?.clips.map(c => c.id) ?? [];
+    const next = pickKeys(order, this.selectedIds(), this.clipAnchor, e.id, { additive: e.additive || e.range, range: e.range });
+    this.selectedClips.set(next.selected);
+    this.clipAnchor = next.anchor;
+    this.seekTo(e.time);
   }
 
   /** A marquee on the timeline: what it selects now (with what it added to, under ⌘ or Shift). */
   onMarqueeSelect(ids: string[]): void {
-    this.selected = new Set(ids);
+    this.selectedClips.set(new Set(ids));
     // Shift-click ranges from a clip of this selection, not from one the marquee left out.
-    if (ids.length && (!this.anchorId || !this.selected.has(this.anchorId))) this.anchorId = ids[0];
+    if (ids.length && (!this.clipAnchor || !ids.includes(this.clipAnchor))) this.clipAnchor = ids[0];
   }
 
   clearSelection(): void {
-    this.selected = new Set();
+    this.selectedClips.set(new Set());
   }
 
-  merge(): void {
-    const ids = this.selectedOnTimeline;
-    if (!this.ready || !this.canMerge) return;
-    this.edit.emit({ next: makeStory(this.state, ids, newStoryId()), label: `Merge ${ids.length} clips` });
-  }
-
-  unmerge(): void {
-    if (!this.ready) return;
-    const next = breakStoriesOf(this.state, this.selectedOnTimeline);
-    if (next !== this.state) this.edit.emit({ next, label: 'Unmerge' });
+  setJoin(kind: JoinKind): void {
+    const p = this.project();
+    const ids = this.joinTargetIds();
+    if (!p || !ids.length) return;
+    this.commit(replaceProject(this.state(), setJoins(p, ids, kind)), `Between clips: ${JOIN_NAME[kind]}`);
   }
 
   removeSelected(): void {
-    const ids = this.selectedOnTimeline;
-    if (!this.ready || !ids.length) return;
-    this.edit.emit({ next: removeClips(this.state, ids), label: ids.length === 1 ? 'Take off the timeline' : `Take ${ids.length} clips off the timeline` });
-    this.selected = new Set();
+    const p = this.project();
+    const ids = [...this.selectedIds()];
+    if (!p || !ids.length) return;
+    this.commit(replaceProject(this.state(), removeClips(p, ids)), ids.length === 1 ? 'Remove clip' : `Remove ${ids.length} clips`);
+    this.selectedClips.set(new Set());
   }
 
-  // ── The timeline's right-click menu ───────────────────────────────────────
-  /**
-   * Right-click a clip: it is selected first if it wasn't (alone), then the menu acts on the
-   * selection. On a ribbon block, its piece is selected; on empty timeline, the selection stays.
-   */
-  onTimelineContextMenu(e: { id: string | null; pieceIndex: number | null; x: number; y: number }): void {
-    if (!this.ready) return;
-    if (e.id && !this.selected.has(e.id)) {
-      this.selected = new Set([e.id]);
-      this.anchorId = e.id;
-    } else if (e.pieceIndex !== null) {
-      const p = this.layout.pieces[e.pieceIndex];
-      if (p) this.selected = new Set(p.piece.clips.map(c => c.sectionId));
+  onTimelineMenu(e: { id: string | null; x: number; y: number }): void {
+    if (!this.ready() || !this.project()) return;
+    if (e.id && !this.selectedIds().has(e.id)) {
+      this.selectedClips.set(new Set([e.id]));
+      this.clipAnchor = e.id;
     }
-    const n = this.selectedOnTimeline.length;
-    if (!n && !this.layout.clips.length) return;
-    const actions: ContextMenuAction[] = n
+    const n = this.selectedIds().size;
+    const joins = this.joinTargetIds().length;
+    const current = this.currentJoin();
+    const entries: MenuEntry[] = n
       ? [
-          { id: 'merge', label: this.canMerge ? `Merge ${n} clips` : 'Merge', disabled: !this.canMerge },
-          { id: 'unmerge', label: 'Unmerge', disabled: !this.canUnmerge },
-          { id: 'd1', label: '', divider: true },
-          { id: 'finalize', label: n === 1 ? 'Finalize' : `Finalize ${n} clips` },
-          { id: 'd2', label: '', divider: true },
-          { id: 'remove', label: n === 1 ? 'Remove from the timeline' : `Remove ${n} from the timeline` },
+          { kind: 'item', id: 'remove', label: n === 1 ? 'Remove from Project' : `Remove ${n} clips from Project`, shortcut: '⌫' },
+          { kind: 'divider' },
+          { kind: 'header', label: 'Between clips' },
+          ...JOIN_KINDS.map(k => ({
+            kind: 'item' as const, id: `join:${k}`, label: JOIN_NAME[k], icon: current === k ? 'check' as const : undefined,
+            disabled: !joins, reason: 'A project\'s first clip has no join before it',
+          })),
         ]
-      : [{ id: 'finalize', label: 'Finalize all' }];
-    this.menu = { position: { x: e.x, y: e.y }, actions };
-    this.menuOpening = true;
-    setTimeout(() => (this.menuOpening = false));
+      : [{ kind: 'item', id: 'all', label: 'Select All', shortcut: '⌘A', disabled: !this.project()?.clips.length }];
+    this.menus.open({ x: e.x, y: e.y }, entries, choice => this.zone.run(() => {
+      if (choice === 'remove') this.removeSelected();
+      else if (choice === 'all') this.selectAll();
+      else if (choice.startsWith('join:')) this.setJoin(choice.slice(5) as JoinKind);
+    }));
   }
 
-  onMenuAction(id: string): void {
-    this.menu = null;
-    if (id === 'merge') this.merge();
-    else if (id === 'unmerge') this.unmerge();
-    else if (id === 'finalize') this.finalize();
-    else if (id === 'remove') this.removeSelected();
+  private selectAll(): void {
+    this.selectedClips.set(new Set(this.project()?.clips.map(c => c.id) ?? []));
   }
 
-  closeMenu(): void {
-    if (!this.menuOpening) this.menu = null;
-  }
-
-  /** What Finalize acts on: the selection when there is one, else everything on the timeline. */
-  get finalizeLabel(): string {
-    const n = this.selectedOnTimeline.length;
-    return n ? `Finalize selected (${n})` : 'Finalize all';
-  }
-
+  // ── Export ────────────────────────────────────────────────────────────────
   /**
-   * Finalize the pieces holding the selected clips (all of a merged group, when one of its clips
-   * is selected), or everything on the timeline when nothing is selected: each merged group
-   * becomes one file, each loose clip its own, and they leave the timeline for Files. A piece
-   * back from a file updates that file in place.
+   * Export projects (the picked ones, else the open one): one queue job each, one joined file per
+   * project, named after it. Then each is noted as exported as it is now.
    */
-  finalize(): void {
-    if (!this.ready || !this.layout.clips.length) return;
-    const ids = this.selectedOnTimeline;
-    const next = finalize(this.state, ids.length ? ids : null);
-    if (next === this.state) return;
-    this.edit.emit({ next, label: ids.length ? 'Finalize selected' : 'Finalize all' });
-    this.selected = new Set();
-  }
-
-  /** The files being edited on the timeline, for the toolbar: "Editing File 3". */
-  get editingNote(): string {
-    const numbers = pieceFileLinks(this.state)
-      .filter(l => l?.updates)
-      .map(l => this.state.files.findIndex(f => f.id === l!.fileId) + 1);
-    return numbers.length ? `Editing File ${numbers.join(', ')}` : '';
-  }
-
-  onTimelineEdit(e: CutRoomEdit): void {
-    this.edit.emit(e);
-  }
-
-  // ── Files ─────────────────────────────────────────────────────────────────
-  get totalLength(): number {
-    return this.fileRows.reduce((t, r) => t + r.out.length, 0);
-  }
-
-  /** The files being edited on the timeline (Export uses their last finalized copy meanwhile). */
-  get editingNumbers(): number[] {
-    return this.fileRows.filter(r => r.file.editing).map(r => r.n);
-  }
-
-  /** The timeline piece under the playhead. */
-  get focusedPieceIndex(): number {
-    return this.layout.pieces.findIndex(f => this.playheadTime >= f.start && this.playheadTime < f.end);
-  }
-
-  fileSub(file: CutFile): string {
-    if (file.kind === 'clip') return `clip · ${formatHms(file.clips[0]?.in ?? 0)} - ${formatHms(file.clips[0]?.out ?? 0)}`;
-    const joins = [...new Set(file.joins.map(j => JOIN_LABEL[j].replace(' · 0.5s', '').toLowerCase()))].join(', ');
-    return `merged · ${file.clips.length} clips · ${joins}`;
-  }
-
-  /**
-   * Click a file: bring it back to the timeline (at the end) to edit it, selected and under the
-   * playhead so Play plays it. One already being edited is found on the timeline.
-   */
-  onFileClick(row: FileRow): void {
-    if (!this.ready) return;
-    const next = row.file.editing ? this.state : editFile(this.state, row.file.id);
-    if (next !== this.state) this.edit.emit({ next, label: `Edit File ${row.n}` });
-    const ids = new Set(Object.entries(next.editing).filter(([, f]) => f === row.file.id).map(([clipId]) => clipId));
-    const placed = layoutTimeline(next).clips.filter(p => ids.has(p.clip.sectionId));
-    if (!placed.length) return;
-    this.pause();
-    this.selected = ids;
-    this.anchorId = placed[0].clip.sectionId;
-    const start = placed[0].start;
-    const end = placed[placed.length - 1].end;
-    // A new state lands with the next check, and ngOnChanges shows the frame there.
-    if (next === this.state) this.seekTo(start);
-    else this.playheadTime = start;
-    setTimeout(() => this.timeline?.reveal(start, end));
-  }
-
-  /** Delete a file: its highlights go back to the bin (and off the timeline, if it is being edited). */
-  onDeleteFile(row: FileRow, ev: Event): void {
-    ev.stopPropagation();
-    if (!this.ready) return;
-    const next = deleteFile(this.state, row.file.id);
-    if (next !== this.state) this.edit.emit({ next, label: `Delete File ${row.n}` });
-  }
-
-  exportNote(row: FileRow): string {
-    if (row.file.editing) return 'Editing';
-    if (row.exportState === 'changed') return 'Changed since export';
-    if (row.exportState === 'exported') return 'Exported';
-    return '';
-  }
-
-  /** One queue job per file, started at once; then each file is noted as exported as it is now. */
-  async export(): Promise<void> {
-    const libraryId = this.cutRooms.libraryOf(this.videoId);
-    const files = this.state.files;
-    if (!this.videoId || !libraryId || !files.length || this.exporting || !this.ready) return;
-    this.exporting = true;
-    const jobs = buildExportJobs(files.map(fileOutput), { videoId: this.videoId, libraryId, muteSections: this.muteSections });
+  async export(projects: CutProject[] = this.exportTargets()): Promise<void> {
+    const videoId = this.videoId();
+    const libraryId = this.cutRooms.libraryOf(videoId);
+    if (!videoId || !libraryId || !this.ready() || this.exporting()) return;
+    if (!projects.length) {
+      this.notifications.info('Nothing to export', 'Open a project, or pick some on the left, to export it.', true);
+      return;
+    }
+    const problems = projects.map(exportProblem).filter((p): p is string => !!p);
+    if (problems.length === projects.length) {
+      this.notifications.info('Nothing to export', problems[0], true);
+      return;
+    }
+    const mutes = this.mutesFor(projects);
+    if (typeof mutes === 'string') {
+      this.notifications.info('Not yet', mutes, true);
+      return;
+    }
+    const ready = projects.filter(p => !exportProblem(p));
+    const jobs = buildExportJobs(ready, { videoId, libraryId, mutesOf: id => mutes.get(id) ?? [] });
+    this.exporting.set(true);
     try {
       await firstValueFrom(this.http.post(`${this.API_BASE}/queue/jobs/bulk`, { jobs, paused: false }));
       const n = jobs.length;
-      this.notifications.success('Export started', `${n} file${n === 1 ? '' : 's'} from the Cut Room queued.`, true);
+      const skipped = projects.length - ready.length;
+      this.notifications.success(
+        'Export started',
+        `${n === 1 ? `"${ready[0].name}"` : `${n} projects`} queued, one file each.${skipped ? ` ${skipped} empty project${skipped === 1 ? '' : 's'} left out.` : ''}`,
+        true,
+      );
       // Not an edit (nothing to undo): a record of what was exported, so a later change shows.
-      this.edit.emit({ next: markExported(this.state, files), label: null });
+      this.edit.emit({ next: markExported(this.state(), ready), label: null });
     } catch (error) {
-      console.error('Cut Room export failed to queue:', error);
-      this.notifications.error('Export failed', 'The Cut Room could not queue its files.', true);
+      this.errors.surfaceError("Couldn't queue the export", error);
     } finally {
-      this.exporting = false;
-      this.cdr.markForCheck();
+      this.exporting.set(false);
     }
+  }
+
+  /** Every clip's video's mute sections, or why they aren't known yet. */
+  private mutesFor(projects: CutProject[]): Map<string, Array<{ startSeconds: number; endSeconds: number }>> | string {
+    const own = this.videoId();
+    const out = new Map<string, Array<{ startSeconds: number; endSeconds: number }>>();
+    out.set(own ?? '', this.muteSections().map(m => ({ startSeconds: m.startSeconds, endSeconds: m.endSeconds })));
+    for (const id of new Set(projects.flatMap(p => p.clips.map(c => c.videoId)))) {
+      if (id === own) continue;
+      const info = this.sources.infoOf(id)();
+      if (info.status === 'loading') return 'Still reading the other videos these clips come from; try again in a moment.';
+      if (info.status === 'error') return `A clip's video couldn't be read (${info.message}), so its muted parts aren't known.`;
+      out.set(id, info.mutes);
+    }
+    return out;
   }
 
   // ── Preview ───────────────────────────────────────────────────────────────
-  /** The timeline piece under the playhead (the last one when the playhead is at the end). */
-  get focusedPiece(): CutFile | null {
-    const i = this.focusedPieceIndex;
-    return (i >= 0 ? this.layout.pieces[i] : this.layout.pieces[this.layout.pieces.length - 1])?.piece ?? null;
-  }
-
-  /** Where in the focused piece the playhead is, and how long it plays. */
-  get fileClock(): string {
-    const f = this.layout.pieces[this.focusedPieceIndex] ?? this.layout.pieces[this.layout.pieces.length - 1];
-    if (!f) return `${formatHms(0)} / ${formatHms(0)}`;
-    return `${formatHms(Math.min(this.playheadTime, f.end) - f.start)} / ${formatHms(f.end - f.start)}`;
-  }
+  /** Where in the project the playhead is, and how long the project plays. */
+  readonly clock = computed(() => `${formatHmsHundredths(this.playheadTime())}`);
 
   seekTo(t: number): void {
-    this.playheadTime = Math.max(0, Math.min(this.layout.duration, t));
-    this.piece = clipIndexAt(this.layout, this.playheadTime);
+    const layout = this.layout();
+    this.playheadTime.set(Math.max(0, Math.min(layout.duration, t)));
+    this.piece = clipIndexAt(layout, this.playheadTime());
     this.showFrame();
   }
 
-  /** Put the preview on the source frame under the playhead. */
-  private showFrame(): void {
+  /** The start of the clip before (or of this one, when past its start). */
+  prevClip(): void {
+    const layout = this.layout();
+    const t = this.playheadTime();
+    const starts = layout.clips.map(c => c.start).filter(s => s < t - 0.25);
+    this.jumpTo(starts.length ? starts[starts.length - 1] : 0);
+  }
+
+  nextClip(): void {
+    const layout = this.layout();
+    const t = this.playheadTime();
+    const next = layout.clips.find(c => c.start > t + 0.001);
+    this.jumpTo(next ? next.start : layout.duration);
+  }
+
+  private jumpTo(t: number): void {
+    const wasPlaying = this.playing();
+    if (wasPlaying) this.pause();
+    this.seekTo(t);
+    this.timeline?.refresh();
+    if (wasPlaying) this.play();
+  }
+
+  private urlOf(videoId: string): string | null {
+    return videoId === this.videoId() ? this.videoUrl() ?? null : this.sources.streamUrl(videoId);
+  }
+
+  /**
+   * Put the preview on source time `time` of `videoId`'s footage, loading that video first when
+   * the preview holds another (a project's clips can come from several videos).
+   */
+  private cue(videoId: string, time: number, play: boolean): void {
     const video = this.previewRef?.nativeElement;
-    const p = this.layout.clips[clipIndexAt(this.layout, this.playheadTime)];
-    if (video && p) {
-      const src = p.clip.in + Math.max(0, Math.min(p.end, this.playheadTime) - p.start);
-      if (Math.abs(video.currentTime - src) > 0.04) video.currentTime = src;
+    if (!video) return;
+    if (this.previewSource !== videoId) {
+      const url = this.urlOf(videoId);
+      if (!url) return;
+      this.previewSource = videoId;
+      this.pendingCue = { time, play };
+      video.src = url;
+      video.load();
+      return;
     }
+    if (this.pendingCue) {
+      this.pendingCue = { time, play };
+      return;
+    }
+    if (Math.abs(video.currentTime - time) > 0.04) video.currentTime = time;
+    if (play && video.paused) this.startVideo(video);
+  }
+
+  /** The preview's video has loaded: make the seek (and play) that was waiting for it. */
+  onPreviewLoaded(): void {
+    const video = this.previewRef?.nativeElement;
+    const cue = this.pendingCue;
+    this.pendingCue = null;
+    if (!video || !cue) return;
+    video.currentTime = cue.time;
+    if (cue.play && this.playing()) this.startVideo(video);
+  }
+
+  onPreviewError(): void {
+    const video = this.previewRef?.nativeElement;
+    if (!video?.error || !this.previewSource) return;
+    this.pendingCue = null;
+    this.pause();
+    this.errors.surfaceError("Couldn't load a clip's video in the preview", video.error.message || `media error ${video.error.code}`);
+  }
+
+  private startVideo(video: HTMLVideoElement): void {
+    video.playbackRate = L_RATES[this.rateIndex];
+    video.play().catch(error => {
+      // A new source or a pause interrupting play is not a failure.
+      if ((error as DOMException)?.name === 'AbortError') return;
+      this.zone.run(() => {
+        this.pause();
+        this.errors.surfaceError("Couldn't play the preview", error);
+      });
+    });
+  }
+
+  /** Put the preview on the frame under the playhead. */
+  private showFrame(): void {
+    const layout = this.layout();
+    const t = this.playheadTime();
+    const p = layout.clips[clipIndexAt(layout, t)];
+    if (p) this.cue(p.clip.videoId, p.clip.in + Math.max(0, Math.min(p.end, t) - p.start), false);
     this.applyLook();
   }
 
   togglePlay(): void {
-    if (this.playing) this.pause();
+    if (this.playing()) this.pause();
     else this.play();
   }
 
-  /** Play the piece under the playhead to its end, or with Play through on, the timeline to its end. */
-  play(rate = 1): void {
-    const video = this.previewRef?.nativeElement;
-    if (!video || !this.layout.clips.length) return;
-    this.playheadTime = playStartTime(this.layout, this.playheadTime, this.playThrough);
-    this.piece = clipIndexAt(this.layout, this.playheadTime);
+  /** Play the clip under the playhead to its end, or with Play through on, the project to its end. */
+  play(): void {
+    const layout = this.layout();
+    if (!this.previewRef || !layout.clips.length) return;
+    this.playheadTime.set(playStartTime(layout, this.playheadTime(), this.playThrough()));
+    this.piece = clipIndexAt(layout, this.playheadTime());
     this.ensureAudio();
-    void this.audio?.ctx.resume().catch(() => undefined);
-    this.showFrame();
-    video.playbackRate = rate;
-    video.play().then(() => {
-      this.playing = true;
-      this.cdr.markForCheck();
-      this.timeline?.refresh();
-      this.zone.runOutsideAngular(() => { this.raf = requestAnimationFrame(this.tick); });
-    }).catch(err => console.error('Cut Room preview could not play:', err));
+    void this.audio?.ctx.resume().catch(error => console.warn('Cut Room preview: audio did not resume:', error));
+    this.playing.set(true);
+    const p = layout.clips[this.piece];
+    this.cue(p.clip.videoId, p.clip.in + (this.playheadTime() - p.start), true);
+    this.applyLook();
+    this.timeline?.refresh();
+    cancelAnimationFrame(this.raf);
+    this.zone.runOutsideAngular(() => { this.raf = requestAnimationFrame(this.tick); });
   }
 
   pause(): void {
-    this.playing = false;
+    this.playing.set(false);
     this.rateIndex = 0;
     cancelAnimationFrame(this.raf);
     this.previewRef?.nativeElement.pause();
@@ -539,48 +865,48 @@ export class CutRoomComponent implements OnChanges, OnDestroy {
 
   /** P: Play through on or off (it applies at once, also while playing). Remembered for next time. */
   togglePlayThrough(): void {
-    this.playThrough = !this.playThrough;
-    savePlayThrough(this.playThrough);
+    this.playThrough.update(on => !on);
+    savePlayThrough(this.playThrough());
   }
 
   /**
    * Follow the video: move the playhead with it, go on to the next clip when this one reaches its
-   * out point (the next clip of its piece, or with Play through on, of the timeline), and stop at
-   * the end of the piece (or of the timeline).
+   * out point (with Play through on; its video may be another), and stop at the end of the clip
+   * (or of the project).
    */
   private readonly tick = () => {
     const video = this.previewRef?.nativeElement;
-    const p = this.layout.clips[this.piece];
-    if (!this.playing || !video || !p) return;
-    const src = video.currentTime;
-    this.zone.run(() => {
-      this.cdr.markForCheck();
-      if (src >= p.clip.out - 0.03 || video.ended) {
-        const i = nextClipIndex(this.layout, this.piece, this.playThrough);
-        const next = this.layout.clips[i];
-        if (next) {
-          this.piece = i;
-          video.currentTime = next.clip.in;
-          this.playheadTime = next.start;
-          // A clip that ran to the end of the video stopped it: start it again from the next one.
-          if (video.paused) video.play().catch(err => console.error('Cut Room preview could not go on:', err));
+    const layout = this.layout();
+    const p = layout.clips[this.piece];
+    if (!this.playing() || !video || !p) return;
+    if (!this.pendingCue) {
+      const src = video.currentTime;
+      this.zone.run(() => {
+        if (src >= p.clip.out - 0.03 || video.ended) {
+          const i = nextClipIndex(layout, this.piece, this.playThrough());
+          const next = layout.clips[i];
+          if (next) {
+            this.piece = i;
+            this.playheadTime.set(next.start);
+            this.cue(next.clip.videoId, next.clip.in, true);
+          } else {
+            this.playheadTime.set(p.end);
+            this.pause();
+          }
         } else {
-          this.playheadTime = p.end;
-          this.pause();
+          this.playheadTime.set(Math.max(p.start, Math.min(p.end, p.start + (src - p.clip.in))));
         }
-      } else {
-        this.playheadTime = Math.max(p.start, Math.min(p.end, p.start + (src - p.clip.in)));
-      }
-      this.applyLook();
-      this.timeline?.refresh();
-    });
-    if (this.playing) this.raf = requestAnimationFrame(this.tick);
+        this.applyLook();
+        this.timeline?.refresh();
+      });
+    }
+    if (this.playing()) this.raf = requestAnimationFrame(this.tick);
   };
 
   private applyLook(): void {
-    const look = previewLookAt(this.layout, this.playheadTime);
-    this.black = look.black;
-    const level = Math.max(0, this.volume) * look.gain;
+    const look = previewLookAt(this.layout(), this.playheadTime());
+    this.black.set(look.black);
+    const level = Math.max(0, this.volume()) * look.gain;
     if (this.audio) this.audio.gain.gain.value = level;
     else if (this.previewRef) this.previewRef.nativeElement.volume = Math.min(1, level);
   }
@@ -603,46 +929,18 @@ export class CutRoomComponent implements OnChanges, OnDestroy {
   }
 
   // ── Snap to words (N): trims land on the transcript's words; Scout shares the toggle ──
-  private get videoWords() {
-    return this.videoId ? this.wordSnap.wordsOf(this.videoId)() : null;
-  }
-
-  /** The video's words, when it has them. */
-  get snapWords(): WordTimes | null {
-    return readyWords(this.videoWords);
-  }
-
-  /** Why trims can't snap to words here (null: they can). */
-  get snapUnavailable(): string | null {
-    return snapUnavailableReason(this.videoWords);
-  }
-
-  get snapToWords(): boolean {
-    return this.wordSnap.enabled();
-  }
-
   toggleSnapToWords(): void {
-    if (this.snapUnavailable) return;
+    if (this.snapUnavailable()) return;
     this.wordSnap.toggle();
   }
 
   // ── Keys (Scout hands them over while the Cut Room is open) ───────────────
   onKeydown(event: KeyboardEvent): void {
-    // The right-click menu takes the keys while it is open (it closes itself on Escape).
-    if (this.menu) {
-      if (event.key === 'Escape') this.closeMenu();
-      return;
-    }
+    // An open menu or the import picker takes the keys (they close themselves on Escape).
+    if (this.menus.isOpen) return;
     const meta = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
-    if (meta && key === 'g') {
-      event.preventDefault();
-      if (event.shiftKey) this.unmerge();
-      else this.merge();
-    } else if (meta && event.key === 'Enter') {
-      event.preventDefault();
-      this.finalize();
-    } else if (meta && (key === '=' || key === '+')) {
+    if (meta && (key === '=' || key === '+')) {
       event.preventDefault();
       this.timeline?.zoomBy(1.25);
     } else if (meta && key === '-') {
@@ -653,15 +951,25 @@ export class CutRoomComponent implements OnChanges, OnDestroy {
       this.timeline?.zoomToFit();
     } else if (meta && key === 'a') {
       event.preventDefault();
-      this.selected = new Set(clipOrder(this.state));
+      this.selectAll();
     } else if (meta && key === 'e') {
+      // Also the File menu's Export… accelerator: in Electron a key the page handles never reaches the menu.
       event.preventDefault();
       void this.export();
+    } else if (meta && key === 'd') {
+      event.preventDefault();
+      this.duplicate(this.projectsFor(this.pickedIds().size ? [...this.pickedIds()][0] : this.state().openProjectId));
+    } else if (meta && (event.key === 'Backspace' || event.key === 'Delete')) {
+      event.preventDefault();
+      this.deleteProjectsOf(this.projectsFor(this.pickedIds().size ? [...this.pickedIds()][0] : this.state().openProjectId));
     } else if (meta) {
       return;
     } else if (event.code === 'Space') {
       event.preventDefault();
       this.togglePlay();
+    } else if (key === 'e') {
+      event.preventDefault();
+      this.addRows(this.selectedRows());
     } else if (key === 'p') {
       event.preventDefault();
       this.togglePlayThrough();
@@ -673,7 +981,7 @@ export class CutRoomComponent implements OnChanges, OnDestroy {
       this.pause();
     } else if (key === 'l') {
       event.preventDefault();
-      if (this.playing) {
+      if (this.playing()) {
         this.rateIndex = Math.min(L_RATES.length - 1, this.rateIndex + 1);
         const video = this.previewRef?.nativeElement;
         if (video) video.playbackRate = L_RATES[this.rateIndex];
@@ -682,23 +990,26 @@ export class CutRoomComponent implements OnChanges, OnDestroy {
       }
     } else if (key === 'j' || event.key === 'ArrowLeft') {
       event.preventDefault();
-      this.skip(-SKIP_SECONDS);
+      this.jumpTo(this.playheadTime() - SKIP_SECONDS);
     } else if (event.key === 'ArrowRight') {
       event.preventDefault();
-      this.skip(SKIP_SECONDS);
+      this.jumpTo(this.playheadTime() + SKIP_SECONDS);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      this.prevClip();
+    } else if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      this.nextClip();
+    } else if (event.key === 'Enter' && this.pickedIds().size === 1) {
+      event.preventDefault();
+      this.openProjectById([...this.pickedIds()][0]);
     } else if (event.key === 'Delete' || event.key === 'Backspace') {
       event.preventDefault();
       this.removeSelected();
     } else if (event.key === 'Escape') {
       this.clearSelection();
+      this.selectedKeys.set(new Set());
+      this.pickedIds.set(new Set());
     }
-  }
-
-  private skip(seconds: number): void {
-    const wasPlaying = this.playing;
-    if (wasPlaying) this.pause();
-    this.seekTo(this.playheadTime + seconds);
-    this.timeline?.refresh();
-    if (wasPlaying) this.play();
   }
 }

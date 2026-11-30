@@ -5,7 +5,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: #232326;
+  background: var(--surface-pane-2);
   user-select: none;
 }
 
@@ -28,28 +28,14 @@
   }
 }
 
-// The marquee: Final Cut's translucent selection rectangle, over the canvas.
+// The marquee: Final Cut's translucent selection rectangle, over the canvas (always FCP charcoal,
+// whatever the theme, so it is always white).
 .marquee {
   position: absolute;
   box-sizing: border-box;
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.55);
   pointer-events: none;
-}
-
-// Over the story's ribbon block: RULER_H down, RIBBON_H tall.
-.story-name-input {
-  position: absolute;
-  top: 26px;
-  height: 18px;
-  box-sizing: border-box;
-  padding: 0 5px;
-  font: 600 11px -apple-system, 'Segoe UI', sans-serif;
-  color: #f4f4f6;
-  background: #141416;
-  border: 1px solid #ff6b35;
-  border-radius: 3px;
-  outline: none;
 }
 
 /* Footer: scrollbar left, zoom right. */
@@ -60,14 +46,14 @@
   align-items: center;
   gap: 12px;
   padding: 0 12px;
-  background: #202022;
-  border-top: 1px solid #0d0d0e;
+  background: var(--surface-pane);
+  border-top: 1px solid var(--pane-edge);
 
   .scrollbar-track {
     position: relative;
     flex: 1 1 auto;
     height: 8px;
-    background: #303034;
+    background: var(--surface-raised);
     border-radius: 4px;
 
     .scrollbar-thumb {
@@ -75,11 +61,12 @@
       top: 0;
       height: 8px;
       min-width: 18px;
-      background: #55555c;
+      background: var(--ink-faint);
+      opacity: 0.6;
       border-radius: 4px;
       cursor: grab;
 
-      &:hover { background: #66666e; }
+      &:hover { opacity: 0.85; }
       &:active { cursor: grabbing; }
     }
   }
@@ -92,7 +79,7 @@
 
     .zoom-slider {
       width: 140px;
-      accent-color: #7f8db0;
+      accent-color: var(--accent);
       cursor: pointer;
     }
 
@@ -103,15 +90,15 @@
       height: 18px;
       min-width: 18px;
       padding: 0 4px;
-      font: 600 10px -apple-system, 'Segoe UI', sans-serif;
-      color: #b0b0b6;
-      background: #2c2c30;
-      border: 1px solid #3a3a40;
+      font: 600 10px var(--font-ui);
+      color: var(--ink-dim);
+      background: var(--surface-raised);
+      border: 1px solid var(--hairline-strong);
       border-radius: 4px;
       cursor: pointer;
 
-      &:hover { background: #37373d; color: #e8e8ea; }
-      &:focus-visible { outline: 2px solid #ff6b35; outline-offset: 1px; }
+      &:hover { background: var(--surface-hover); color: var(--ink); }
+      &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     }
   }
 }
@@ -122,17 +109,18 @@
   z-index: 1000;
   transform: translate(-50%, calc(-100% - 14px));
   padding: 4px 8px;
-  font: 11px ui-monospace, 'SF Mono', Menlo, monospace;
+  font: 11px var(--font-mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  color: #fff;
-  background: #0f0f0f;
-  border: 1px solid #3a3a40;
+  color: var(--ink);
+  background: var(--surface-menu);
+  border: 1px solid var(--hairline-strong);
+  box-shadow: var(--shadow-menu);
   border-radius: 5px;
   pointer-events: none;
 
   &.note {
-    font-family: -apple-system, 'Segoe UI', sans-serif;
-    color: #c8c8ce;
+    font-family: var(--font-ui);
+    color: var(--ink-dim);
   }
 }

@@ -155,7 +155,8 @@
           [poppedOut]="sidebarPoppedOut()"
           (popOut)="popOutSidebar()"
           (popIn)="popInSidebar()"
-          [keptRanges]="keptRanges()"
+          [keptIds]="keptIds()"
+          [projectCount]="cutRoomState().projects.length"
           [cutRoomReady]="cutRoomReady()"
           (keepToggle)="onKeepToggle($event)"
           (openCutRoom)="openCutRoom()">
@@ -325,6 +326,7 @@
           [duration]="editorState().duration"
           [highlights]="cutRoomHighlights()"
           [colorOf]="cutRoomColorOf"
+          [categoryColor]="cutRoomCategoryColor"
           [waveform]="waveform()"
           [volume]="editorState().volume"
           [muteSections]="muteSections()"

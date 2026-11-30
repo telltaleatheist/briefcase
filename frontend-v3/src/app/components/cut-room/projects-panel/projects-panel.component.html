@@ -1,0 +1,69 @@
+<div class="head">
+  <h4>Projects</h4>
+  <button type="button" class="head-btn" [disabled]="!ready()" (click)="newProject.emit()"
+          title="New Project: a blank project, opened in the timeline">
+    <ui-icon name="plus" [size]="13" />New Project
+  </button>
+</div>
+
+<div class="list" role="listbox" aria-label="Projects" aria-multiselectable="true">
+  @for (row of rows(); track row.id) {
+    <div class="row" role="option"
+         [class.open]="row.open"
+         [class.picked]="row.picked"
+         [attr.aria-selected]="row.open || row.picked"
+         [title]="row.name"
+         (click)="onRowClick(row, $event)"
+         (dblclick)="startRename.emit(row.id)"
+         (contextmenu)="onRowMenu(row, $event)">
+      <span class="pico" aria-hidden="true">
+        @if (row.strip.length) {
+          <span class="strip">
+            @for (color of row.strip; track $index) {
+              <i [style.background]="color"></i>
+            }
+          </span>
+        } @else {
+          <ui-icon name="film" [size]="14" />
+        }
+      </span>
+      <div class="text">
+        @if (renamingId() === row.id) {
+          <input #nameInput class="name-input" type="text" aria-label="Project name"
+                 [value]="row.name"
+                 (click)="$event.stopPropagation()"
+                 (dblclick)="$event.stopPropagation()"
+                 (keydown)="onNameKeydown(row, $event)"
+                 (blur)="onNameBlur(row, $event)" />
+        } @else {
+          <div class="name">{{ row.name }}</div>
+        }
+        <div class="meta tc">
+          @if (row.clipCount) {
+            {{ row.clipCount }} clip{{ row.clipCount === 1 ? '' : 's' }} · {{ formatHms(row.length) }}
+          } @else {
+            Empty
+          }
+        </div>
+      </div>
+      @if (row.exportState; as st) {
+        <span class="st" [class]="st" [title]="stateTitle[st]">{{ stateLabel[st] }}</span>
+      } @else {
+        <span></span>
+      }
+    </div>
+  } @empty {
+    <p class="empty">No projects yet. New Project starts a blank one; + on a highlight starts one too.</p>
+  }
+</div>
+
+@if (pickedCount(); as n) {
+  <div class="foot">
+    <span>{{ n }} picked</span>
+    <button type="button" class="link" (click)="clearPicked.emit()" title="Pick none">Clear</button>
+    <button type="button" class="primary" [disabled]="!ready()" (click)="exportPicked.emit()"
+            [title]="'Export the ' + n + ' picked projects, one file each (⌘E)'">
+      <ui-icon name="export" [size]="13" />Export {{ n }}
+    </button>
+  </div>
+}

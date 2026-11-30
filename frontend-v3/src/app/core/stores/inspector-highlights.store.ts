@@ -4,7 +4,7 @@ import { firstValueFrom } from 'rxjs';
 import { getApiBase } from '../runtime-url';
 import { classifyItemKind } from '../item-kind';
 import { HighlightRow, HighlightSummary, summarizeHighlights } from '../highlight-categories';
-import { keptSpans, parseCutRoomState } from '../../components/cut-room/cut-room-model';
+import { keptSectionIds, parseCutRoomState } from '../../components/cut-room/cut-room-model';
 import { InspectorStore } from './inspector.store';
 
 export type HighlightsView =
@@ -59,7 +59,7 @@ export class InspectorHighlightsStore {
         firstValueFrom(this.http.get<{ success: boolean; state?: unknown; error?: string }>(`${base}/cut-room`)),
       ]);
       if (!room.success) throw new Error(room.error || "Couldn't read the Cut Room");
-      const kept = new Set(keptSpans(parseCutRoomState(room.state)).map(s => s.id)).size;
+      const kept = keptSectionIds(parseCutRoomState(room.state), videoId).size;
       return { state: 'ready', summary: summarizeHighlights(sections.sections ?? []), kept };
     } catch (error) {
       const message = (error as { error?: { error?: string }; message?: string })?.error?.error

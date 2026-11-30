@@ -1648,7 +1648,7 @@ export class QueueService implements OnDestroy {
       });
     }
 
-    // A Cut Room story (one joined file), carried as is like export-clip.
+    // A Cut Room project (one joined file), carried as is like export-clip.
     const exportStoryTask = tasks.find(t => t.type === 'export-story');
     if (exportStoryTask) {
       backendTasks.push({

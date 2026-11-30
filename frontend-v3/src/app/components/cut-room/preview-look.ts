@@ -1,5 +1,5 @@
-// How the Cut Room's preview looks and sounds at a point of the timeline: the joins inside a story
-// as an overlay over the one video element. Pure. Not frame-exact: a fade to black is the overlay
+// How the Cut Room's preview looks and sounds at a point of the open project: the joins between
+// its clips as an overlay over the one video element. Pure. Not frame-exact: a fade to black is the overlay
 // going black and the sound fading; a crossfade, which needs both clips on screen at once, is
 // shown as a short dip instead.
 
@@ -21,7 +21,7 @@ export function previewLookAt(layout: TimelineLayout, t: number): PreviewLook {
   const p = layout.clips[i < 0 ? layout.clips.length - 1 : i];
   if (!p) return { black: 0, gain: 1 };
   const next = layout.clips[(i < 0 ? layout.clips.length - 1 : i) + 1];
-  const intoNext = next && next.pieceIndex === p.pieceIndex ? next.joinBefore : null;
+  const intoNext = next?.joinBefore ?? null;
   const local = t - p.start;
   const remaining = p.end - t;
 

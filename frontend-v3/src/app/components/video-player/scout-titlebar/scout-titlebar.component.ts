@@ -18,7 +18,7 @@ import { UiIconComponent } from '../../../ui';
     </button>
     <div class="tabs"><ng-content /></div>
     <button type="button" class="tb" [disabled]="!cutRoomReady()" (click)="cutRoom.emit()"
-            title="Open the Cut Room: arrange, trim and join the kept highlights, then export them">
+            title="Open the Cut Room: put highlights into projects, trim and join them, then export each project as one file">
       <ui-icon name="cut" [size]="14" />Cut Room
     </button>
     @if (!sidebarPoppedOut()) {

@@ -65,14 +65,13 @@ import { PipelinePresetsService } from '../../core/stores/pipeline-presets.servi
 import { splitAiModelValue } from '../../models/ai-model-value';
 import { leafChapters, storyStarts } from './analysis-panel/chapter-outline';
 import { inSidePanelOrder } from './analysis-panel/side-panel-order';
-import { CutRoomComponent } from '../cut-room/cut-room.component';
+import { CutRoomComponent, CutRoomEdit } from '../cut-room/cut-room.component';
 import { FCP_AUDIO_GREEN } from '../fcp-look/fcp-look';
 import { VideoWaveform } from '../fcp-look/video-waveform';
 import { CutRoomService } from '../cut-room/cut-room.service';
 import { WordSnapService, readyWords, snapUnavailableReason } from '../word-snap/word-snap.service';
 import { SNAP_KEY, SnapSide, snapActive, snapEdge } from '../word-snap/word-snap';
-import { CutRoomEdit } from '../cut-room/timeline/cut-timeline.component';
-import { CutRoomState, appendClip, clipFromSection, isKept, keptSpans, returnToBin, syncWithSections, withExportsOf } from '../cut-room/cut-room-model';
+import { CutRoomState, addHighlights, keptSectionIds, keptSpans, removeHighlightEverywhere, withExportsOf } from '../cut-room/cut-room-model';
 
 // Tool types for editor
 export enum EditorTool {
@@ -817,7 +816,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   // ---- Cut Room --------------------------------------------------------------
   /** The Cut Room view is open over Scout (Scout stays as it was underneath). */
   cutRoomOpen = signal(false);
-  /** The open video's Cut Room: its timeline and its finished files. */
+  /** The open video's Cut Room: its projects, and the other videos it imports highlights from. */
   // ── Snap to words (N): edges dragged on the timeline land on the transcript's words ──
   /** The open video's words, as far as they are known. */
   videoWords = computed(() => {
@@ -865,16 +864,24 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
 
   cutRoomState = computed(() => this.cutRooms.stateOf(this.videoId()));
   cutRoomReady = computed(() => this.cutRooms.isLoaded(this.videoId()));
-  /** The kept rows (on the Cut Room timeline or in a file) and their trimmed ranges, for the side panel's ticks and rows. */
-  keptRanges = computed(() => new Map(keptSpans(this.cutRoomState()).map(k => [k.id, k] as const)));
-  /** The kept clips' trimmed ranges (timeline and files), for the orange outlines on Scout's timeline. */
-  keptOutlineSpans = computed(() => keptSpans(this.cutRoomState()));
-  /** The Cut Room's bin: the highlights as the side panel lists them (its filters, its order). */
+  /** Kept: this video's highlights used in any project of its Cut Room (the side panel's ticks). */
+  keptIds = computed(() => {
+    const videoId = this.videoId();
+    return videoId ? keptSectionIds(this.cutRoomState(), videoId) : new Set<string>();
+  });
+  /** The kept clips' ranges as trimmed in their projects, for the orange outlines on Scout's timeline. */
+  keptOutlineSpans = computed(() => {
+    const videoId = this.videoId();
+    return videoId ? keptSpans(this.cutRoomState(), videoId) : [];
+  });
+  /** The Cut Room's Highlights: this video's, as the side panel lists them (its filters, its order). */
   cutRoomHighlights = computed(() => inSidePanelOrder(this.filteredSections()));
   /** A clip's colour: its row's, as Scout draws it, or its category's once the row is gone. */
   private sectionColors = computed(() => new Map(this.sections().map(s => [s.id, s.color] as const)));
-  readonly cutRoomColorOf = (clipId: string, category: string): string =>
-    this.sectionColors().get(clipId) ?? this.getCategoryColor(category);
+  readonly cutRoomColorOf = (sectionId: string, category: string): string =>
+    this.sectionColors().get(sectionId) ?? this.getCategoryColor(category);
+  /** A category's colour as Scout draws it, for highlights of other videos in the Cut Room. */
+  readonly cutRoomCategoryColor = (category: string): string => this.getCategoryColor(category);
 
   /**
    * Apply a Cut Room edit to the open video. With a label it is one undoable step (from `before`,
@@ -898,16 +905,22 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * A side-panel tick: send the row to the end of the Cut Room timeline. Unticking takes it back
-   * from wherever it is (the timeline, or a file), into the Cut Room's Highlights list.
+   * A side-panel tick: add the row to the end of the open Cut Room project (a new "Untitled
+   * Project" when none is open). Unticking takes it out of every project it is in. Both undo.
    */
   onKeepToggle(section: TimelineSection): void {
+    const videoId = this.videoId();
+    if (!videoId) return;
     const state = this.cutRoomState();
-    const kept = isKept(state, section.id);
+    const kept = this.keptIds().has(section.id);
+    const duration = this.editorState().duration;
     const next = kept
-      ? returnToBin(state, [section.id])
-      : appendClip(state, clipFromSection(section, this.editorState().duration));
-    this.onCutRoomEdit({ next, label: kept ? 'Untick for the Cut Room' : 'Send to the Cut Room' });
+      ? removeHighlightEverywhere(state, videoId, section.id)
+      : addHighlights(state, [{
+          id: section.id, videoId, startTime: section.startTime, endTime: section.endTime,
+          description: section.description, category: section.category,
+        }], () => duration);
+    this.onCutRoomEdit({ next, label: kept ? 'Untick for the Cut Room' : 'Keep for the Cut Room' });
   }
 
   /** Open the Cut Room over Scout, which pauses and stays exactly where it is. */
@@ -1109,22 +1122,6 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
       const videoId = this.videoId();
       if (videoId) untracked(() => void this.cutRooms.load(videoId));
     });
-
-    // A Cut Room that couldn't be read or saved says so (the tick stays locked until it is read).
-    effect(() => {
-      const error = this.cutRooms.saveError();
-      if (error) untracked(() => this.showEditorError(error, null));
-    });
-
-    // Keep the Cut Room's copies of its rows current (renamed, re-filed, edges dragged here).
-    effect(() => {
-      const videoId = this.videoId();
-      const state = this.cutRoomState();
-      const sections = this.sections();
-      if (!videoId || !this.cutRooms.isLoaded(videoId)) return;
-      const synced = syncWithSections(state, sections);
-      if (synced !== state) untracked(() => this.cutRooms.set(videoId, synced));
-    }, { allowSignalWrites: true });
 
     // The popped-out sidebar's window is titled after the open video.
     effect(() => {

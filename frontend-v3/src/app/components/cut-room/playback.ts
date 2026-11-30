@@ -1,6 +1,6 @@
-// What the Cut Room's preview plays: from the playhead, clip after clip, to the end of the piece
-// under it (a loose clip, or a merged group with its joins), or with Play through on, on into the
-// next piece and to the end of the timeline. Pure, apart from remembering the toggle.
+// What the Cut Room's preview plays: from the playhead to the end of the clip under it, or with
+// Play through on, on through the joins, clip after clip, to the end of the open project. (Each
+// clip is its own piece of the layout.) Pure, apart from remembering the toggle.
 
 import { TimelineLayout } from './cut-room-model';
 
@@ -15,9 +15,9 @@ export function clipIndexAt(layout: TimelineLayout, t: number): number {
 }
 
 /**
- * Where playback goes when clip `i` reaches its out point: the next clip of the same piece (the
- * join between them plays), or with Play through on, the next clip of the timeline whatever piece
- * it is in (a plain cut between pieces). -1: stop there.
+ * Where playback goes when clip `i` reaches its out point: with Play through on, the next clip of
+ * the project (the join between them plays); otherwise the next clip of the same piece, which in a
+ * project is none. -1: stop there.
  */
 export function nextClipIndex(layout: TimelineLayout, i: number, playThrough: boolean): number {
   const here = layout.clips[i];
@@ -28,7 +28,7 @@ export function nextClipIndex(layout: TimelineLayout, i: number, playThrough: bo
 
 /**
  * Where Play starts (timeline seconds): at the playhead, unless it is at the end of what would
- * play (the piece under it, or with Play through on, the timeline), then from the start of that.
+ * play (the clip under it, or with Play through on, the project), then from the start of that.
  */
 export function playStartTime(layout: TimelineLayout, t: number, playThrough: boolean): number {
   if (playThrough) return t >= layout.duration - AT_END_SECONDS ? 0 : t;

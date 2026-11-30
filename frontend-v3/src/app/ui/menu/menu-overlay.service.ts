@@ -56,6 +56,11 @@ export class MenuOverlayService {
     );
   }
 
+  /** A menu is showing (its keys are its own). */
+  get isOpen(): boolean {
+    return this.ref !== null;
+  }
+
   close(): void {
     this.subs.unsubscribe();
     const ref = this.ref;

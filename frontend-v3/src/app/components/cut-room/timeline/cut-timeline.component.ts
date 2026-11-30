@@ -1,37 +1,35 @@
 import {
-  AfterViewInit, ChangeDetectorRef, Component, ElementRef, EventEmitter, Input, NgZone, OnChanges, OnDestroy, Output, ViewChild, inject,
+  AfterViewInit, ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, NgZone, OnChanges, OnDestroy, ViewChild, inject, input, output,
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import { formatHms, formatHmsHundredths } from '../../../core/format';
 import {
-  CutRoomState, EMPTY_CUT_ROOM, JOIN_LABEL, PlacedClip, TimelineLayout, layoutTimeline, moveClip, nextJoin,
-  pieceFileLinks, removeClips, renameStory, setJoin, trimClip,
+  CutProject, JOIN_LABEL, PlacedClip, ProjectClip, TimelineLayout, layoutProject, moveClip, nextJoin, removeClips, setJoins, trimClip,
 } from '../cut-room-model';
 import { TimelineRenderer } from './timeline-renderer';
-import { SceneRibbon, TimelineScene } from './timeline-scene';
+import { TimelineScene } from './timeline-scene';
 import { VideoWaveform } from '../../fcp-look/video-waveform';
-import { RULER_H, RIBBON_H, LANE_PAD_TOP, CLIP_TRACK_H, EDGE_GRAB_PX, JOIN_W, JOIN_H, ZOOM_MAX } from './timeline-metrics';
+import { RULER_H, LANE_PAD_TOP, CLIP_TRACK_H, EDGE_GRAB_PX, JOIN_W, JOIN_H, ZOOM_MAX } from './timeline-metrics';
 import { CLIP_INSET_Y, CLIP_LABEL_H } from '../../fcp-look/fcp-look';
 import { isMultiPick } from './editor-math';
 import { WORD_TEXT_MIN_PX_PER_SEC, WORD_TICKS_MIN_PX_PER_SEC, WordTimes, snapActive, snapEdge, wordsInView } from '../../word-snap/word-snap';
 import { MarqueeBox, MarqueeDrag, MarqueeView, clipsInMarquee, marqueeAutoScroll, marqueeBox } from './marquee';
 
-/** An edit from the timeline. `label` null: live (a trim in progress), not an undo step yet. */
-export interface CutRoomEdit {
-  next: CutRoomState;
+/** An edit of the open project from the timeline. `label` null: live (a trim in progress), not an undo step yet. */
+export interface ProjectEdit {
+  next: CutProject;
   label: string | null;
-  /** The state the step undoes to, when it is not the current one (the end of a trim). */
-  before?: CutRoomState;
+  /** The project the step undoes to, when it is not the current one (the end of a trim). */
+  before?: CutProject;
 }
 
 /** How far (CSS px) a press moves before it is a drag rather than a click. */
 const DRAG_THRESHOLD_PX = 4;
-/** A clip dragged this far above or below the timeline goes back to the bin. */
+/** A clip dragged this far above or below the timeline comes out of the project. */
 const REMOVE_MARGIN_PX = 36;
 
 type Gesture =
   | { kind: 'scrub' }
-  | { kind: 'trim'; id: string; side: 'in' | 'out'; x0: number; t0: number; before: CutRoomState }
+  | { kind: 'trim'; id: string; side: 'in' | 'out'; x0: number; t0: number; before: CutProject }
   | { kind: 'press'; id: string; x0: number; y0: number; time: number; additive: boolean; range: boolean }
   | { kind: 'move'; id: string; gap: number; remove: boolean }
   /**
@@ -43,17 +41,18 @@ type Gesture =
   | { kind: 'scrollbar'; grabDx: number };
 
 /**
- * The Cut Room's timeline: a canvas in the style of ContentStudio's editor (ruler, ribbon, one clip
- * lane, playhead), its zoom, scroll and scrollbar ported from that editor's shell, and the Cut
- * Room's gestures: drag a clip's side to trim it, drag a clip along to reorder it (or off the
- * timeline to send it back to the bin), click a join to change it, double-click a merged group's
- * name to rename it, drag across empty space to select the clips a marquee touches. The ribbon names each merged group, and each piece back from a file being
- * edited ("Editing File 3").
+ * The Cut Room's timeline: the open project's clips end to end, on a canvas in the style of
+ * ContentStudio's editor (ruler, one clip lane, playhead), its zoom, scroll and scrollbar ported
+ * from that editor's shell, and the Cut Room's gestures: drag a clip's side to trim it, drag a
+ * clip along to reorder it (or off the timeline to take it out of the project), click a join to
+ * change it, drag across empty space to select the clips a marquee touches. A project's clips can
+ * come from several videos: each is drawn with its own video's waveform, and trims snap to its own
+ * video's words and stop at that video's end.
  */
 @Component({
   selector: 'app-cut-timeline',
   standalone: true,
-  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './cut-timeline.component.html',
   styleUrls: ['./cut-timeline.component.scss'],
 })
@@ -61,51 +60,47 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
   private zone = inject(NgZone);
   private cdr = inject(ChangeDetectorRef);
 
-  @Input() state: CutRoomState = EMPTY_CUT_ROOM;
-  /** The source video's length: trims stop there. */
-  @Input() duration = 0;
-  @Input() waveform: VideoWaveform | null = null;
-  /** A clip's category colour. */
-  @Input() colorOf: (clipId: string, category: string) => string = () => '#6c757d';
-  @Input() selectedIds: ReadonlySet<string> = new Set();
+  /** The open project (null: none open). */
+  readonly project = input<CutProject | null>(null);
+  /** A video's length (seconds): trims stop there. */
+  readonly durationOf = input<(videoId: string) => number>(() => 0);
+  /** A video's waveform (null: none yet). */
+  readonly waveformOf = input<(videoId: string) => VideoWaveform | null>(() => null);
+  /** A video's words with their times (null: none), and whether trims snap to them (N; ⌥ inverts). */
+  readonly wordsOf = input<(videoId: string) => WordTimes | null>(() => null);
+  readonly snapToWords = input(false);
+  /** A clip's colour. */
+  readonly colorOf = input<(clip: ProjectClip) => string>(() => '#6c757d');
+  readonly selectedIds = input<ReadonlySet<string>>(new Set());
   /** Timeline seconds. */
-  @Input() playheadTime = 0;
-  @Input() playing = false;
-  /** A drag from the bin is over the timeline: where it would land, in timeline seconds. */
-  @Input() externalDropAt: number | null = null;
-  /** The video's words with their times (null: none), and whether trims snap to them (N; ⌥ inverts). */
-  @Input() words: WordTimes | null = null;
-  @Input() snapToWords = false;
+  readonly playheadTime = input(0);
+  readonly playing = input(false);
+  /** A highlight being dragged over the timeline: where it would land, in timeline seconds. */
+  readonly externalDropAt = input<number | null>(null);
+  /** What the lane says with nothing in it. */
+  readonly emptyText = input('');
 
-  @Output() edit = new EventEmitter<CutRoomEdit>();
-  @Output() seek = new EventEmitter<number>();
+  readonly edit = output<ProjectEdit>();
+  readonly seek = output<number>();
   /** A clip was clicked (not dragged), at timeline time `time`. */
-  @Output() clipClick = new EventEmitter<{ id: string; time: number; additive: boolean; range: boolean }>();
-  /** A ribbon block was clicked: the piece at this index of the play order. */
-  @Output() pieceClick = new EventEmitter<number>();
-  /**
-   * Right-click on the timeline: on a clip (`id`), on a ribbon block (`pieceIndex`), or on
-   * neither. The room opens its menu at the pointer.
-   */
-  @Output() contextMenu = new EventEmitter<{ id: string | null; pieceIndex: number | null; x: number; y: number }>();
-  @Output() emptyClick = new EventEmitter<void>();
+  readonly clipClick = output<{ id: string; time: number; additive: boolean; range: boolean }>();
+  /** Right-click on the timeline: on a clip (`id`) or not. The room opens its menu at the pointer. */
+  readonly contextMenu = output<{ id: string | null; x: number; y: number }>();
+  readonly emptyClick = output<void>();
   /** A marquee changed what is selected: the whole selection now, in play order. */
-  @Output() marqueeSelect = new EventEmitter<string[]>();
+  readonly marqueeSelect = output<string[]>();
 
   @ViewChild('canvas') private canvasRef?: ElementRef<HTMLCanvasElement>;
-  @ViewChild('nameInput') private nameInputRef?: ElementRef<HTMLInputElement>;
 
   pxPerSec = 2;
   scrollOffset = 0;
-  private fitted = false;
+  /** The project last zoomed to fit (a newly opened one is fitted once). */
+  private fittedId: string | null = null;
 
-  private layout: TimelineLayout = layoutTimeline(EMPTY_CUT_ROOM);
-  /** The ribbon's blocks, rebuilt with the layout. */
-  private ribbon: Array<Omit<SceneRibbon, 'focused'>> = [];
-  private readonly renderer = new TimelineRenderer(() => this.waveform);
-  /** The waveform this timeline is drawn with, and the stop for its redraws. */
-  private watched: VideoWaveform | null = null;
-  private unwatch: (() => void) | null = null;
+  private layout: TimelineLayout = layoutProject(null);
+  private readonly renderer = new TimelineRenderer(videoId => this.waveformOf()(videoId));
+  /** The waveforms being drawn, each with the stop for its redraws. */
+  private readonly watched = new Map<VideoWaveform, () => void>();
   private renderScheduled = false;
   private resizeObserver?: ResizeObserver;
   private gesture: Gesture | null = null;
@@ -113,12 +108,10 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
   /** The trimmed edge that has snapped to a word, for the snap line. */
   private snappedEdge: { clipId: string; side: 'in' | 'out' } | null = null;
 
-  /** The readout beside the pointer: a trim's new in/out and how far past the box it reaches. */
+  /** The readout beside the pointer: a trim's new in/out and how far past the highlight it reaches. */
   readout: { text: string; x: number; y: number } | null = null;
-  /** A drag's note when the clip would go back to the bin. */
+  /** A drag's note when the clip would come out of the project. */
   dragNote: { text: string; x: number; y: number } | null = null;
-  /** The story being renamed, and where its name input sits (CSS px in the canvas). */
-  renaming: { id: string; name: string; left: number; width: number } | null = null;
   /** The marquee being dragged, drawn over the canvas (CSS px in the canvas). */
   marquee: MarqueeBox | null = null;
   /** The frame loop scrolling the view while a marquee is held past a side. */
@@ -140,33 +133,45 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
   }
 
   ngOnChanges(): void {
-    this.layout = layoutTimeline(this.state);
-    this.ribbon = this.buildRibbon();
-    this.watchWaveform();
+    this.layout = layoutProject(this.project());
+    this.watchWaveforms();
     this.fitIfReady();
-    if (this.playing) this.followPlayhead();
+    if (this.playing()) this.followPlayhead();
     this.requestRender();
   }
 
   ngOnDestroy(): void {
-    this.unwatch?.();
+    for (const stop of this.watched.values()) stop();
+    this.watched.clear();
     this.resizeObserver?.disconnect();
     this.detachWindow();
     cancelAnimationFrame(this.autoScrollRaf);
   }
 
-  /** Redraw as the waveform arrives (and as deep zoom's detail does). */
-  private watchWaveform(): void {
-    if (this.waveform === this.watched) return;
-    this.unwatch?.();
-    this.watched = this.waveform;
-    this.unwatch = this.waveform?.onChange(() => this.requestRender()) ?? null;
+  /** Redraw as each clip's waveform arrives (and as deep zoom's detail does). */
+  private watchWaveforms(): void {
+    const waveOf = this.waveformOf();
+    const now = new Set<VideoWaveform>();
+    for (const c of this.project()?.clips ?? []) {
+      const w = waveOf(c.videoId);
+      if (w) now.add(w);
+    }
+    for (const [w, stop] of this.watched) {
+      if (!now.has(w)) {
+        stop();
+        this.watched.delete(w);
+      }
+    }
+    for (const w of now) {
+      if (!this.watched.has(w)) this.watched.set(w, w.onChange(() => this.requestRender()));
+    }
   }
 
-  /** Zoom to fit the first time there is something to fit. */
+  /** Zoom to fit each project the first time it is shown with something in it. */
   private fitIfReady(): void {
-    if (this.fitted || !this.canvasRef || this.layout.duration <= 0) return;
-    this.fitted = true;
+    const id = this.project()?.id ?? null;
+    if (!id || this.fittedId === id || !this.canvasRef || this.layout.duration <= 0) return;
+    this.fittedId = id;
     this.zoomToFit();
   }
 
@@ -185,7 +190,7 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     return this.scrollOffset + x / this.pxPerSec;
   }
   private get laneTop(): number {
-    return RULER_H + RIBBON_H + LANE_PAD_TOP;
+    return RULER_H + LANE_PAD_TOP;
   }
   private get laneHeight(): number {
     const h = this.canvasRef?.nativeElement.clientHeight ?? 0;
@@ -235,43 +240,26 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     this.renderer.draw(c, this.buildScene());
   }
 
-  /**
-   * A block per merged group (its name) and per piece back from a file being edited: "Editing
-   * File 3" for the piece finalizing will update it with, "From File 3" for one split off it.
-   */
-  private buildRibbon(): Array<Omit<SceneRibbon, 'focused'>> {
-    const links = pieceFileLinks(this.state);
-    const numberOf = (fileId: string) => this.state.files.findIndex(f => f.id === fileId) + 1;
-    const out: Array<Omit<SceneRibbon, 'focused'>> = [];
-    this.layout.pieces.forEach((p, index) => {
-      const link = links[index];
-      const storyId = p.piece.kind === 'story' ? p.piece.id : null;
-      if (!storyId && !link) return;
-      const tag = link ? `${link.updates ? 'Editing' : 'From'} File ${numberOf(link.fileId)}` : '';
-      const label = storyId ? (tag ? `${tag} · ${p.piece.name}` : p.piece.name) : tag;
-      out.push({ index, storyId, label, start: p.start, end: p.end, editing: !!link });
-    });
-    return out;
-  }
-
   /** The snapped edge's place on the timeline: the clip's start for an in point, its end for an out point. */
   private snapLineTime(): number | null {
     const e = this.snappedEdge;
     if (!e) return null;
-    const p = this.layout.clips.find(c => c.clip.sectionId === e.clipId);
+    const p = this.layout.clips.find(c => c.clip.id === e.clipId);
     return p ? (e.side === 'in' ? p.start : p.end) : null;
   }
 
-  /** Zoomed in far enough: the words each clip in view plays, at their places on the timeline. */
+  /** Zoomed in far enough: the words each clip in view plays (from its own video), at their places on the timeline. */
   private wordMarks(): Array<{ t: number; text: string | null }> {
-    const words = this.words;
-    if (!words || this.pxPerSec < WORD_TICKS_MIN_PX_PER_SEC) return [];
+    if (this.pxPerSec < WORD_TICKS_MIN_PX_PER_SEC) return [];
+    const wordsOf = this.wordsOf();
     const showText = this.pxPerSec >= WORD_TEXT_MIN_PX_PER_SEC;
     const from = this.scrollOffset;
     const to = from + this.viewportSec;
     const marks: Array<{ t: number; text: string | null }> = [];
     for (const p of this.layout.clips) {
       if (p.end < from || p.start > to) continue;
+      const words = wordsOf(p.clip.videoId);
+      if (!words) continue;
       const [first, last] = wordsInView(words, p.clip.in, p.clip.out);
       for (let i = first; i < last; i++) {
         if (words.starts[i] < p.clip.in) continue;
@@ -284,10 +272,12 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
   private buildScene(): TimelineScene {
     const g = this.gesture;
     const lifted = g?.kind === 'move' ? g.id : null;
-    const focusedPiece = this.layout.pieces.findIndex(f => this.playheadTime >= f.start && this.playheadTime < f.end);
+    const colorOf = this.colorOf();
+    const selected = this.selectedIds();
     return {
-      clips: this.layout.clips.map((p, i) => ({
-        id: p.clip.sectionId,
+      clips: this.layout.clips.map(p => ({
+        id: p.clip.id,
+        videoId: p.clip.videoId,
         start: p.start,
         end: p.end,
         in: p.clip.in,
@@ -295,22 +285,19 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
         boxStart: p.clip.boxStart,
         boxEnd: p.clip.boxEnd,
         label: p.clip.text,
-        color: this.colorOf(p.clip.sectionId, p.clip.category),
-        storyId: p.storyId,
+        color: colorOf(p.clip),
         joinBefore: p.joinBefore,
-        startsPiece: i === 0 || this.layout.clips[i - 1].pieceIndex !== p.pieceIndex,
-        selected: this.selectedIds.has(p.clip.sectionId),
-        lifted: p.clip.sectionId === lifted,
+        selected: selected.has(p.clip.id),
+        lifted: p.clip.id === lifted,
       })),
-      ribbon: this.ribbon.map(r => ({ ...r, focused: r.index === focusedPiece })),
       scrollOffset: this.scrollOffset,
       pxPerSec: this.pxPerSec,
-      playheadTime: this.playheadTime,
+      playheadTime: this.playheadTime(),
       laneTop: this.laneTop,
       laneHeight: this.laneHeight,
-      dropAt: g?.kind === 'move' && !g.remove ? this.seamTime(g.gap, g.id) : this.externalDropAt,
+      emptyText: this.emptyText(),
+      dropAt: g?.kind === 'move' && !g.remove ? this.seamTime(g.gap, g.id) : this.externalDropAt(),
       activeEdge: g?.kind === 'trim' ? { clipId: g.id, side: g.side } : this.hoverEdge,
-      renamingStoryId: this.renaming?.id ?? null,
       snapAt: this.snapLineTime(),
       wordMarks: this.wordMarks(),
     };
@@ -329,7 +316,7 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
 
   /** ⌘+ / ⌘-: zoom about the playhead. */
   zoomBy(factor: number): void {
-    this.setZoom(this.pxPerSec * factor, this.playheadTime, this.timeToX(this.playheadTime));
+    this.setZoom(this.pxPerSec * factor, this.playheadTime(), this.timeToX(this.playheadTime()));
   }
 
   /**
@@ -348,14 +335,13 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     // Slider zooms about the playhead (keeps it fixed on screen).
     const lo = this.minZoom, hi = ZOOM_MAX;
     const pps = hi > lo ? lo * Math.pow(hi / lo, Number(value) / 1000) : hi;
-    this.setZoom(pps, this.playheadTime, this.timeToX(this.playheadTime));
+    this.setZoom(pps, this.playheadTime(), this.timeToX(this.playheadTime()));
   }
 
   private setZoom(newPps: number, anchorTime: number, anchorCssX: number): void {
     this.pxPerSec = this.clampZoom(newPps);
     // Keep anchorTime under anchorCssX: scrollOffset = anchorTime - anchorCssX/pxPerSec.
     this.scrollOffset = this.clampScroll(anchorTime - anchorCssX / this.pxPerSec);
-    this.closeRename();
     this.viewMoved();
   }
 
@@ -373,8 +359,7 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
       // Horizontal wheel pans; on a single lane the vertical wheel pans too.
       const delta = ev.deltaX || ev.deltaY;
       this.scrollOffset = this.clampScroll(this.scrollOffset + delta / this.pxPerSec);
-      this.closeRename();
-      this.viewMoved();
+        this.viewMoved();
     }
   }
 
@@ -420,9 +405,9 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
 
   /** Keep the playhead in view while playing: page on when it nears the right edge. */
   private followPlayhead(): void {
-    const x = this.timeToX(this.playheadTime);
+    const x = this.timeToX(this.playheadTime());
     if (x > this.viewportWidth * 0.92 || x < 0) {
-      this.scrollOffset = this.clampScroll(this.playheadTime - this.viewportSec * 0.1);
+      this.scrollOffset = this.clampScroll(this.playheadTime() - this.viewportSec * 0.1);
     }
   }
 
@@ -464,31 +449,25 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     return y >= this.laneTop + CLIP_INSET_Y && y <= this.laneTop + this.laneHeight - CLIP_INSET_Y;
   }
 
-  private ribbonAt(x: number, y: number): Omit<SceneRibbon, 'focused'> | null {
-    if (y < RULER_H || y >= RULER_H + RIBBON_H) return null;
-    const t = this.xToTime(x);
-    return this.ribbon.find(r => t >= r.start && t < r.end) ?? null;
-  }
-
   /**
    * Where a clip dropped at x lands: the gap in the play order (without `excludeId`, the clip
    * being moved), the nearer side of the clip under the pointer.
    */
   gapAtX(x: number, excludeId?: string): number {
     const t = this.xToTime(x);
-    const placed = this.layout.clips.filter(p => p.clip.sectionId !== excludeId);
+    const placed = this.layout.clips.filter(p => p.clip.id !== excludeId);
     const i = placed.findIndex(p => t < (p.start + p.end) / 2);
     return i < 0 ? placed.length : i;
   }
 
   /** The seam a gap is drawn at (timeline seconds, in the layout as it is now). */
   private seamTime(gap: number, excludeId?: string): number {
-    const placed = this.layout.clips.filter(p => p.clip.sectionId !== excludeId);
+    const placed = this.layout.clips.filter(p => p.clip.id !== excludeId);
     if (!placed.length) return 0;
     return gap < placed.length ? placed[gap].start : placed[placed.length - 1].end;
   }
 
-  /** For a drag from the bin: the gap under a pointer, or null when it isn't over the timeline. */
+  /** For a highlight dragged from the list: the gap under a pointer, or null when it isn't over the timeline. */
   dropTargetAt(clientX: number, clientY: number): { gap: number; seam: number } | null {
     const canvas = this.canvasRef?.nativeElement;
     if (!canvas) return null;
@@ -501,8 +480,8 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
   // ── Gestures ──────────────────────────────────────────────────────────────
   onPointerDown(ev: PointerEvent): void {
     if (ev.button !== 0) return;
-    this.closeRename();
     const { x, y } = this.local(ev);
+    const project = this.project();
 
     if (y < RULER_H) {
       this.gesture = { kind: 'scrub' };
@@ -510,23 +489,18 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
       this.attachWindow();
       return;
     }
-    const block = this.ribbonAt(x, y);
-    if (block) {
-      this.pieceClick.emit(block.index);
+    const join = project ? this.joinAt(x, y) : null;
+    if (project && join?.joinBefore) {
+      const kind = nextJoin(join.joinBefore);
+      this.edit.emit({ next: setJoins(project, [join.clip.id], kind), label: `Join: ${JOIN_LABEL[kind]}` });
       return;
     }
-    const join = this.joinAt(x, y);
-    if (join && join.joinBefore) {
-      const next = setJoin(this.state, join.clip.sectionId, nextJoin(join.joinBefore));
-      this.edit.emit({ next, label: `Join: ${JOIN_LABEL[nextJoin(join.joinBefore)]}` });
-      return;
-    }
-    const edge = this.edgeAt(x, y);
-    if (edge) {
+    const edge = project ? this.edgeAt(x, y) : null;
+    if (project && edge) {
       ev.preventDefault();
       const c = edge.clip.clip;
-      this.gesture = { kind: 'trim', id: c.sectionId, side: edge.side, x0: ev.clientX, t0: edge.side === 'in' ? c.in : c.out, before: this.state };
-      this.showTrimReadout(ev);
+      this.gesture = { kind: 'trim', id: c.id, side: edge.side, x0: ev.clientX, t0: edge.side === 'in' ? c.in : c.out, before: project };
+      this.showTrimReadout(ev, project);
       this.attachWindow();
       this.requestRender();
       return;
@@ -534,7 +508,7 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     const clip = this.inLane(y) ? this.clipAtX(x) : null;
     if (clip) {
       ev.preventDefault();
-      this.gesture = { kind: 'press', id: clip.clip.sectionId, x0: ev.clientX, y0: ev.clientY, time: this.xToTime(x), additive: isMultiPick(ev), range: ev.shiftKey };
+      this.gesture = { kind: 'press', id: clip.clip.id, x0: ev.clientX, y0: ev.clientY, time: this.xToTime(x), additive: isMultiPick(ev), range: ev.shiftKey };
       this.attachWindow();
       return;
     }
@@ -543,7 +517,7 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     const additive = isMultiPick(ev) || ev.shiftKey;
     this.gesture = {
       kind: 'marquee', drag: { anchorTime: this.xToTime(x), anchorY: y, x, y }, x0: ev.clientX, y0: ev.clientY,
-      additive, dragging: false, base: additive ? [...this.selectedIds] : [], picked: null,
+      additive, dragging: false, base: additive ? [...this.selectedIds()] : [], picked: null,
     };
     this.attachWindow();
   }
@@ -560,11 +534,9 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     } else if (this.gesture) {
       return;
     }
-    this.closeRename();
     const { x, y } = this.local(ev);
-    const block = this.ribbonAt(x, y);
-    const clip = !block && this.inLane(y) ? this.clipAtX(x) : null;
-    this.contextMenu.emit({ id: clip?.clip.sectionId ?? null, pieceIndex: block?.index ?? null, x: ev.clientX, y: ev.clientY });
+    const clip = this.inLane(y) ? this.clipAtX(x) : null;
+    this.contextMenu.emit({ id: clip?.clip.id ?? null, x: ev.clientX, y: ev.clientY });
   }
 
   /** Hover: the cursor says what a press would do, and a side under the pointer lights up. */
@@ -572,14 +544,14 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     if (this.gesture) return;
     const { x, y } = this.local(ev);
     const edge = this.edgeAt(x, y);
-    const nextEdge = edge ? { clipId: edge.clip.clip.sectionId, side: edge.side } : null;
+    const nextEdge = edge ? { clipId: edge.clip.clip.id, side: edge.side } : null;
     if (nextEdge?.clipId !== this.hoverEdge?.clipId || nextEdge?.side !== this.hoverEdge?.side) {
       this.hoverEdge = nextEdge;
       this.requestRender();
     }
     this.cursor = y < RULER_H ? 'text'
       : edge ? 'ew-resize'
-      : this.joinAt(x, y) || this.ribbonAt(x, y) ? 'pointer'
+      : this.joinAt(x, y) ? 'pointer'
       : this.inLane(y) && this.clipAtX(x) ? 'grab'
       : 'default';
   }
@@ -595,7 +567,7 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     const g = this.gesture;
     if (!g) return;
     this.zone.run(() => {
-      // These listeners are not template events, and the app shell is OnPush: say what changed.
+      // These listeners are not template events, and the timeline is OnPush: say what changed.
       this.cdr.markForCheck();
       if (g.kind === 'scrub') {
         const { x } = this.local(ev);
@@ -603,18 +575,21 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
       } else if (g.kind === 'scrollbar') {
         this.setScrollFromScrollbar(ev.clientX, g.grabDx);
       } else if (g.kind === 'trim') {
+        const clip = g.before.clips.find(c => c.id === g.id);
+        if (!clip) return;
         let time = g.t0 + (ev.clientX - g.x0) / this.pxPerSec;
-        // Snap to words: an in point onto a word's start, an out point onto a word's end.
+        // Snap to words (the clip's own video's): an in point onto a word's start, an out point onto a word's end.
         this.snappedEdge = null;
-        if (this.words && snapActive(this.snapToWords, ev.altKey)) {
-          const snap = snapEdge(time, g.side === 'in' ? 'start' : 'end', this.words, this.pxPerSec);
+        const words = this.wordsOf()(clip.videoId);
+        if (words && snapActive(this.snapToWords(), ev.altKey)) {
+          const snap = snapEdge(time, g.side === 'in' ? 'start' : 'end', words, this.pxPerSec);
           time = snap.time;
           if (snap.snapped) this.snappedEdge = { clipId: g.id, side: g.side };
         }
-        const next = trimClip(g.before, g.id, g.side, time, this.duration);
+        const next = trimClip(g.before, g.id, g.side, time, this.durationOf()(clip.videoId));
         this.edit.emit({ next, label: null });
         this.requestRender();
-        // The readout reads the trim just made: the state input catches up only on the next check.
+        // The readout reads the trim just made: the project input catches up only on the next check.
         this.showTrimReadout(ev, next);
       } else if (g.kind === 'press') {
         if (Math.hypot(ev.clientX - g.x0, ev.clientY - g.y0) < DRAG_THRESHOLD_PX) return;
@@ -637,7 +612,7 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     });
   };
 
-  private readonly onWindowUp = (ev: PointerEvent | MouseEvent) => {
+  private readonly onWindowUp = () => {
     const g = this.gesture;
     this.gesture = null;
     this.snappedEdge = null;
@@ -647,15 +622,19 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
       this.readout = null;
       this.dragNote = null;
       if (!g) return;
+      const project = this.project();
       if (g.kind === 'trim') {
-        const now = this.state;
-        if (now !== g.before) this.edit.emit({ next: now, label: g.side === 'in' ? 'Trim start' : 'Trim end', before: g.before });
+        if (project && project !== g.before) this.edit.emit({ next: project, label: g.side === 'in' ? 'Trim start' : 'Trim end', before: g.before });
       } else if (g.kind === 'press') {
         this.clipClick.emit({ id: g.id, time: g.time, additive: g.additive, range: g.range });
       } else if (g.kind === 'move') {
         this.cursor = 'grab';
-        if (g.remove) this.edit.emit({ next: removeClips(this.state, [g.id]), label: 'Take off the timeline' });
-        else this.edit.emit({ next: moveClip(this.state, g.id, g.gap), label: 'Move clip' });
+        if (!project) return;
+        if (g.remove) this.edit.emit({ next: removeClips(project, [g.id]), label: 'Remove clip' });
+        else {
+          const next = moveClip(project, g.id, g.gap);
+          if (next !== project) this.edit.emit({ next, label: 'Move clip' });
+        }
       } else if (g.kind === 'marquee') {
         this.marquee = null;
         cancelAnimationFrame(this.autoScrollRaf);
@@ -678,7 +657,7 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
   private trackMarquee(g: Extract<Gesture, { kind: 'marquee' }>): void {
     const view = this.marqueeView();
     this.marquee = marqueeBox(g.drag, view);
-    const clips = this.layout.clips.map(p => ({ id: p.clip.sectionId, start: p.start, end: p.end }));
+    const clips = this.layout.clips.map(p => ({ id: p.clip.id, start: p.start, end: p.end }));
     const touched = clipsInMarquee(clips, g.drag, view, this.laneTop + CLIP_INSET_Y, this.laneTop + this.laneHeight - CLIP_INSET_Y);
     const was = g.picked;
     if (was && touched.length === was.length && touched.every((id, i) => id === was[i])) return;
@@ -709,14 +688,14 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     const rect = this.canvasRef!.nativeElement.getBoundingClientRect();
     g.remove = ev.clientY < rect.top - REMOVE_MARGIN_PX || ev.clientY > rect.bottom + REMOVE_MARGIN_PX;
     g.gap = this.gapAtX(ev.clientX - rect.left, g.id);
-    this.dragNote = g.remove ? { text: 'Release to take it off the timeline', x: ev.clientX, y: ev.clientY } : null;
+    this.dragNote = g.remove ? { text: 'Release to take it out of the project', x: ev.clientX, y: ev.clientY } : null;
     this.requestRender();
   }
 
-  private showTrimReadout(ev: PointerEvent | MouseEvent, state: CutRoomState = this.state): void {
+  private showTrimReadout(ev: PointerEvent | MouseEvent, project: CutProject): void {
     const g = this.gesture;
     if (g?.kind !== 'trim') return;
-    const c = state.clips[g.id];
+    const c = project.clips.find(k => k.id === g.id);
     if (!c) return;
     const delta = g.side === 'in' ? c.boxStart - c.in : c.out - c.boxEnd;
     const sign = delta >= 0 ? '+' : '-';
@@ -745,70 +724,17 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     window.removeEventListener('pointercancel', this.onWindowUp);
   }
 
-  // ── Renaming a story in place ─────────────────────────────────────────────
-  onDoubleClick(ev: MouseEvent): void {
-    const { x, y } = this.local(ev);
-    const block = this.ribbonAt(x, y);
-    if (block?.storyId) this.startRename(block.storyId);
-  }
-
-  /** Put the name input over a story's ribbon block (scrolled into view if need be). */
-  startRename(storyId: string): void {
-    const f = this.layout.pieces.find(f => f.piece.id === storyId && f.piece.kind === 'story');
-    if (!f) return;
-    if (this.timeToX(f.start) < 0 || this.timeToX(f.start) > this.viewportWidth - 40) {
-      this.scrollOffset = this.clampScroll(f.start - this.overscrollMargin());
-    }
-    const left = Math.max(0, this.timeToX(f.start));
-    const width = Math.max(140, Math.min(this.viewportWidth - left, this.timeToX(f.end) - left));
-    this.renaming = { id: storyId, name: f.piece.name, left, width };
-    this.requestRender();
-    setTimeout(() => {
-      const input = this.nameInputRef?.nativeElement;
-      input?.focus();
-      input?.select();
-    });
-  }
-
-  onRenameKeydown(ev: KeyboardEvent): void {
-    ev.stopPropagation();
-    if (ev.key === 'Enter') {
-      ev.preventDefault();
-      this.commitRename((ev.target as HTMLInputElement).value);
-    } else if (ev.key === 'Escape') {
-      ev.preventDefault();
-      this.closeRename();
-    }
-  }
-
-  /** Enter and the blur that follows both land here; only the first one counts. */
-  commitRename(value: string): void {
-    const r = this.renaming;
-    if (!r) return;
-    this.renaming = null;
-    const next = renameStory(this.state, r.id, value);
-    if (next !== this.state) this.edit.emit({ next, label: 'Rename merged clips' });
-    this.requestRender();
-  }
-
-  private closeRename(): void {
-    if (!this.renaming) return;
-    this.renaming = null;
-    this.requestRender();
-  }
-
   /** Scroll so timeline seconds start..end are in view (as much of them as fits, from the start). */
   reveal(start: number, end: number): void {
     const margin = this.overscrollMargin();
     if (this.timeToX(start) >= 0 && this.timeToX(end) <= this.viewportWidth) return;
     this.scrollOffset = this.clampScroll(start - margin);
-    this.closeRename();
     this.requestRender();
   }
 
   /** Repaint (the room's playhead moved during playback without an input change). */
   refresh(): void {
-    if (this.playing) this.followPlayhead();
+    if (this.playing()) this.followPlayhead();
     this.requestRender();
   }
 }

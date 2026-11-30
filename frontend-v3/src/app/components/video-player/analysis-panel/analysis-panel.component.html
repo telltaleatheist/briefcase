@@ -78,8 +78,8 @@
       <!-- A row's first line: its range, length and category (and on a rejected passage, the verdict) -->
       <ng-template #sectionTime let-section>
         <div class="section-time">
-          <span class="section-range" [title]="isKept(section) ? 'As trimmed in the Cut Room' : ''">{{ formatTimeRange(rangeOf(section).startTime, rangeOf(section).endTime) }}</span>
-          @if (spanLength(rangeOf(section).startTime, rangeOf(section).endTime); as length) {
+          <span class="section-range">{{ formatTimeRange(section.startTime, section.endTime) }}</span>
+          @if (spanLength(section.startTime, section.endTime); as length) {
             <span class="section-length" title="How long it is">{{ length }}</span>
           }
           @if (isGhostSection(section)) {
@@ -108,13 +108,13 @@
               [class.kept]="isKept(section)"
               [style.--section-color]="section.color"
               [title]="isGhostSection(section) ? ghostCaption(section) + ' — ' + section.description : section.description">
-              <!-- Keep tick: in the Cut Room (on its timeline or in a file) or not. The row's text still seeks. -->
-              <label class="keep-toggle" [title]="isKept(section) ? 'In the Cut Room, on its timeline or in a file (untick to take it back out)' : 'Send to the Cut Room timeline'">
+              <!-- Keep tick: used in a Cut Room project or not. The row's text still seeks. -->
+              <label class="keep-toggle" [title]="isKept(section) ? 'In a Cut Room project (untick to take it out of every project)' : 'Add to the open Cut Room project'">
                 <input
                   type="checkbox"
                   [checked]="isKept(section)"
                   [disabled]="!cutRoomReady"
-                  [attr.aria-label]="'Send to the Cut Room: ' + section.description"
+                  [attr.aria-label]="'Keep for the Cut Room: ' + section.description"
                   (click)="$event.stopPropagation()"
                   (change)="onKeepToggle(section, $event)" />
               </label>
@@ -175,11 +175,11 @@
     }
 
     <!-- Cut Room tray: what is kept, and the way in -->
-    @if (keptRanges.size > 0 || sections.length > 0) {
+    @if (keptIds.size > 0 || sections.length > 0) {
       <div class="keep-tray">
-        <span class="keep-count">{{ keptRanges.size }} kept</span>
-        <span class="keep-length" title="Their length, as trimmed">{{ keptTotal }}</span>
-        <button type="button" class="open-cut-room" (click)="openCutRoom.emit()" title="Arrange, trim and join the kept clips, then export them">
+        <span class="keep-count" title="Highlights used in a Cut Room project">{{ keptIds.size }} kept</span>
+        <span class="keep-length">{{ projectCount }} project{{ projectCount === 1 ? '' : 's' }}</span>
+        <button type="button" class="open-cut-room" (click)="openCutRoom.emit()" title="Open the Cut Room: put highlights into projects, trim and join them, then export each project as one file">
           <ui-icon name="cut" [size]="14" />
           Open Cut Room
         </button>

@@ -122,14 +122,13 @@ export class AnalysisPanelComponent implements OnChanges {
   @Output() popIn = new EventEmitter<void>();
 
   // ---- Cut Room: the keep tick on each row, and the tray under the list ----
-  /**
-   * The rows in the Cut Room (on its timeline or in a file), by id, with the range they are
-   * trimmed to there. A kept row shows that range (and its length) instead of its own.
-   */
-  @Input() keptRanges: ReadonlyMap<string, { startTime: number; endTime: number }> = new Map();
+  /** The rows kept: used in any project of this video's Cut Room. */
+  @Input() keptIds: ReadonlySet<string> = new Set();
+  /** How many projects the Cut Room has, for the tray. */
+  @Input() projectCount = 0;
   /** The video's Cut Room has loaded, so a tick can be saved. */
   @Input() cutRoomReady = false;
-  /** Tick or untick a row: onto the end of the Cut Room timeline, or back out of the Cut Room. */
+  /** Tick or untick a row: onto the end of the open Cut Room project, or out of every project. */
   @Output() keepToggle = new EventEmitter<TimelineSection>();
   /** The tray's Open Cut Room. */
   @Output() openCutRoom = new EventEmitter<void>();
@@ -490,24 +489,12 @@ export class AnalysisPanelComponent implements OnChanges {
 
   // ---- Cut Room ------------------------------------------------------------
   isKept(section: TimelineSection): boolean {
-    return this.keptRanges.has(section.id);
-  }
-
-  /** The range a row shows: its trim in the Cut Room when it is kept there, else its own. */
-  rangeOf(section: TimelineSection): { startTime: number; endTime: number } {
-    return this.keptRanges.get(section.id) ?? section;
+    return this.keptIds.has(section.id);
   }
 
   onKeepToggle(section: TimelineSection, event: Event): void {
     event.stopPropagation();
     this.keepToggle.emit(section);
-  }
-
-  /** The tray's total: every kept clip's trimmed length. */
-  get keptTotal(): string {
-    let total = 0;
-    this.keptRanges.forEach(r => (total += Math.max(0, r.endTime - r.startTime)));
-    return formatHms(total);
   }
 
   // ---- renaming in place -------------------------------------------------

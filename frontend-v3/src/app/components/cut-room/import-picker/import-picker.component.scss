@@ -1,0 +1,105 @@
+@use '../../video-player/scout-controls' as c;
+
+// The import picker, as a menu panel in the charcoal look. Tokens only.
+
+:host {
+  display: flex;
+  flex-direction: column;
+  width: 380px;
+  max-height: 440px;
+  padding: 6px;
+  box-sizing: border-box;
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--hairline-strong);
+  background: var(--surface-menu);
+  box-shadow: var(--shadow-menu);
+  backdrop-filter: blur(20px);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+}
+
+.head {
+  padding: 5px 8px 7px;
+  font-size: var(--text-sm);
+  color: var(--ink-faint);
+}
+
+.search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  margin: 0 2px 6px;
+  padding: 0 10px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-well);
+  border: 1px solid var(--hairline-strong);
+  color: var(--ink-faint);
+
+  &:focus-within { border-color: var(--accent); }
+
+  input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    padding: 0;
+    font: inherit;
+    color: var(--ink);
+    background: none;
+    border: 0;
+    outline: none;
+  }
+}
+
+.list {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.video {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 9px;
+  font: inherit;
+  text-align: left;
+  color: var(--ink);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-md);
+  cursor: default;
+
+  &.active {
+    background: var(--accent);
+    color: var(--ink-on-accent);
+
+    .meta { color: var(--ink-on-accent); }
+  }
+
+  .title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .meta {
+    font-size: 11px;
+    color: var(--ink-faint);
+  }
+
+  .tc {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.note {
+  margin: 0;
+  padding: 10px 9px;
+  font-size: var(--text-sm);
+  color: var(--ink-faint);
+
+  &.bad { color: var(--status-bad); }
+}

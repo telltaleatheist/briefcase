@@ -1,13 +1,13 @@
 import { NO_ERRORS_SCHEMA } from '@angular/core';
-import { CommonModule } from '@angular/common';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { TimelineSection } from '../../models/video-editor.model';
 import { NotificationService } from '../../services/notification.service';
-import { CutRoomComponent } from './cut-room.component';
-import { EMPTY_CUT_ROOM, appendClip, clipFromSection, clipOrder } from './cut-room-model';
-import { CutRoomEdit } from './timeline/cut-timeline.component';
+import { CutRoomComponent, CutRoomEdit } from './cut-room.component';
+import { EMPTY_CUT_ROOM, NewId, addHighlights, createProject, openProject, projectsUsing } from './cut-room-model';
+import { HighlightsPanelComponent } from './highlights-panel/highlights-panel.component';
+import { UiIconComponent } from '../../ui/icon/ui-icon.component';
 
 const row = (id: string, start: number, end: number, description: string): TimelineSection =>
   ({ id, startTime: start, endTime: end, description, category: 'marker', color: '#3b82f6', source: 'user' });
@@ -19,11 +19,19 @@ const ROWS = [
   row('d', 70, 80, 'Christmas prophecy'),
 ];
 
-/** The Cut Room's bin: Add all puts what it lists on the end of the timeline, as one edit. */
-describe('CutRoomComponent: Add all', () => {
+function ids(): NewId {
+  let n = 0;
+  return kind => `${kind}${++n}`;
+}
+
+/** The Cut Room with its Highlights: + and Add all put highlights on the open project, never using them up. */
+describe('CutRoomComponent: adding highlights', () => {
   let fixture: ComponentFixture<CutRoomComponent>;
   let room: CutRoomComponent;
   let edits: CutRoomEdit[];
+
+  const start = createProject(EMPTY_CUT_ROOM, 'p1', 'Cold open');
+  const withB = addHighlights(start, [{ ...ROWS[1], videoId: 'v1' }], () => 600, null, ids());
 
   beforeEach(() => {
     TestBed.configureTestingModule({
@@ -34,14 +42,15 @@ describe('CutRoomComponent: Add all', () => {
         { provide: NotificationService, useValue: { success: () => undefined, error: () => undefined, info: () => undefined } },
       ],
     });
-    // The bin is under test, not the timeline (it measures its host, which a test page doesn't size).
-    TestBed.overrideComponent(CutRoomComponent, { set: { imports: [CommonModule], schemas: [NO_ERRORS_SCHEMA] } });
+    // The highlights are under test, not the timeline (it measures its host, which a test page doesn't size).
+    TestBed.overrideComponent(CutRoomComponent, { set: { imports: [HighlightsPanelComponent, UiIconComponent], schemas: [NO_ERRORS_SCHEMA] } });
     fixture = TestBed.createComponent(CutRoomComponent);
     room = fixture.componentInstance;
-    room.highlights = ROWS;
-    room.duration = 600;
-    room.ready = true;
-    room.state = appendClip(EMPTY_CUT_ROOM, clipFromSection(ROWS[1], 600));
+    fixture.componentRef.setInput('videoId', 'v1');
+    fixture.componentRef.setInput('highlights', ROWS);
+    fixture.componentRef.setInput('duration', 600);
+    fixture.componentRef.setInput('ready', true);
+    fixture.componentRef.setInput('state', withB);
     edits = [];
     room.edit.subscribe(e => edits.push(e));
     fixture.detectChanges();
@@ -49,34 +58,64 @@ describe('CutRoomComponent: Add all', () => {
 
   afterEach(() => fixture.destroy());
 
-  const button = () => fixture.nativeElement.querySelector('.add-all-btn') as HTMLButtonElement;
+  const el = () => fixture.nativeElement as HTMLElement;
+  const addAll = () => Array.from(el().querySelectorAll<HTMLButtonElement>('app-highlights-panel .head-btn')).find(b => b.textContent!.includes('Add'))!;
+  const order = (e: CutRoomEdit) => openProject(e.next)!.clips.map(c => c.sectionId);
 
-  it('adds every highlight in the bin to the end, in bin order, as one undo step', () => {
-    expect(button().textContent!.trim()).toBe('Add all');
-    button().click();
+  it('every highlight stays listed, and a used one says where', () => {
+    const rows = el().querySelectorAll('app-highlights-panel .row');
+    expect(rows.length).toBe(4);
+    expect(rows[1].querySelector('.used')!.textContent!.trim()).toBe('in Cold open');
+    expect(rows[0].querySelector('.used')).toBeNull();
+  });
+
+  it('+ adds a highlight to the end of the open project, and its tooltip names it', () => {
+    const plus = el().querySelectorAll<HTMLButtonElement>('app-highlights-panel .row .plus')[1];
+    expect(plus.title).toBe('Add to Cold open (E)');
+    plus.click();
     expect(edits.length).toBe(1);
-    expect(clipOrder(edits[0].next)).toEqual(['b', 'a', 'c', 'd']);
-    expect(edits[0].label).toBe('Add 3 highlights to the timeline');
+    expect(order(edits[0])).toEqual(['b', 'b']);
+    expect(edits[0].label).toBe('Add highlight to Cold open');
+  });
+
+  it('Add all adds everything listed, in order, as one undo step', () => {
+    expect(addAll().textContent!.trim()).toBe('Add all to project');
+    addAll().click();
+    expect(edits.length).toBe(1);
+    expect(order(edits[0])).toEqual(['b', 'a', 'b', 'c', 'd']);
+    expect(edits[0].label).toBe('Add 4 highlights to Cold open');
   });
 
   it('adds only what a search shows, and says so', () => {
-    room.search = 'flood';
+    const search = el().querySelector<HTMLInputElement>('app-highlights-panel input[type=search]')!;
+    search.value = 'flood';
+    search.dispatchEvent(new Event('input'));
     fixture.detectChanges();
-    expect(button().textContent!.trim()).toBe('Add all 2 shown');
-    button().click();
-    expect(edits.length).toBe(1);
-    expect(clipOrder(edits[0].next)).toEqual(['b', 'a', 'c']);
+    expect(addAll().textContent!.trim()).toBe('Add 2 shown to project');
+    addAll().click();
+    expect(order(edits[0])).toEqual(['b', 'a', 'c']);
   });
 
-  it('is disabled when the bin is empty', () => {
-    room.search = 'nothing matches this';
+  it('E adds the selected highlights; New Project from each makes one project per highlight', () => {
+    room.onHighlightPick({ key: 'v1:a', additive: false, range: false, order: ['v1:a', 'v1:b', 'v1:c', 'v1:d'] });
+    room.onHighlightPick({ key: 'v1:c', additive: true, range: false, order: ['v1:a', 'v1:b', 'v1:c', 'v1:d'] });
+    room.onKeydown(new KeyboardEvent('keydown', { key: 'e' }));
+    expect(order(edits[0])).toEqual(['b', 'a', 'c']);
+
+    const rows = room.highlightGroups()[0].rows.filter(r => r.highlight.id === 'a' || r.highlight.id === 'c');
+    room.newProjectsFromEach(rows);
+    const made = edits[1].next;
+    expect(made.projects.map(p => p.name)).toEqual(['Cold open', 'The flood is coming', 'The flood prophecy again']);
+    expect(projectsUsing(made, 'v1', 'a').length).toBe(1);
+    expect(edits[1].label).toBe('New Project from each (2)');
+  });
+
+  it('nothing is edited before the Cut Room has loaded', () => {
+    fixture.componentRef.setInput('ready', false);
     fixture.detectChanges();
-    expect(button().disabled).toBeTrue();
-    room.search = '';
-    room.highlights = [];
-    fixture.detectChanges();
-    expect(button().disabled).toBeTrue();
-    room.addAll();
+    expect(addAll().disabled).toBeTrue();
+    room.addRows(room.highlightGroups()[0].rows);
+    room.newProject();
     expect(edits.length).toBe(0);
   });
 });

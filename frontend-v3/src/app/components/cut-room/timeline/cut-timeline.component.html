@@ -1,12 +1,11 @@
 <div class="timeline-body">
-  <!-- Canvas: ruler + ribbon + the clip lane + playhead. -->
+  <!-- Canvas: ruler + the clip lane + playhead. -->
   <div class="canvas-wrap">
     <canvas #canvas
             [style.cursor]="cursor"
             (pointerdown)="onPointerDown($event)"
             (pointermove)="onCanvasHover($event)"
             (pointerleave)="onCanvasLeave()"
-            (dblclick)="onDoubleClick($event)"
             (contextmenu)="onContextMenu($event)"
             (wheel)="onWheel($event)"></canvas>
 
@@ -15,18 +14,6 @@
       <div class="marquee" [style.left.px]="m.left" [style.top.px]="m.top" [style.width.px]="m.width" [style.height.px]="m.height"></div>
     }
 
-    <!-- A merged group's name, edited in place over its ribbon block -->
-    @if (renaming; as r) {
-      <input #nameInput
-             class="story-name-input"
-             type="text"
-             aria-label="Name of the merged file"
-             [style.left.px]="r.left"
-             [style.width.px]="r.width"
-             [value]="r.name"
-             (keydown)="onRenameKeydown($event)"
-             (blur)="commitRename($any($event.target).value)" />
-    }
   </div>
 </div>
 

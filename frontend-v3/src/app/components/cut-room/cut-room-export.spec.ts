@@ -1,49 +1,55 @@
-import { buildExportJobs, mutesWithin } from './cut-room-export';
-import { EMPTY_CUT_ROOM, appendClip, clipFromSection, piecesOf, makeStory, renameStory, setJoin, trimClip } from './cut-room-model';
+import { buildExportJobs, exportProblem, mutesWithin } from './cut-room-export';
+import { CutProject, ProjectClip } from './cut-room-model';
 
-const DUR = 10000;
-const clip = (id: string, start: number, end: number, category = 'hate') =>
-  clipFromSection({ id, startTime: start, endTime: end, description: `Text ${id}`, category }, DUR);
+const clip = (id: string, videoId: string, start: number, end: number, join: ProjectClip['join'] = null, category = 'hate'): ProjectClip =>
+  ({ id, videoId, sectionId: `s-${id}`, in: start, out: end, text: `Text ${id}`, category, boxStart: start, boxEnd: end, join });
 
 describe('Cut Room export jobs', () => {
-  const state = (() => {
-    let s = [clip('a', 100, 200), clip('b', 500, 560, 'conspiracy'), clip('c', 900, 960)].reduce(appendClip, EMPTY_CUT_ROOM);
-    s = trimClip(s, 'a', 'in', 95, DUR);
-    s = renameStory(makeStory(s, ['b', 'c'], 's1'), 's1', 'Voting machines');
-    return setJoin(s, 'c', 'crossfade');
-  })();
+  const cold: CutProject = { id: 'p1', name: 'Cold open', clips: [clip('a', 'v1', 95, 200), clip('b', 'v2', 500, 560, 'crossfade', 'conspiracy'), clip('c', 'v1', 900, 960, 'cut')] };
+  const short: CutProject = { id: 'p2', name: 'Short', clips: [clip('d', 'v1', 10, 40, null, 'misinformation')] };
+  const empty: CutProject = { id: 'p3', name: 'Empty', clips: [] };
+  const mutes: Record<string, Array<{ startSeconds: number; endSeconds: number }>> = {
+    v1: [{ startSeconds: 150, endSeconds: 160 }, { startSeconds: 2000, endSeconds: 2010 }],
+    v2: [{ startSeconds: 550, endSeconds: 600 }],
+  };
+  const ctx = { videoId: 'v1', libraryId: 'lib1', mutesOf: (id: string) => mutes[id] ?? [] };
 
-  it('one job per Files row, in order: a loose clip is export-clip with its trimmed range, a stream copy', () => {
-    const jobs = buildExportJobs(piecesOf(state), { videoId: 'v1', libraryId: 'lib1', muteSections: [] });
-    expect(jobs.length).toBe(2);
-    expect(jobs[0].displayName).toBe('Text a');
-    expect(jobs.every(j => j.libraryId === 'lib1' && j.videoId === 'v1')).toBeTrue();
-    expect(jobs[0].tasks).toEqual([{
-      type: 'export-clip',
-      options: jasmine.objectContaining({ videoId: 'v1', startTime: 95, endTime: 200, title: 'Text a', category: 'hate', reEncode: false, muteSections: undefined }),
-    }]);
+  it('one export-story job per project, in order, imported as a clip of the Cut Room\'s video, empty ones left out', () => {
+    const jobs = buildExportJobs([cold, empty, short], ctx);
+    expect(jobs.map(j => j.displayName)).toEqual(['Cold open', 'Short']);
+    expect(jobs.every(j => j.libraryId === 'lib1' && j.videoId === 'v1' && j.tasks.length === 1 && j.tasks[0].type === 'export-story')).toBeTrue();
   });
 
-  it('a story is one export-story with its pieces and joins, named after the story', () => {
-    const jobs = buildExportJobs(piecesOf(state), { videoId: 'v1', libraryId: 'lib1', muteSections: [] });
-    expect(jobs[1].displayName).toBe('Voting machines');
-    expect(jobs[1].tasks[0].type).toBe('export-story');
-    expect(jobs[1].tasks[0].options).toEqual(jasmine.objectContaining({
-      name: 'Voting machines',
-      category: 'conspiracy',
-      pieces: [{ startTime: 500, endTime: 560 }, { startTime: 900, endTime: 960 }],
-      joins: ['crossfade'],
-    }));
+  it('each clip is a piece of its own video, with that video\'s mutes, and the joins between them', () => {
+    const [job] = buildExportJobs([cold], ctx);
+    expect(job.tasks[0].options).toEqual({
+      videoId: 'v1',
+      projectId: 'p1',
+      name: 'Cold open',
+      category: 'hate',
+      pieces: [
+        { videoId: 'v1', startTime: 95, endTime: 200, muteSections: [{ startSeconds: 150, endSeconds: 160 }] },
+        { videoId: 'v2', startTime: 500, endTime: 560, muteSections: [{ startSeconds: 550, endSeconds: 600 }] },
+        { videoId: 'v1', startTime: 900, endTime: 960 },
+      ],
+      joins: ['crossfade', 'cut'],
+      quality: 'medium',
+    });
   });
 
-  it('passes only the mute sections a file overlaps, and a muted loose clip re-encodes', () => {
-    const mutes = [{ startSeconds: 150, endSeconds: 152 }, { startSeconds: 930, endSeconds: 931 }, { startSeconds: 3000, endSeconds: 3001 }];
-    const jobs = buildExportJobs(piecesOf(state), { videoId: 'v1', libraryId: 'lib1', muteSections: mutes });
-    expect(jobs[0].tasks[0].options).toEqual(jasmine.objectContaining({ reEncode: true, quality: 'medium', muteSections: [mutes[0]] }));
-    expect(jobs[1].tasks[0].options['muteSections']).toEqual([mutes[1]]);
+  it('a one-clip project is one piece and no joins', () => {
+    const [job] = buildExportJobs([short], ctx);
+    expect(job.tasks[0].options['pieces']).toEqual([{ videoId: 'v1', startTime: 10, endTime: 40 }]);
+    expect(job.tasks[0].options['joins']).toEqual([]);
   });
 
-  it('a mute touching a clip edge does not count as overlapping', () => {
-    expect(mutesWithin([{ startSeconds: 200, endSeconds: 210 }], [{ in: 100, out: 200 }])).toEqual([]);
+  it('says why an empty project can\'t be exported', () => {
+    expect(exportProblem(empty)).toContain('"Empty" is empty');
+    expect(exportProblem(short)).toBeNull();
+  });
+
+  it('mutesWithin keeps only the mutes touching the clip', () => {
+    expect(mutesWithin(mutes['v1'], { in: 155, out: 2005 })).toEqual(mutes['v1']);
+    expect(mutesWithin(mutes['v1'], { in: 160, out: 2000 })).toEqual([]);
   });
 });

@@ -1,12 +1,12 @@
 // Ported from ContentStudio's editor (components/editor/timeline/timeline-renderer.ts): the FCP
 // canvas timeline — dark lanes, rounded clips with a top highlight and a 1px border, the label
-// along the clip's top, the waveform as a min/max envelope inside it, the ruler, the stories
-// ribbon under the ruler, the insertion seam of a drag, and the white playhead over everything.
+// along the clip's top, the waveform as a min/max envelope inside it, the ruler, the insertion
+// seam of a drag, and the white playhead over everything.
 //
-// Adapted to the Cut Room: one clip lane (each clip is a piece of the source video with its
-// audio, tinted by its category instead of FCP's fixed video violet / audio green), clips laid end
-// to end in play order with a gap between files, footage trimmed in past the analysis box hatched,
-// and the join control drawn at each seam inside a story.
+// Adapted to the Cut Room: one clip lane holding the open project (each clip is a piece of its
+// video with its audio, tinted by its category instead of FCP's fixed video violet / audio
+// green), clips laid end to end in play order, footage trimmed in past the highlight's range
+// hatched, and the join control drawn at each seam.
 //
 // The look itself (palette, clip body, waveform envelope, ellipsis) is shared with Scout's main
 // timeline: components/fcp-look.
@@ -18,9 +18,9 @@
 import { JoinKind } from '../cut-room-model';
 import { rulerTicks } from '../../../core/ruler-ticks';
 import { TimelineScene, SceneClip } from './timeline-scene';
-import { RULER_H, RIBBON_H, FILE_GAP_PX, JOIN_W, JOIN_H } from './timeline-metrics';
+import { RULER_H, JOIN_W, JOIN_H } from './timeline-metrics';
 import {
-  CLIP_INSET_Y, CLIP_RADIUS, CLIP_LABEL_H, MIN_WAVEFORM_PX, FCP_BG, FCP_LANE_BG, FCP_BAND_BG, FCP_LABEL, FCP_LABEL_FONT, FCP_ORANGE as ORANGE,
+  CLIP_INSET_Y, CLIP_RADIUS, CLIP_LABEL_H, MIN_WAVEFORM_PX, FCP_BG, FCP_LANE_BG, FCP_LABEL, FCP_LABEL_FONT, FCP_ORANGE as ORANGE,
   clipWave,
 } from '../../fcp-look/fcp-look';
 import { drawWaveEnvelope, drawWaveMessage, ellipsize, fillClipBody, roundRectPath, strokeClipBorder } from '../../fcp-look/fcp-canvas';
@@ -28,8 +28,8 @@ import { VideoWaveform } from '../../fcp-look/video-waveform';
 
 export class TimelineRenderer {
   constructor(
-    /** The source video's waveform, or null before there is one. */
-    private wave: () => VideoWaveform | null,
+    /** A clip's video's waveform, or null before there is one. */
+    private wave: (videoId: string) => VideoWaveform | null,
   ) {}
 
   private timeToX(scene: TimelineScene, t: number): number {
@@ -72,23 +72,18 @@ export class TimelineRenderer {
       ctx.font = '12px -apple-system, "Segoe UI", sans-serif';
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'center';
-      ctx.fillText('Drag highlights here from the left, or tick them in Scout.', W / 2, scene.laneTop + scene.laneHeight / 2);
+      ctx.fillText(scene.emptyText, W / 2, scene.laneTop + scene.laneHeight / 2);
       ctx.textAlign = 'start';
     }
 
     // Clips, then the joins on their seams (a join sits over both clips' edges).
-    scene.clips.forEach((clip, i) => {
-      const next = scene.clips[i + 1];
-      let x0 = this.timeToX(scene, clip.start);
+    // A project's clips touch: it is one joined file.
+    scene.clips.forEach(clip => {
+      const x0 = this.timeToX(scene, clip.start);
       let x1 = this.timeToX(scene, clip.end);
       if (x1 < 0 || x0 > W) return; // off-screen
-      // Its sound is drawn where its time is, before the gap is taken off the body's sides.
-      const wx0 = x0, wx1 = x1;
-      // A gap between pieces; a merged group's clips touch.
-      if (clip.startsPiece && i > 0) x0 += FILE_GAP_PX / 2;
-      if (next?.startsPiece) x1 -= FILE_GAP_PX / 2;
       if (x1 - x0 < 1) x1 = x0 + 1;
-      this.drawClip(ctx, scene, clip, x0, x1, wx0, wx1, W);
+      this.drawClip(ctx, scene, clip, x0, x1, x0, x1, W);
     });
     scene.clips.forEach((clip, i) => {
       if (clip.joinBefore && i > 0) this.drawJoin(ctx, scene, clip.joinBefore, scene.clips[i - 1].color, clip.color, this.timeToX(scene, clip.start), W);
@@ -96,9 +91,6 @@ export class TimelineRenderer {
 
     // Ruler last-but-one so clips never bleed over it.
     this.drawRuler(ctx, scene, W);
-
-    // The ribbon in its band directly under the ruler: merged groups and files being edited.
-    this.drawRibbon(ctx, scene, W);
 
     // Zoomed in: the words in the clips, where a snap would land.
     this.drawWordMarks(ctx, scene, W);
@@ -199,15 +191,15 @@ export class TimelineRenderer {
   /**
    * Draw a clip's waveform inside it as a min/max envelope band, of exactly the source it plays
    * (so trimming it longer shows more of the wave), from wx0 to wx1: where its in and out are on
-   * the timeline, so the wave lines up with the ruler and the playhead (the body, x0 to x1, is
-   * inset from that by the gap between files, and clips the wave). Until the video's waveform
-   * has loaded a flat placeholder line is drawn; when it can't be read, why.
+   * the timeline, so the wave lines up with the ruler and the playhead (the body, x0 to x1,
+   * clips the wave). Until the clip's video's waveform has loaded a flat placeholder line is
+   * drawn; when it can't be read, why.
    */
   private drawWaveInside(ctx: CanvasRenderingContext2D, clip: SceneClip, x0: number, x1: number,
                          wx0: number, wx1: number, top: number, h: number, W: number, color: string): void {
     // Too narrow for a visible waveform: plain fill only.
     if (x1 - x0 < MIN_WAVEFORM_PX) return;
-    const wave = this.wave();
+    const wave = this.wave(clip.videoId);
     if (wave?.state.kind === 'failed') {
       drawWaveMessage(ctx, `No waveform: ${wave.state.message}`, x0, x1, top, h, W, FCP_LABEL);
       return;
@@ -216,7 +208,7 @@ export class TimelineRenderer {
   }
 
   /**
-   * The join control on a seam inside a story: a small pill showing how the two clips meet.
+   * The join control on a seam between two clips: a small pill showing how they meet.
    * Fade to black dips through black, a cut is a hard line, a crossfade blends the two colours.
    */
   private drawJoin(ctx: CanvasRenderingContext2D, scene: TimelineScene, kind: JoinKind,
@@ -289,65 +281,7 @@ export class TimelineRenderer {
   }
 
   /**
-   * Draw the ribbon in its band directly under the ruler: each merged group as one orange block
-   * over its clips, carrying its name, and each piece back from a file as "Editing File N" (a
-   * loose clip's block outlined rather than filled). The piece under the playhead is outlined
-   * white.
-   */
-  private drawRibbon(ctx: CanvasRenderingContext2D, scene: TimelineScene, W: number): void {
-    const top = RULER_H;
-    const h = RIBBON_H;
-    // Band background + bottom hairline separating it from the tracks.
-    ctx.fillStyle = FCP_BAND_BG;
-    ctx.fillRect(0, top, W, h);
-    ctx.strokeStyle = '#000';
-    ctx.globalAlpha = 0.5;
-    ctx.beginPath();
-    ctx.moveTo(0, top + h + 0.5);
-    ctx.lineTo(W, top + h + 0.5);
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-
-    const by = top + 2;
-    const bh = h - 4;
-    for (const s of scene.ribbon) {
-      if (s.storyId && s.storyId === scene.renamingStoryId) continue; // the name input sits there
-      const x0 = this.timeToX(scene, s.start) + FILE_GAP_PX / 2;
-      const x1 = this.timeToX(scene, s.end) - FILE_GAP_PX / 2;
-      if (x1 <= x0) continue;
-      if (x1 < 0 || x0 > W) continue;              // off-screen
-      const bx0 = Math.max(0, x0);
-      const bx1 = Math.min(W, x1);
-      const bw = bx1 - bx0;
-      if (bw <= 0.5) continue;                     // collapsed at this zoom
-      ctx.save();
-      roundRectPath(ctx, bx0, by, bw, bh, 3);
-      const filled = !!s.storyId;
-      if (filled) {
-        ctx.fillStyle = ORANGE;
-        ctx.globalAlpha = s.focused ? 1 : 0.72;
-        ctx.fill();
-        ctx.globalAlpha = 1;
-      } else {
-        ctx.fillStyle = 'rgba(255, 107, 53, 0.14)';
-        ctx.fill();
-      }
-      ctx.strokeStyle = s.focused ? '#ffffff' : ORANGE;
-      ctx.lineWidth = s.focused || !filled ? 1.5 : 0;
-      if (ctx.lineWidth) ctx.stroke();
-      if (bw > 22 && s.label) {
-        ctx.clip();
-        ctx.fillStyle = filled ? '#1a0e08' : '#ff9a6e';
-        ctx.font = '600 10.5px -apple-system, "Segoe UI", sans-serif';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(ellipsize(ctx, s.label, bw - 10), bx0 + 5, by + bh / 2 + 0.5);
-      }
-      ctx.restore();
-    }
-  }
-
-  /**
-   * An in-flight drag (from the bin, or a clip moved along the timeline): a hard insertion seam
+   * An in-flight drag (a highlight, or a clip moved along the timeline): a hard insertion seam
    * at the drop point with caps, so it reads as an insertion point rather than a second playhead.
    */
   private drawMoveInsertion(ctx: CanvasRenderingContext2D, scene: TimelineScene, W: number, H: number): void {

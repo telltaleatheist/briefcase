@@ -51,7 +51,7 @@ const LABELS: Record<TrackStepKey, string> = {
   transcribe: 'Transcribe',
   'align-words': 'Align words',
   'export-clip': 'Export',
-  'export-story': 'Export story',
+  'export-story': 'Export project',
   'ai-analyze': 'Analyze',
   'analyze-webpage': 'Analyze page',
 };

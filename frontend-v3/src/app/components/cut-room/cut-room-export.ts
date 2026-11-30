@@ -1,6 +1,6 @@
-// What the Cut Room's Export sends to the queue: one job per Files row. Pure.
+// What the Cut Room's Export sends to the queue: one job per project, each one joined file. Pure.
 
-import { CutFile } from './cut-room-model';
+import { CutProject, ProjectClip, projectJoins } from './cut-room-model';
 
 export interface MuteSpan {
   startSeconds: number;
@@ -8,14 +8,15 @@ export interface MuteSpan {
 }
 
 export interface CutRoomExportContext {
+  /** The video whose Cut Room the projects are in: each file is imported as its clip. */
   videoId: string;
   /**
    * The library the Cut Room was read from: the jobs run there even if another library is open
-   * by the time they start. (The video's file is found by its id, where the library says it is.)
+   * by the time they start. (Each clip's video is found by its id, where the library says it is.)
    */
   libraryId: string;
-  /** The video's mute sections (source seconds): each file is silenced where it overlaps one. */
-  muteSections: readonly MuteSpan[];
+  /** A video's mute sections (source seconds): each clip is silenced where it overlaps one of its video's. */
+  mutesOf: (videoId: string) => readonly MuteSpan[];
 }
 
 /** A job for POST /queue/jobs/bulk. */
@@ -23,64 +24,45 @@ export interface QueueJobRequest {
   videoId: string;
   libraryId: string;
   displayName: string;
-  tasks: Array<{ type: 'export-clip' | 'export-story'; options: Record<string, unknown> }>;
+  tasks: Array<{ type: 'export-story'; options: Record<string, unknown> }>;
 }
 
-/** The mute sections that overlap any of the spans (source seconds). */
-export function mutesWithin(mutes: readonly MuteSpan[], spans: ReadonlyArray<{ in: number; out: number }>): MuteSpan[] {
+/** The mute sections that overlap a clip (source seconds). */
+export function mutesWithin(mutes: readonly MuteSpan[], clip: Pick<ProjectClip, 'in' | 'out'>): MuteSpan[] {
   return mutes
-    .filter(m => spans.some(s => m.endSeconds > s.in && m.startSeconds < s.out))
+    .filter(m => m.endSeconds > clip.in && m.startSeconds < clip.out)
     .map(m => ({ startSeconds: m.startSeconds, endSeconds: m.endSeconds }));
 }
 
+/** Why a project can't be exported, or null when it can. */
+export function exportProblem(project: CutProject): string | null {
+  return project.clips.length ? null : `"${project.name}" is empty: add a highlight to it first.`;
+}
+
 /**
- * One queue job per file, in the Files list's order. A loose clip is today's export-clip with its
- * trimmed range: a stream copy, unless it overlaps a mute section (silencing needs a re-encode).
- * A story is an export-story, re-encoded with its joins. Both land where the export dialog's
- * clips do (no custom folder), named after the file: the clip's text or the story's name.
+ * One queue job per project, in the order given: an export-story of its clips (each from its own
+ * video, with that video's mutes) and the joins between them, re-encoded into one file named
+ * after the project, landing where the export dialog's clips do. Empty projects are left out.
  */
-export function buildExportJobs(files: readonly CutFile[], ctx: CutRoomExportContext): QueueJobRequest[] {
-  return files.map(file => {
-    const mutes = mutesWithin(ctx.muteSections, file.clips);
-    const muteSections = mutes.length ? mutes : undefined;
-    if (file.kind === 'clip') {
-      const clip = file.clips[0];
-      return {
+export function buildExportJobs(projects: readonly CutProject[], ctx: CutRoomExportContext): QueueJobRequest[] {
+  return projects.filter(p => !exportProblem(p)).map(project => ({
+    videoId: ctx.videoId,
+    libraryId: ctx.libraryId,
+    displayName: project.name,
+    tasks: [{
+      type: 'export-story' as const,
+      options: {
         videoId: ctx.videoId,
-        libraryId: ctx.libraryId,
-        displayName: file.name,
-        tasks: [{
-          type: 'export-clip' as const,
-          options: {
-            videoId: ctx.videoId,
-            startTime: clip.in,
-            endTime: clip.out,
-            title: clip.text,
-            description: clip.text,
-            category: clip.category,
-            reEncode: !!muteSections,
-            quality: muteSections ? 'medium' : undefined,
-            muteSections,
-          },
-        }],
-      };
-    }
-    return {
-      videoId: ctx.videoId,
-      libraryId: ctx.libraryId,
-      displayName: file.name,
-      tasks: [{
-        type: 'export-story' as const,
-        options: {
-          videoId: ctx.videoId,
-          name: file.name,
-          category: file.clips[0]?.category,
-          pieces: file.clips.map(c => ({ startTime: c.in, endTime: c.out })),
-          joins: [...file.joins],
-          muteSections,
-          quality: 'medium',
-        },
-      }],
-    };
-  });
+        projectId: project.id,
+        name: project.name,
+        category: project.clips[0].category,
+        pieces: project.clips.map(c => {
+          const mutes = mutesWithin(ctx.mutesOf(c.videoId), c);
+          return { videoId: c.videoId, startTime: c.in, endTime: c.out, ...(mutes.length ? { muteSections: mutes } : {}) };
+        }),
+        joins: projectJoins(project),
+        quality: 'medium',
+      },
+    }],
+  }));
 }

@@ -10,6 +10,7 @@ interface ElectronAPI {
   openInBrowser: (filePath: string) => Promise<{ success: boolean; error?: string }>;
   openMultipleFiles: (filePaths: string[]) => Promise<{ success: boolean; error?: string }>;
   showInFolder: (filePath: string) => Promise<void>;
+  setCutRoomShowing?: (showing: boolean) => void;
   openExternal: (url: string) => Promise<void>;
   getAppVersion: () => Promise<string>;
   saveConsoleLogs: (filename: string, content: string) => Promise<string>;
@@ -148,6 +149,21 @@ export class ElectronService {
     } catch (error) {
       this.errorSurface.surfaceError("Couldn't show the file in Finder — it may have moved", error);
     }
+  }
+
+  /**
+   * Tell the File menu whether this window is showing the Cut Room: its Export… (⌘E) is enabled
+   * only then. Nothing outside Electron.
+   */
+  setCutRoomShowing(showing: boolean): void {
+    window.electron?.setCutRoomShowing?.(showing);
+  }
+
+  /** File ▸ Export… was chosen while this window shows the Cut Room. Returns the stop. */
+  onCutRoomExport(handler: () => void): () => void {
+    const listener = () => handler();
+    window.addEventListener('electron-cut-room-export', listener);
+    return () => window.removeEventListener('electron-cut-room-export', listener);
   }
 
   /**
