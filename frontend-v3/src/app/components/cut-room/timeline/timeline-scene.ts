@@ -63,4 +63,8 @@ export interface TimelineScene {
   activeEdge: { clipId: string; side: 'in' | 'out' } | null;
   /** The merged group whose name is being edited (its ribbon block is covered by the input). */
   renamingStoryId: string | null;
+  /** Where a trimmed edge has snapped to a word (timeline seconds): the snap line. Null: none. */
+  snapAt: number | null;
+  /** Zoomed in: each word's start in the clips (timeline seconds), with its text when there is room. */
+  wordMarks: Array<{ t: number; text: string | null }>;
 }

@@ -147,6 +147,22 @@
     <button type="button" class="btn" [disabled]="!canMerge || !ready" (click)="merge()" title="Merge the selected clips into one file (⌘G)">Merge</button>
     <button type="button" class="btn" [disabled]="!canUnmerge || !ready" (click)="unmerge()" title="Split the selected merged clips back into loose clips (⇧⌘G)">Unmerge</button>
     <button type="button" class="btn ghost" [disabled]="!selectedOnTimeline.length || !ready" (click)="removeSelected()" title="Back to the bin (Delete)">Remove</button>
+    <!-- Snap to words: trimmed edges land on the transcript's words (N; hold ⌥ to invert while trimming) -->
+    <button type="button" class="btn ghost snap-btn"
+            [class.on]="snapToWords && !snapUnavailable"
+            [disabled]="!!snapUnavailable"
+            [attr.aria-pressed]="snapToWords && !snapUnavailable"
+            aria-label="Snap to words"
+            (click)="toggleSnapToWords()"
+            [title]="snapUnavailable ?? (snapToWords
+              ? 'Snap to words is on: a trimmed in point lands on the nearest word start, an out point on the nearest word end (N). Hold ⌥ while trimming to place one freely.'
+              : 'Snap to words is off (N). Hold ⌥ while trimming to snap one edge to the nearest word.')">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true">
+        <path d="M5 3h5v8a2 2 0 0 0 4 0V3h5v8a7 7 0 0 1-14 0z"/>
+        <line x1="5" y1="7.5" x2="10" y2="7.5"/>
+        <line x1="14" y1="7.5" x2="19" y2="7.5"/>
+      </svg>
+    </button>
     <span class="hint">
       @if (editingNote; as note) {
         <span class="editing-note">{{ note }}</span>
@@ -174,6 +190,8 @@
     [playheadTime]="playheadTime"
     [playing]="playing"
     [externalDropAt]="externalDropAt"
+    [words]="snapWords"
+    [snapToWords]="snapToWords"
     (edit)="onTimelineEdit($event)"
     (seek)="seekTo($event)"
     (clipClick)="onClipClick($event)"

@@ -100,11 +100,17 @@ export class TimelineRenderer {
     // The ribbon in its band directly under the ruler: merged groups and files being edited.
     this.drawRibbon(ctx, scene, W);
 
+    // Zoomed in: the words in the clips, where a snap would land.
+    this.drawWordMarks(ctx, scene, W);
+
     // Where an in-flight drag would land — under the playhead.
     this.drawMoveInsertion(ctx, scene, W, H);
 
-    // Playhead over everything (ruler + tracks).
+    // Playhead over everything (ruler + tracks)...
     this.drawPlayhead(ctx, scene, W, H);
+
+    // ...but a trimmed edge snapped to a word, only while it is trimmed: the snap line.
+    this.drawSnapLine(ctx, scene, W, H);
   }
 
   /**
@@ -355,6 +361,51 @@ export class TimelineRenderer {
     ctx.fillStyle = '#4a9eff';
     ctx.beginPath(); ctx.moveTo(x - 5, RULER_H); ctx.lineTo(x + 5, RULER_H); ctx.lineTo(x, RULER_H + 8); ctx.closePath(); ctx.fill();
     ctx.beginPath(); ctx.moveTo(x - 5, H); ctx.lineTo(x + 5, H); ctx.lineTo(x, H - 8); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+
+  /** A hairline at each word's start down the clip lane, its text along the bottom, cut at the next word. */
+  private drawWordMarks(ctx: CanvasRenderingContext2D, scene: TimelineScene, W: number): void {
+    const marks = scene.wordMarks;
+    if (!marks.length) return;
+    const top = scene.laneTop + CLIP_INSET_Y + CLIP_LABEL_H;
+    const bottom = scene.laneTop + scene.laneHeight - CLIP_INSET_Y;
+    ctx.save();
+    ctx.font = '10px -apple-system, "Segoe UI", sans-serif';
+    ctx.textBaseline = 'alphabetic';
+    marks.forEach((m, i) => {
+      const x = Math.round(this.timeToX(scene, m.t)) + 0.5;
+      if (x < -1 || x > W + 1) return;
+      ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bottom); ctx.stroke();
+      if (!m.text) return;
+      const next = marks[i + 1];
+      const room = (next ? this.timeToX(scene, next.t) : W) - x - 5;
+      if (room < 8) return;
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      ctx.fillText(ellipsize(ctx, m.text, room), x + 3, bottom - 3);
+    });
+    ctx.restore();
+  }
+
+  /** Final Cut's snap line: yellow, through the ruler and the lane, where an edge snapped. */
+  private drawSnapLine(ctx: CanvasRenderingContext2D, scene: TimelineScene, W: number, H: number): void {
+    if (scene.snapAt === null) return;
+    const x = this.timeToX(scene, scene.snapAt);
+    if (x < -1 || x > W + 1) return;
+    ctx.save();
+    ctx.strokeStyle = '#ffd60a';
+    ctx.lineWidth = 2;
+    ctx.shadowColor = 'rgba(255,214,10,0.7)';
+    ctx.shadowBlur = 4;
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+    // Caps at the clip lane's top and bottom, so it reads beside the playhead too.
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#ffd60a';
+    const top = scene.laneTop, bottom = scene.laneTop + scene.laneHeight;
+    ctx.beginPath(); ctx.moveTo(x - 5, top); ctx.lineTo(x + 5, top); ctx.lineTo(x, top + 7); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(x - 5, bottom); ctx.lineTo(x + 5, bottom); ctx.lineTo(x, bottom - 7); ctx.closePath(); ctx.fill();
     ctx.restore();
   }
 

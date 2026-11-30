@@ -17,6 +17,8 @@ import {
 } from './cut-room-model';
 import { buildExportJobs } from './cut-room-export';
 import { CutRoomService } from './cut-room.service';
+import { WordSnapService, readyWords, snapUnavailableReason } from '../word-snap/word-snap.service';
+import { SNAP_KEY, WordTimes } from '../word-snap/word-snap';
 import { previewLookAt } from './preview-look';
 import { clipIndexAt, loadPlayThrough, nextClipIndex, playStartTime, savePlayThrough } from './playback';
 import { CutRoomEdit, CutTimelineComponent } from './timeline/cut-timeline.component';
@@ -58,6 +60,7 @@ export class CutRoomComponent implements OnChanges, OnDestroy {
   private cdr = inject(ChangeDetectorRef);
   private notifications = inject(NotificationService);
   private cutRooms = inject(CutRoomService);
+  private wordSnap = inject(WordSnapService);
   private readonly API_BASE = getApiBase();
 
   @Input() videoId: string | null = null;
@@ -599,6 +602,30 @@ export class CutRoomComponent implements OnChanges, OnDestroy {
     }
   }
 
+  // ── Snap to words (N): trims land on the transcript's words; Scout shares the toggle ──
+  private get videoWords() {
+    return this.videoId ? this.wordSnap.wordsOf(this.videoId)() : null;
+  }
+
+  /** The video's words, when it has them. */
+  get snapWords(): WordTimes | null {
+    return readyWords(this.videoWords);
+  }
+
+  /** Why trims can't snap to words here (null: they can). */
+  get snapUnavailable(): string | null {
+    return snapUnavailableReason(this.videoWords);
+  }
+
+  get snapToWords(): boolean {
+    return this.wordSnap.enabled();
+  }
+
+  toggleSnapToWords(): void {
+    if (this.snapUnavailable) return;
+    this.wordSnap.toggle();
+  }
+
   // ── Keys (Scout hands them over while the Cut Room is open) ───────────────
   onKeydown(event: KeyboardEvent): void {
     // The right-click menu takes the keys while it is open (it closes itself on Escape).
@@ -638,6 +665,9 @@ export class CutRoomComponent implements OnChanges, OnDestroy {
     } else if (key === 'p') {
       event.preventDefault();
       this.togglePlayThrough();
+    } else if (key === SNAP_KEY && !event.altKey) {
+      event.preventDefault();
+      this.toggleSnapToWords();
     } else if (key === 'k') {
       event.preventDefault();
       this.pause();

@@ -102,6 +102,32 @@
   }
 
   // The selected section's stretch: a faint wash of its colour with its edges marked.
+  // Deep zoom: a hairline at each word's start, its text beside it along the bottom.
+  .word-mark {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    box-sizing: border-box;
+    border-left: 1px solid rgba(255, 255, 255, 0.45);
+    overflow: hidden;
+    pointer-events: none;
+    z-index: 4;
+
+    // Cut at the next word's start, so neighbouring words never print over each other.
+    .word-text {
+      position: absolute;
+      left: 3px;
+      right: 2px;
+      bottom: 2px;
+      overflow: hidden;
+      font-size: 10px;
+      line-height: 1;
+      color: rgba(255, 255, 255, 0.88);
+      white-space: nowrap;
+      text-shadow: 0 0 2px rgba(0, 0, 0, 0.9);
+    }
+  }
+
   .selected-range {
     position: absolute;
     top: 0;
@@ -210,5 +236,39 @@
       cursor: move;
       pointer-events: all;
     }
+  }
+}
+
+// A dragged edge snapped to a word: Final Cut's snap line, through every lane.
+.snap-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  margin-left: -1px;
+  border-left: 2px solid #ffd60a;
+  box-shadow: 0 0 4px rgba(255, 214, 10, 0.7);
+  pointer-events: none;
+  z-index: 60;
+
+  // Caps at the top and bottom, wider than the playhead, so the line reads even where the
+  // playhead sits on it (dragging a start edge moves the playhead there).
+  &::before,
+  &::after {
+    content: '';
+    position: absolute;
+    left: -6px;
+    border-left: 5px solid transparent;
+    border-right: 5px solid transparent;
+  }
+
+  &::before {
+    top: 0;
+    border-top: 7px solid #ffd60a;
+  }
+
+  &::after {
+    bottom: 0;
+    border-bottom: 7px solid #ffd60a;
   }
 }

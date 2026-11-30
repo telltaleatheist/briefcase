@@ -71,6 +71,15 @@
       [lane]="true">
     </app-timeline-waveform>
 
+    <!-- Zoomed in: each word's start, and its text when there is room (where Snap to words lands) -->
+    @for (mark of wordMarks; track $index) {
+      <div class="word-mark" [style.left.%]="mark.left" [style.width.%]="mark.width">
+        @if (mark.text) {
+          <span class="word-text">{{ mark.text }}</span>
+        }
+      </div>
+    }
+
     <!-- The selected highlight or marker's stretch, faintly, so its block above is tied to the sound -->
     @if (selectedRange; as range) {
       <div class="selected-range"
@@ -114,4 +123,9 @@
       </div>
     }
   </div>
+
+  <!-- A dragged edge snapped to a word: a line through every lane there -->
+  @if (snapLine !== null) {
+    <div class="snap-line" [style.left.%]="snapLine"></div>
+  }
 </div>

@@ -1,4 +1,4 @@
-import { Component, Input, Output, EventEmitter, OnChanges, SimpleChanges } from '@angular/core';
+import { AfterViewInit, Component, ElementRef, Input, Output, EventEmitter, OnChanges, OnDestroy, SimpleChanges, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { TimelineBandComponent, SectionResizeEvent } from '../timeline-band/timeline-band.component';
 import { BandKind, splitBands } from '../timeline-bands';
@@ -11,6 +11,15 @@ import { VisibleSpan, visibleSpan } from '../visible-span';
 import { FCP_AUDIO_GREEN } from '../../../fcp-look/fcp-look';
 import { TimelineSection, TimelineChapter, MuteSection, ZoomState, TimelineSelection } from '../../../../models/video-editor.model';
 import { VideoWaveform } from '../../../fcp-look/video-waveform';
+import { WORD_TEXT_MIN_PX_PER_SEC, WORD_TICKS_MIN_PX_PER_SEC, WordTimes, wordsInView } from '../../../word-snap/word-snap';
+
+/** One word drawn on the waveform at deep zoom: where it starts (percent) and, when there is room, its text. */
+export interface WordMark {
+  left: number;
+  /** Up to the next word's start (percent): the room its text has. */
+  width: number;
+  text: string | null;
+}
 
 @Component({
   selector: 'app-timeline-track',
@@ -26,7 +35,8 @@ import { VideoWaveform } from '../../../fcp-look/video-waveform';
   templateUrl: './timeline-track.component.html',
   styleUrls: ['./timeline-track.component.scss']
 })
-export class TimelineTrackComponent implements OnChanges {
+export class TimelineTrackComponent implements OnChanges, AfterViewInit, OnDestroy {
+  private host = inject(ElementRef<HTMLElement>);
   @Input() sections: TimelineSection[] = [];
   @Input() chapters: TimelineChapter[] = [];
   /** Chapters that begin a story (id -> story title): a stories outline marks them. */
@@ -49,6 +59,11 @@ export class TimelineTrackComponent implements OnChanges {
   /** The clips kept for the Cut Room, at the ranges they are trimmed to there. */
   @Input() keptSpans: ReadonlyArray<{ id: string; startTime: number; endTime: number }> = [];
 
+  /** Where a dragged edge has snapped to a word: the snap line (null: none). */
+  @Input() snapTime: number | null = null;
+  /** The video's words with their times: their starts are marked on the waveform at deep zoom. */
+  @Input() words: WordTimes | null = null;
+
   @Output() sectionClick = new EventEmitter<TimelineSection>();
   @Output() sectionHover = new EventEmitter<TimelineSection | null>();
   @Output() sectionResizeStart = new EventEmitter<SectionResizeEvent>();
@@ -64,7 +79,63 @@ export class TimelineTrackComponent implements OnChanges {
   /** The highlights band and the markers band, top to bottom. */
   bands: Array<{ kind: BandKind; label: string; sections: TimelineSection[] }> = [];
 
+  /** The words marked on the waveform now (none until zoomed in far enough). */
+  wordMarks: WordMark[] = [];
+  private widthPx = 0;
+  private resizeObserver?: ResizeObserver;
+
+  ngAfterViewInit(): void {
+    this.resizeObserver = new ResizeObserver(entries => {
+      this.widthPx = entries[0]?.contentRect.width ?? 0;
+      this.layoutWords();
+    });
+    // The lanes' container: what the percentages are of.
+    const lanes = this.host.nativeElement.querySelector('.timeline-track-container') ?? this.host.nativeElement;
+    this.resizeObserver.observe(lanes);
+  }
+
+  ngOnDestroy(): void {
+    this.resizeObserver?.disconnect();
+  }
+
+  /**
+   * The words in view, marked at their starts once a word gets WORD_TICKS_MIN_PX_PER_SEC, with
+   * their text from WORD_TEXT_MIN_PX_PER_SEC: where a snap would land, seen before dragging.
+   */
+  private layoutWords(): void {
+    const words = this.words;
+    const visible = this.duration / this.zoomState.level;
+    const pxPerSec = visible > 0 ? this.widthPx / visible : 0;
+    if (!words || pxPerSec < WORD_TICKS_MIN_PX_PER_SEC) {
+      this.wordMarks = [];
+      return;
+    }
+    const from = this.zoomState.offset;
+    const [first, last] = wordsInView(words, from, from + visible);
+    const showText = pxPerSec >= WORD_TEXT_MIN_PX_PER_SEC;
+    const marks: WordMark[] = [];
+    for (let i = first; i < last; i++) {
+      if (words.starts[i] < from) continue;
+      const next = i + 1 < words.starts.length ? words.starts[i + 1] : words.ends[i];
+      marks.push({
+        left: ((words.starts[i] - from) / visible) * 100,
+        width: (Math.max(0, next - words.starts[i]) / visible) * 100,
+        text: showText ? words.texts[i] : null,
+      });
+    }
+    this.wordMarks = marks;
+  }
+
+  /** The snap line's place on the track (percent), or null when it is out of view. */
+  get snapLine(): number | null {
+    const t = this.snapTime;
+    if (t === null) return null;
+    const span = visibleSpan(t, t, this.duration, this.zoomState);
+    return span ? span.left : null;
+  }
+
   ngOnChanges(changes: SimpleChanges): void {
+    if (changes['words'] || changes['zoomState'] || changes['duration']) this.layoutWords();
     if (changes['sections']) {
       const split = splitBands(this.sections);
       this.bands = [

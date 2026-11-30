@@ -63,6 +63,8 @@ import { CutRoomComponent } from '../cut-room/cut-room.component';
 import { FCP_AUDIO_GREEN } from '../fcp-look/fcp-look';
 import { VideoWaveform } from '../fcp-look/video-waveform';
 import { CutRoomService } from '../cut-room/cut-room.service';
+import { WordSnapService, readyWords, snapUnavailableReason } from '../word-snap/word-snap.service';
+import { SNAP_KEY, SnapSide, snapActive, snapEdge } from '../word-snap/word-snap';
 import { CutRoomEdit } from '../cut-room/timeline/cut-timeline.component';
 import { CutRoomState, appendClip, clipFromSection, isKept, keptSpans, returnToBin, syncWithSections, withExportsOf } from '../cut-room/cut-room-model';
 
@@ -213,6 +215,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   private pipelinePresets = inject(PipelinePresetsService);
   private zone = inject(NgZone);
   private cutRooms = inject(CutRoomService);
+  private wordSnap = inject(WordSnapService);
 
   private readonly API_BASE = getApiBase();
   private readonly MAX_TABS = 15;
@@ -342,6 +345,12 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
     if ((event.key === 'j' || event.key === 'J') && !event.metaKey && !event.ctrlKey) {
       event.preventDefault();
       this.decreasePlaybackSpeed();
+    }
+
+    // N: Snap to words on or off
+    if (event.key.toLowerCase() === SNAP_KEY && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      event.preventDefault();
+      this.toggleSnapToWords();
     }
 
     // A for cursor tool
@@ -839,6 +848,51 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   /** The Cut Room view is open over Scout (Scout stays as it was underneath). */
   cutRoomOpen = signal(false);
   /** The open video's Cut Room: its timeline and its finished files. */
+  // ── Snap to words (N): edges dragged on the timeline land on the transcript's words ──
+  /** The open video's words, as far as they are known. */
+  videoWords = computed(() => {
+    const id = this.videoId();
+    return id ? this.wordSnap.wordsOf(id)() : null;
+  });
+  /** Its words with their times, when it has them. */
+  snapWords = computed(() => readyWords(this.videoWords()));
+  /** The toggle, shared with the Cut Room and remembered. */
+  snapToWords = this.wordSnap.enabled;
+  /** Why snapping isn't available for this video (null: it is). */
+  snapUnavailable = computed(() => snapUnavailableReason(this.videoWords()));
+  /** Where a dragged edge has snapped to a word, for the snap line; null while not snapped. */
+  snapLineTime = signal<number | null>(null);
+
+  toggleSnapToWords(): void {
+    if (this.snapUnavailable()) return;
+    this.wordSnap.toggle();
+  }
+
+  /**
+   * A dragged edge at `time` on its word: the nearest word start (a start edge) or end (an end
+   * edge) within a few pixels, while Snap to words is on (⌥ held inverts it for the drag). Moves
+   * the snap line there, or takes it away.
+   */
+  private snapDraggedEdge(time: number, side: SnapSide, event: MouseEvent): number {
+    const words = readyWords(this.videoWords());
+    if (!words || !snapActive(this.snapToWords(), event.altKey)) {
+      this.snapLineTime.set(null);
+      return time;
+    }
+    const result = snapEdge(time, side, words, this.timelinePixelsPerSecond());
+    this.snapLineTime.set(result.snapped ? result.time : null);
+    return result.time;
+  }
+
+  /** The track's pixels per second at the current zoom (0 when it isn't laid out). */
+  private timelinePixelsPerSecond(): number {
+    const container = document.querySelector('.track-content .timeline-track-container') as HTMLElement | null;
+    const state = this.editorState();
+    const visible = state.duration / state.zoomState.level;
+    if (!container || !(visible > 0)) return 0;
+    return container.getBoundingClientRect().width / visible;
+  }
+
   cutRoomState = computed(() => this.cutRooms.stateOf(this.videoId()));
   cutRoomReady = computed(() => this.cutRooms.isLoaded(this.videoId()));
   /** The kept rows (on the Cut Room timeline or in a file) and their trimmed ranges, for the side panel's ticks and rows. */
@@ -1360,6 +1414,9 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
               filename: video.name,
               fileSize: video.size || 0
             }));
+
+            // Its words with their times, for Snap to words (read again on each open: they may be new)
+            void this.wordSnap.load(videoId);
 
             // Load transcript separately (non-blocking)
             this.loadTranscriptForVideo(videoId).catch(err => {
@@ -2261,7 +2318,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
 
       if (this.draggingHandle === 'left') {
         // Dragging left handle - update start time
-        const newStart = Math.min(time, selection.endTime - 0.1);
+        const newStart = Math.min(this.snapDraggedEdge(time, 'start', e), selection.endTime - 0.1);
         this.highlightSelection.set({
           startTime: Math.max(0, newStart),
           endTime: selection.endTime
@@ -2270,7 +2327,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
         this.seekTo(Math.max(0, newStart));
       } else if (this.draggingHandle === 'right') {
         // Dragging right handle - update end time
-        const newEnd = Math.max(time, selection.startTime + 0.1);
+        const newEnd = Math.max(this.snapDraggedEdge(time, 'end', e), selection.startTime + 0.1);
         this.highlightSelection.set({
           startTime: selection.startTime,
           endTime: Math.min(this.editorState().duration, newEnd)
@@ -2282,6 +2339,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
 
     const onMouseUp = () => {
       this.draggingHandle = null;
+      this.snapLineTime.set(null);
       document.body.style.cursor = '';
       document.removeEventListener('mousemove', onMouseMove);
       document.removeEventListener('mouseup', onMouseUp);
@@ -2698,11 +2756,13 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
       if (time === null) return;
 
       if (handle === 'left') {
-        current = { ...current, startTime: Math.max(0, Math.min(time, current.endTime - MIN_LENGTH)) };
+        const at = this.snapDraggedEdge(time, 'start', e);
+        current = { ...current, startTime: Math.max(0, Math.min(at, current.endTime - MIN_LENGTH)) };
         this.seekTo(current.startTime);
       } else {
         const duration = this.editorState().duration;
-        current = { ...current, endTime: Math.min(duration, Math.max(time, current.startTime + MIN_LENGTH)) };
+        const at = this.snapDraggedEdge(time, 'end', e);
+        current = { ...current, endTime: Math.min(duration, Math.max(at, current.startTime + MIN_LENGTH)) };
         this.seekTo(current.endTime);
       }
       applyBounds(current);
@@ -2710,6 +2770,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
 
     const onMouseUp = async () => {
       document.body.style.cursor = '';
+      this.snapLineTime.set(null);
       document.removeEventListener('mousemove', onMouseMove);
       document.removeEventListener('mouseup', onMouseUp);
 
@@ -3002,8 +3063,14 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
       }
       const time = this.getTimeFromMousePositionDocument(event);
       if (gesture?.dragged && time !== null && this.selectionStart() !== null) {
-        const startTime = Math.min(this.selectionStart()!, time);
-        const endTime = Math.max(this.selectionStart()!, time);
+        // Both edges on their words: the pressed point and where the pointer is now, each as the
+        // start or the end it has become. The snap line follows the edge being dragged.
+        const anchor = this.selectionStart()!;
+        const forward = time >= anchor;
+        const fixed = this.snapDraggedEdge(anchor, forward ? 'start' : 'end', event);
+        const moving = this.snapDraggedEdge(time, forward ? 'end' : 'start', event);
+        const startTime = Math.min(fixed, moving);
+        const endTime = Math.max(fixed, moving);
         this.highlightSelection.set({ startTime, endTime });
       }
     } else if (this.isDraggingTimeline) {
@@ -3017,6 +3084,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
 
   // Document mouse up to stop dragging
   private onDocumentMouseUp = () => {
+    this.snapLineTime.set(null);
     if (this.isSelecting()) {
       this.isSelecting.set(false);
       const gesture = this.highlightGesture;

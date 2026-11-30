@@ -156,6 +156,23 @@
                     <path d="M3.5 18.5l4-4L11 18v3H8l-4.5-2.5zM20.7 7c.4-.4.4-1 0-1.4l-2.3-2.3c-.4-.4-1-.4-1.4 0l-1.5 1.5 3.7 3.7L20.7 7zM6 12.5L16.5 2l3.7 3.7L9.7 16.2l-4.2.5.5-4.2z"/>
                   </svg>
                 </button>
+                <!-- Snap to words: dragged edges land on the transcript's words (N; hold ⌥ to invert while dragging) -->
+                <button
+                  class="tool-btn snap-btn"
+                  [class.active]="snapToWords() && !snapUnavailable()"
+                  [disabled]="!!snapUnavailable()"
+                  [attr.aria-pressed]="snapToWords() && !snapUnavailable()"
+                  aria-label="Snap to words"
+                  (click)="toggleSnapToWords()"
+                  [title]="snapUnavailable() ?? (snapToWords()
+                    ? 'Snap to words is on: dragged edges land on the nearest word (N). Hold ⌥ while dragging to place one freely.'
+                    : 'Snap to words is off (N). Hold ⌥ while dragging to snap one edge to the nearest word.')">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M5 3h5v8a2 2 0 0 0 4 0V3h5v8a7 7 0 0 1-14 0z"/>
+                    <line x1="5" y1="7.5" x2="10" y2="7.5"/>
+                    <line x1="14" y1="7.5" x2="19" y2="7.5"/>
+                  </svg>
+                </button>
               </div>
 
               <!-- Scale Control -->
@@ -330,6 +347,8 @@
                     [waveformColor]="settings().waveformColor"
                     [selection]="highlightSelection()"
                     [keptSpans]="keptOutlineSpans()"
+                    [snapTime]="snapLineTime()"
+                    [words]="snapWords()"
                     (sectionClick)="onSectionClick($event)"
                     (sectionHover)="onSectionHover($event)"
                     (sectionResizeStart)="onSectionResizeStart($event)"

@@ -13,6 +13,7 @@ import { VideoWaveform } from '../../fcp-look/video-waveform';
 import { RULER_H, RIBBON_H, LANE_PAD_TOP, CLIP_TRACK_H, EDGE_GRAB_PX, JOIN_W, JOIN_H, ZOOM_MAX } from './timeline-metrics';
 import { CLIP_INSET_Y, CLIP_LABEL_H } from '../../fcp-look/fcp-look';
 import { isMultiPick } from './editor-math';
+import { WORD_TEXT_MIN_PX_PER_SEC, WORD_TICKS_MIN_PX_PER_SEC, WordTimes, snapActive, snapEdge, wordsInView } from '../../word-snap/word-snap';
 import { MarqueeBox, MarqueeDrag, MarqueeView, clipsInMarquee, marqueeAutoScroll, marqueeBox } from './marquee';
 
 /** An edit from the timeline. `label` null: live (a trim in progress), not an undo step yet. */
@@ -72,6 +73,9 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
   @Input() playing = false;
   /** A drag from the bin is over the timeline: where it would land, in timeline seconds. */
   @Input() externalDropAt: number | null = null;
+  /** The video's words with their times (null: none), and whether trims snap to them (N; ⌥ inverts). */
+  @Input() words: WordTimes | null = null;
+  @Input() snapToWords = false;
 
   @Output() edit = new EventEmitter<CutRoomEdit>();
   @Output() seek = new EventEmitter<number>();
@@ -106,6 +110,8 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
   private resizeObserver?: ResizeObserver;
   private gesture: Gesture | null = null;
   private hoverEdge: { clipId: string; side: 'in' | 'out' } | null = null;
+  /** The trimmed edge that has snapped to a word, for the snap line. */
+  private snappedEdge: { clipId: string; side: 'in' | 'out' } | null = null;
 
   /** The readout beside the pointer: a trim's new in/out and how far past the box it reaches. */
   readout: { text: string; x: number; y: number } | null = null;
@@ -248,6 +254,33 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     return out;
   }
 
+  /** The snapped edge's place on the timeline: the clip's start for an in point, its end for an out point. */
+  private snapLineTime(): number | null {
+    const e = this.snappedEdge;
+    if (!e) return null;
+    const p = this.layout.clips.find(c => c.clip.sectionId === e.clipId);
+    return p ? (e.side === 'in' ? p.start : p.end) : null;
+  }
+
+  /** Zoomed in far enough: the words each clip in view plays, at their places on the timeline. */
+  private wordMarks(): Array<{ t: number; text: string | null }> {
+    const words = this.words;
+    if (!words || this.pxPerSec < WORD_TICKS_MIN_PX_PER_SEC) return [];
+    const showText = this.pxPerSec >= WORD_TEXT_MIN_PX_PER_SEC;
+    const from = this.scrollOffset;
+    const to = from + this.viewportSec;
+    const marks: Array<{ t: number; text: string | null }> = [];
+    for (const p of this.layout.clips) {
+      if (p.end < from || p.start > to) continue;
+      const [first, last] = wordsInView(words, p.clip.in, p.clip.out);
+      for (let i = first; i < last; i++) {
+        if (words.starts[i] < p.clip.in) continue;
+        marks.push({ t: p.start + (words.starts[i] - p.clip.in), text: showText ? words.texts[i] : null });
+      }
+    }
+    return marks;
+  }
+
   private buildScene(): TimelineScene {
     const g = this.gesture;
     const lifted = g?.kind === 'move' ? g.id : null;
@@ -278,6 +311,8 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
       dropAt: g?.kind === 'move' && !g.remove ? this.seamTime(g.gap, g.id) : this.externalDropAt,
       activeEdge: g?.kind === 'trim' ? { clipId: g.id, side: g.side } : this.hoverEdge,
       renamingStoryId: this.renaming?.id ?? null,
+      snapAt: this.snapLineTime(),
+      wordMarks: this.wordMarks(),
     };
   }
 
@@ -568,9 +603,19 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
       } else if (g.kind === 'scrollbar') {
         this.setScrollFromScrollbar(ev.clientX, g.grabDx);
       } else if (g.kind === 'trim') {
-        const time = g.t0 + (ev.clientX - g.x0) / this.pxPerSec;
-        this.edit.emit({ next: trimClip(g.before, g.id, g.side, time, this.duration), label: null });
-        this.showTrimReadout(ev);
+        let time = g.t0 + (ev.clientX - g.x0) / this.pxPerSec;
+        // Snap to words: an in point onto a word's start, an out point onto a word's end.
+        this.snappedEdge = null;
+        if (this.words && snapActive(this.snapToWords, ev.altKey)) {
+          const snap = snapEdge(time, g.side === 'in' ? 'start' : 'end', this.words, this.pxPerSec);
+          time = snap.time;
+          if (snap.snapped) this.snappedEdge = { clipId: g.id, side: g.side };
+        }
+        const next = trimClip(g.before, g.id, g.side, time, this.duration);
+        this.edit.emit({ next, label: null });
+        this.requestRender();
+        // The readout reads the trim just made: the state input catches up only on the next check.
+        this.showTrimReadout(ev, next);
       } else if (g.kind === 'press') {
         if (Math.hypot(ev.clientX - g.x0, ev.clientY - g.y0) < DRAG_THRESHOLD_PX) return;
         this.gesture = { kind: 'move', id: g.id, gap: 0, remove: false };
@@ -595,6 +640,7 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
   private readonly onWindowUp = (ev: PointerEvent | MouseEvent) => {
     const g = this.gesture;
     this.gesture = null;
+    this.snappedEdge = null;
     this.detachWindow();
     this.zone.run(() => {
       this.cdr.markForCheck();
@@ -667,10 +713,10 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     this.requestRender();
   }
 
-  private showTrimReadout(ev: PointerEvent | MouseEvent): void {
+  private showTrimReadout(ev: PointerEvent | MouseEvent, state: CutRoomState = this.state): void {
     const g = this.gesture;
     if (g?.kind !== 'trim') return;
-    const c = this.state.clips[g.id];
+    const c = state.clips[g.id];
     if (!c) return;
     const delta = g.side === 'in' ? c.boxStart - c.in : c.out - c.boxEnd;
     const sign = delta >= 0 ? '+' : '-';

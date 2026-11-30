@@ -929,6 +929,17 @@
           background: var(--light-orange);
         }
       }
+
+      // Snap to words with no words to snap to: there, but greyed, its tooltip saying why.
+      &:disabled {
+        opacity: 0.4;
+        cursor: default;
+
+        &:hover {
+          background: transparent;
+          color: var(--text-secondary);
+        }
+      }
     }
   }
 }

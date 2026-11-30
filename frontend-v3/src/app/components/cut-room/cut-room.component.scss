@@ -508,6 +508,18 @@
   }
 
   .finalize-btn { flex: 0 0 auto; }
+
+  // The magnet: lit orange while Snap to words is on.
+  .snap-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    padding: 0;
+
+    &.on { color: #fff; background: #ff6b35; border-color: #ff6b35; }
+    &.on:hover:not(:disabled) { background: #ff7f4f; border-color: #ff7f4f; }
+  }
 }
 
 .room-timeline {

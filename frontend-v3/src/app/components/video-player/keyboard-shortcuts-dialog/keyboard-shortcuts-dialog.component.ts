@@ -234,6 +234,8 @@ export class KeyboardShortcutsDialogComponent {
         { keys: ['R'], description: 'Range tool: drag a range to add a marker' },
         { keys: ['M'], description: 'Add marker at playhead' },
         { keys: ['Shift', 'M'], description: 'Add marker for selection' },
+        { keys: ['N'], description: 'Snap to words on / off (Scout and the Cut Room)' },
+        { keys: ['\u2325', 'drag'], description: 'Drag an edge with Snap to words the other way' },
       ]
     },
     {
