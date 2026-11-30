@@ -22,15 +22,15 @@ const trump = { title: 'Trump on the ruling', first_words: 'Then Trump posted ab
 const tag = (args: unknown) => `<tool_use>\n${JSON.stringify({ name: 'add_marker', arguments: args })}\n</tool_use>`;
 
 describe('placeMarker', () => {
-  it('exact and fuzzy quotes land on their sentences\' times', () => {
-    expect(placeMarker(transcript, { title: 'T', firstWords: 'Then Trump posted about the ruling', lastWords: 'disgrace to the country.', note: null, set: null }))
+  it('exact and fuzzy quotes land on their sentences\' times', async () => {
+    expect(await placeMarker(transcript, { title: 'T', firstWords: 'Then Trump posted about the ruling', lastWords: 'disgrace to the country.', note: null, set: null }))
       .toMatchObject({ startSeconds: 600, endSeconds: 612 });
-    expect(placeMarker(transcript, { title: 'B', firstWords: 'today we start with the budjet fight', lastWords: 'nobody expected it', note: null, set: null }))
+    expect(await placeMarker(transcript, { title: 'B', firstWords: 'today we start with the budjet fight', lastWords: 'nobody expected it', note: null, set: null }))
       .toMatchObject({ startSeconds: 4, endSeconds: 15 });
   });
 
-  it('words that are not in the transcript are not placed', () => {
-    expect(placeMarker(transcript, { title: 'X', firstWords: 'the moon landing was faked', lastWords: 'nobody expected it', note: null, set: null })).toBeNull();
+  it('words that are not in the transcript are not placed', async () => {
+    expect(await placeMarker(transcript, { title: 'X', firstWords: 'the moon landing was faked', lastWords: 'nobody expected it', note: null, set: null })).toBeNull();
   });
 });
 

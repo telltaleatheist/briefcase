@@ -88,7 +88,9 @@
  * is refused 499 `cancelled`.
  */
 import { randomUUID } from 'crypto';
-import { HttpException, HttpStatus, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import { HttpException, HttpStatus, Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
+import { WaveformService } from '../database/waveform.service';
+import { wordSnapperFor } from '../analysis/word-snap-audio';
 import { CrucibleUnreachable } from '@crucible/client';
 import { DatabaseService } from '../database/database.service';
 import { CrucibleReadinessService } from '../crucible/readiness.service';
@@ -214,6 +216,8 @@ export class VideoChatService implements OnModuleDestroy {
     private readonly chat: CrucibleChatService,
     private readonly readiness: CrucibleReadinessService,
     private readonly websocket: WebSocketService,
+    /** The video's sound, for refining a marker's edges at its words (analysis/word-snap-audio.ts). */
+    @Optional() private readonly waveform?: WaveformService,
     // TEMPORARY (claude-cli): the user's exception to Crucible-only AI.
     private readonly claudeCli: ClaudeCliService = new ClaudeCliService(),
   ) {}
@@ -358,7 +362,17 @@ export class VideoChatService implements OnModuleDestroy {
       if (sentences.length === 0) {
         throw new VideoChatError(HttpStatus.UNPROCESSABLE_ENTITY, 'no_transcript', 'This video has no transcript yet. Transcribe it first, then ask.');
       }
-      const transcript = chatTranscript(sentences, { chapters, duration: video?.duration_seconds ?? null });
+      // The video's words with their times, read with the rest (none: markers keep cue times).
+      const snapSource = {
+        words: this.database.getTranscriptWords(start.thread.videoId)?.words ?? [],
+        fps: video?.fps && video.fps > 0 ? video.fps : null,
+        videoPath: video?.current_path ?? null,
+      };
+      const transcript = chatTranscript(sentences, {
+        chapters,
+        duration: video?.duration_seconds ?? null,
+        snapper: (s) => wordSnapperFor(s, snapSource, this.waveform ?? null),
+      });
       const title = video?.title || video?.filename || 'untitled';
       const result = await this.answer(threadId, choice, server, title, start.history, question, transcript, answerSignal);
       // Stopped as the answer came in: nothing is stored.

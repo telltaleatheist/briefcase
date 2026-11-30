@@ -171,6 +171,8 @@ describe('AIAnalysisService: chapters from the scorer, flags from the flags mode
       description: 'Calls opponents vermin — He calls them communists, vermin and traitors.',
       start_time: '00:00:20',
       end_time: '00:01:00',
+      start_seconds: 20,
+      end_seconds: 60,
       quotes: [{ timestamp: '00:00:20', text: LINES.slice(2, 6).join(' ') }],
       verdict: 'flag',
       ranker: 'highlights-v1',

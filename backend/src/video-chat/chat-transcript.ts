@@ -15,6 +15,7 @@
 import type { RankedSentence } from '../analysis/flag-windows';
 import { formatHms } from '../analysis/analysis-parts';
 import { chunkWords, type ChunkWords } from '../analysis/passage-anchor';
+import type { WordSnapper } from '../analysis/word-snap';
 
 /** A video without stored chapters is mapped in parts of this many seconds. */
 export const PART_SECONDS = 600;
@@ -48,14 +49,19 @@ export interface ChatTranscript {
   chaptered: boolean;
   /** Seconds: the video's, when known, else the last sentence's end. */
   duration: number;
+  /** The video's words over these sentences, placing markers on them (none: cue times). */
+  snapper: WordSnapper | null;
 }
 
-export function chatTranscript(sentences: RankedSentence[], options: { chapters?: StoredChapter[]; duration?: number | null } = {}): ChatTranscript {
+export function chatTranscript(
+  sentences: RankedSentence[],
+  options: { chapters?: StoredChapter[]; duration?: number | null; snapper?: (sentences: RankedSentence[]) => WordSnapper } = {},
+): ChatTranscript {
   const lastEnd = sentences.length > 0 ? sentences[sentences.length - 1].end : 0;
   const duration = options.duration && options.duration > 0 ? Math.max(options.duration, lastEnd) : lastEnd;
   const chapters = [...(options.chapters ?? [])].sort((a, b) => a.start - b.start);
   const parts = chapters.length > 0 ? chapterParts(sentences, chapters) : tenMinuteParts(sentences, duration);
-  return { sentences, words: chunkWords(sentences), parts, chaptered: chapters.length > 0, duration };
+  return { sentences, words: chunkWords(sentences), parts, chaptered: chapters.length > 0, duration, snapper: options.snapper?.(sentences) ?? null };
 }
 
 /**

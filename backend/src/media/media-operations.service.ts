@@ -3,6 +3,8 @@
 // Through Crucible, keys are the serving server's (Settings › AI): no local key is required.
 import { Injectable, Logger } from '@nestjs/common';
 import { MediaEventService } from './media-event.service';
+import { WaveformService } from '../database/waveform.service';
+import { wordSnapperFor } from '../analysis/word-snap-audio';
 import { MediaProcessingService } from './media-processing.service';
 import { WhisperService, isTranscriptionRetryable, type WhisperRoute } from './whisper.service';
 import { DownloaderService } from '../downloader/downloader.service';
@@ -55,6 +57,7 @@ export class MediaOperationsService {
     private readonly thumbnailService: ThumbnailService,
     private readonly webArchiveService: WebArchiveService,
     private readonly configService: SharedConfigService,
+    private readonly waveformService: WaveformService,
   ) {}
 
   /**
@@ -724,6 +727,12 @@ export class MediaOperationsService {
       // Parse SRT to segments
       const segments = this.parseSrtToSegments(transcriptSrt);
 
+      // Its words with their times, for placing flags on them (none: cue times),
+      // and its frame rate, as the ffprobe above stored it.
+      const words = this.databaseService.getTranscriptWords(videoId)?.words ?? [];
+      const fps = this.databaseService.getVideoById(videoId)?.fps ?? null;
+      const snapSource = { words, fps: fps && fps > 0 ? fps : null, videoPath: (video.current_path as string) ?? null };
+
       // Create temp file for analysis output
       const os = require('os');
       const tmpDir = os.tmpdir();
@@ -774,6 +783,7 @@ export class MediaOperationsService {
         ...(range ? { range } : {}),
         ...(existingChapters ? { existingChapters } : {}),
         durationSeconds,
+        wordSnapper: (sentences) => wordSnapperFor(sentences, snapSource, this.waveformService),
       });
 
       // EVERY database write in this method is below this await. A cancelled
@@ -841,13 +851,12 @@ export class MediaOperationsService {
         else this.databaseService.deleteAIAnalysisSections(videoId);
         for (const section of analysisResult.sections ?? []) {
           const sectionId = `section-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-          const startSeconds = this.parseTimeToSeconds(section.start_time);
-          const endSeconds = section.end_time ? this.parseTimeToSeconds(section.end_time) : startSeconds + 30;
           this.databaseService.insertAnalysisSection({
             id: sectionId,
             videoId,
-            startSeconds,
-            endSeconds,
+            // The exact times (on the words, when the video has them), not the whole seconds shown.
+            startSeconds: section.start_seconds,
+            endSeconds: section.end_seconds,
             timestampText: `${section.start_time}${section.end_time ? ' - ' + section.end_time : ''}`,
             title: section.title ?? section.category,
             description: section.description,

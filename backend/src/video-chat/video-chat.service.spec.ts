@@ -99,6 +99,7 @@ suite('VideoChatService on a library database', () => {
       chat as any,
       (extra.readiness ?? { assertReadyNow: () => undefined }) as any,
       { emitVideoChatStatus: (p: { phase: string; detail?: string }) => phases.push(p.detail === undefined ? p.phase : `${p.phase}: ${p.detail}`) } as any,
+      undefined,
       ...(extra.claudeCli === undefined ? [] : [extra.claudeCli as any]),
     );
     return { database, service, requests, phases, libraryPath };

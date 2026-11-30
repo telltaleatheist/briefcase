@@ -77,7 +77,9 @@ describe('the add_marker tool and its guards', () => {
     const st = state();
     const tool = highlightTool(st, { from: 90, to: 179 });
     const result = await call(tool, { title: 'A', category: 'Hate', why: 'w', first_words: quote(100), last_words: tail(103) });
-    expect(result.data).toEqual({ from: 100, to: 103, start: 1000, end: 1040, title: 'A', category: 'hate', why: 'w' });
+    expect(result.data).toEqual({
+      from: 100, to: 103, first: { sentence: 100, word: 0 }, last: { sentence: 103, word: 7 }, start: 1000, end: 1040, title: 'A', category: 'hate', why: 'w',
+    });
     expect(result.content).toBe('placed "A" at 00:16:40–00:17:20');
     expect(st.placed).toHaveLength(1);
   });
@@ -119,13 +121,21 @@ describe('the add_marker tool and its guards', () => {
 
 describe('padHighlights', () => {
   const s = sentences(100, 5); // 5-second sentences
-  const marker = (from: number, to: number): HighlightMarker => ({ from, to, start: s[from].start, end: s[to].end, title: 't', category: 'hate', why: '' });
+  const marker = (from: number, to: number): HighlightMarker => ({
+    from, to, first: { sentence: from, word: 2 }, last: { sentence: to, word: 5 }, start: s[from].start, end: s[to].end, title: 't', category: 'hate', why: '',
+  });
 
   it('a short marker grows to 30 s by whole sentences, leaning on the lead-in (two before for each one after)', () => {
     const [p] = padHighlights([marker(50, 50)], s);
     expect(p.end - p.start).toBeGreaterThanOrEqual(30);
     expect(50 - p.from).toBe(4);
     expect(p.to - 50).toBe(1);
+    // Grown edges are the grown sentences' first and last words, for snapping to words.
+    expect(p.first).toEqual({ sentence: 46, word: 0 });
+    expect(p.last).toEqual({ sentence: 51, word: -1 });
+    // A long marker keeps the words that were quoted.
+    const [long] = padHighlights([marker(60, 80)], s);
+    expect([long.first, long.last]).toEqual([{ sentence: 60, word: 2 }, { sentence: 80, word: 5 }]);
   });
 
   it('never into a neighbour, never past the ends; a long marker is left as it is', () => {

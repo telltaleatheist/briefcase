@@ -34,7 +34,8 @@ import { isParked } from '../crucible/llm/errors';
 import { estimateNumCtx, numCtxMaxForModel, parseProviderModel, AITaskKind } from './model-utils';
 import { crucibleTargetOf, storedChoice } from '../crucible/llm/target';
 import { CRUCIBLE_OLLAMA_CONTEXT } from '../crucible/llm/ollama-map';
-import { assembleSentences } from './flag-windows';
+import { assembleSentences, type RankedSentence } from './flag-windows';
+import type { WordSnapper } from './word-snap';
 import {
   enabledCategories,
   findHighlights,
@@ -45,6 +46,7 @@ import {
   highlightToolDefinition,
   HIGHLIGHTS_RANKER,
   planTranscript,
+  snapHighlights,
   wholeTranscriptTokens,
 } from './flag-highlights';
 import { claudeCodec, tagCodec, ToolLoopAborted } from '../tool-harness';
@@ -118,6 +120,9 @@ export interface AnalyzedSection {
   description: string;
   start_time: string;
   end_time: string | null;
+  /** The exact times (seconds) the row is stored at; start_time and end_time are their display. */
+  start_seconds: number;
+  end_seconds: number;
   quotes: Quote[];
   /** 'flag' on every flag the flags model marked (the UI's Confirmed). Absent on chapter sections. */
   verdict?: 'flag';
@@ -217,6 +222,12 @@ export interface AnalysisOptions {
    * from a short clip that is all speech (speech-presence.ts).
    */
   durationSeconds?: number | null;
+  /**
+   * The video's words, for placing flags on them (word-snap.ts): a snapper
+   * over the sentences the flag stage reads. Absent (a run with no video, a
+   * smoke harness): flags keep their sentences' cue times.
+   */
+  wordSnapper?: (sentences: RankedSentence[]) => WordSnapper;
 }
 
 export interface TokenStats {
@@ -1162,6 +1173,7 @@ export class AIAnalysisService {
             sendProgress('analysis', lastProgress, `Finding flags: stretch ${current}/${total}...`);
           },
           signal,
+          options.wordSnapper,
         );
         flags = stage.sections;
         flagWarnings.push(...stage.warnings);
@@ -1481,6 +1493,7 @@ export class AIAnalysisService {
     /** Called as stretch `current` (1-based) of `total` starts. */
     onWindow: (current: number, total: number) => void,
     signal: AbortSignal | undefined,
+    wordSnapper: ((sentences: RankedSentence[]) => WordSnapper) | undefined,
   ): Promise<{ sections: AnalyzedSection[]; warnings: string[] }> {
     const sentences = assembleSentences(segments);
     const enabled = enabledCategories(categories);
@@ -1553,7 +1566,11 @@ export class AIAnalysisService {
       throw error;
     }
 
-    const sections: AnalyzedSection[] = result.markers.map((marker) => {
+    // On the words, when the video's words have times (word-snap.ts).
+    const snapper = wordSnapper?.(sentences);
+    const markers = snapper ? await snapHighlights(result.markers, snapper) : result.markers;
+    if (snapper?.hasWords) this.logger.log(`[Flags] ${markers.length} flag(s) placed on their words`);
+    const sections: AnalyzedSection[] = markers.map((marker) => {
       const text = sentences.slice(marker.from, marker.to + 1).map((sentence) => sentence.text).join(' ');
       return {
         category: marker.category,
@@ -1561,6 +1578,8 @@ export class AIAnalysisService {
         description: highlightReason(marker),
         start_time: this.formatDisplayTime(marker.start),
         end_time: this.formatDisplayTime(marker.end),
+        start_seconds: marker.start,
+        end_seconds: marker.end,
         quotes: [{ timestamp: this.formatDisplayTime(marker.start), text }],
         verdict: 'flag',
         ranker: HIGHLIGHTS_RANKER,

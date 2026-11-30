@@ -27,6 +27,11 @@
  *   padding     after every stretch is done, a marker under 30 seconds grows
  *               by whole sentences, two before for each one after (a clip
  *               needs its lead-in), never into a neighbour;
+ *   words       last, when the video's words have times, each marker starts
+ *               at its first word and ends at its last (the quoted ones, or
+ *               the padding's sentence edges), refined against the sound and
+ *               put on a frame (word-snap.ts, snapHighlights); without them
+ *               it keeps its sentences' cue times;
  *   rows        each marker is one flag (verdict 'flag', ranker
  *               'highlights-v1', no score): its category, its title, and
  *               "title — why" as the reason the lists show.
@@ -47,7 +52,8 @@ import {
   highlightResults,
   highlightToolParameters,
 } from './prompts/flag-highlights-prompts';
-import { chunkWords, matchPassage } from './passage-anchor';
+import { chunkWords, matchPassage, type WordRef } from './passage-anchor';
+import type { WordSnapper } from './word-snap';
 import type { RankedSentence } from './flag-windows';
 import { formatHms } from './analysis-parts';
 
@@ -79,10 +85,18 @@ export interface SentenceRange {
   to: number;
 }
 
-/** A placed marker: its sentences, its times (the sentences' segment times), and what the model said about it. */
+/**
+ * A placed marker: its sentences, its first and last words, its times (the
+ * sentences' segment times, or once snapHighlights has placed it, its words'),
+ * and what the model said about it.
+ */
 export interface HighlightMarker {
   from: number;
   to: number;
+  /** Its first word (in sentence `from`; `word: -1` is a sentence's last). */
+  first: WordRef;
+  /** Its last word (in sentence `to`). */
+  last: WordRef;
   start: number;
   end: number;
   title: string;
@@ -212,7 +226,9 @@ export function highlightTool(state: HighlightToolState, window: SentenceRange, 
       if (to < window.from || from > window.to) return { content: highlightResults.outsideStretch(title) };
       const twin = state.placed.find((p) => mostlyOverlaps({ start, end }, p));
       if (twin) return { content: highlightResults.alreadyPlaced(twin.title, formatHms(twin.start), formatHms(twin.end)) };
-      const marker: HighlightMarker = { from, to, start, end, title, category, why: str('why') };
+      const first = { sentence: scope.from + hit.first.sentence, word: hit.first.word };
+      const last = { sentence: scope.from + hit.last.sentence, word: hit.last.word };
+      const marker: HighlightMarker = { from, to, first, last, start, end, title, category, why: str('why') };
       state.placed.push(marker);
       return { content: highlightResults.placed(title, formatHms(start), formatHms(end)), data: marker };
     },
@@ -250,9 +266,34 @@ export function padHighlights(
       else to++;
       k++;
     }
-    out.push({ ...m, from, to, start: sentences[from].start, end: sentences[to].end });
+    out.push({
+      ...m,
+      from,
+      to,
+      // Grown by a sentence: that edge is now the sentence's first (or last) word.
+      first: from === m.from ? m.first : { sentence: from, word: 0 },
+      last: to === m.to ? m.last : { sentence: to, word: -1 },
+      start: sentences[from].start,
+      end: sentences[to].end,
+    });
   }
   return out;
+}
+
+/**
+ * The markers on their words (word-snap.ts): each edge whose word has a time
+ * moves to it (refined against the sound, on a frame); an edge whose word has
+ * none keeps its sentence's cue time. The snapper must be over the same
+ * sentences the markers index.
+ */
+export async function snapHighlights(markers: readonly HighlightMarker[], snapper: WordSnapper): Promise<HighlightMarker[]> {
+  if (!snapper.hasWords) return [...markers];
+  return Promise.all(markers.map(async (m) => {
+    const edges = await snapper.place(m.first, m.last);
+    const start = edges.start ?? m.start;
+    const end = edges.end ?? m.end;
+    return end > start ? { ...m, start, end } : { ...m };
+  }));
 }
 
 // =============================================================================

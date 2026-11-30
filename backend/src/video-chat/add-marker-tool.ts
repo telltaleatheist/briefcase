@@ -42,14 +42,23 @@ export interface PlacedMarker extends MarkerRequest {
 }
 
 /**
- * Where a requested marker lands: its quoted passage's sentences' times, or
- * null when its words aren't found. `near`: the sentence (index) the model
- * said it starts in.
+ * Where a requested marker lands: from its first quoted word to its last when
+ * the words have times, else its quoted passage's sentences' times; null when
+ * its words aren't found. `near`: the sentence (index) the model said it
+ * starts in.
  */
-export function placeMarker(transcript: ChatTranscript, request: MarkerRequest, near?: number): PlacedMarker | null {
+export async function placeMarker(transcript: ChatTranscript, request: MarkerRequest, near?: number): Promise<PlacedMarker | null> {
   const hit = matchPassage(transcript.words, request.firstWords, request.lastWords, near);
   if (!hit) return null;
-  return { ...request, startSeconds: transcript.sentences[hit.from].start, endSeconds: transcript.sentences[hit.to].end };
+  let startSeconds = transcript.sentences[hit.from].start;
+  let endSeconds = transcript.sentences[hit.to].end;
+  if (transcript.snapper?.hasWords) {
+    const edges = await transcript.snapper.place(hit.first, hit.last);
+    const start = edges.start ?? startSeconds;
+    const end = edges.end ?? endSeconds;
+    if (end > start) [startSeconds, endSeconds] = [start, end];
+  }
+  return { ...request, startSeconds, endSeconds };
 }
 
 /** add_marker over one transcript, for one answer. Arguments missing a title or an anchor are refused by name (the harness tells the model). */
@@ -67,7 +76,7 @@ export function addMarkerTool(transcript: ChatTranscript): Tool<Record<string, u
       const sentence = Number(args['sentence']);
       const near = Number.isInteger(sentence) && sentence >= 1 && sentence <= transcript.sentences.length ? sentence - 1 : undefined;
       const request: MarkerRequest = { title: str('title'), firstWords: str('first_words'), lastWords: str('last_words'), note: str('note') || null, set: str('set') || null };
-      const placed = placeMarker(transcript, request, near);
+      const placed = await placeMarker(transcript, request, near);
       if (placed === null) return { content: markerNotFoundResult(request.title, request.firstWords, request.lastWords) };
       const span = `${placed.startSeconds}-${placed.endSeconds}`;
       if (placedSpans.has(span)) return { content: markerAlreadyPlacedResult(placed.title, formatHms(placed.startSeconds), formatHms(placed.endSeconds)) };

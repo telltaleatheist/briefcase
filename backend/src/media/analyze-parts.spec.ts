@@ -54,7 +54,7 @@ function fakeRun(opts: AnalysisOptions): AnalysisResult {
     ...(opts.range ? { range: opts.range } : {}),
     sections_count: flags.length,
     sections: flags.map((f) => ({
-      category: 'hate', title: f.what, description: f.what, start_time: hms(f.start), end_time: hms(f.start + 20), quotes: [],
+      category: 'hate', title: f.what, description: f.what, start_time: hms(f.start), end_time: hms(f.start + 20), start_seconds: f.start, end_seconds: f.start + 20, quotes: [],
       verdict: 'flag' as const, ranker: 'highlights-v1' as const,
     })),
     chapters: made.includes('chapters')
@@ -124,7 +124,7 @@ suite('analyzeVideo replaces only the parts it made', () => {
     const events = { emitTaskProgress: () => undefined, emitAnalysisCompleted: jestFn() };
     media = new MediaOperationsService(
       {} as any, {} as any, db, {} as any, {} as any, aiAnalysis as any, events as any, {} as any, {} as any, {} as any,
-      { getConfigDir: () => dir } as any,
+      { getConfigDir: () => dir } as any, {} as any,
     );
     (media as any).verifyVideoMetadata = async () => undefined; // no ffprobe in a spec
   });

@@ -105,18 +105,28 @@ export interface ChunkWords {
   words: string[];
   /** Sentence index (into the chunk's sentences) of each word. */
   sentenceOf: number[];
+  /** Each word's place in its sentence (0 = its first word). */
+  ordinal: number[];
+}
+
+/** A word of the transcript: its sentence (an index) and its place in it (0 = the first word). */
+export interface WordRef {
+  sentence: number;
+  word: number;
 }
 
 export function chunkWords(sentences: Array<Pick<RankedSentence, 'text'>>): ChunkWords {
   const words: string[] = [];
   const sentenceOf: number[] = [];
+  const ordinal: number[] = [];
   sentences.forEach((sentence, index) => {
-    for (const word of anchorWords(sentence.text)) {
+    anchorWords(sentence.text).forEach((word, k) => {
       words.push(word);
       sentenceOf.push(index);
-    }
+      ordinal.push(k);
+    });
   });
-  return { words, sentenceOf };
+  return { words, sentenceOf, ordinal };
 }
 
 /**
@@ -126,10 +136,21 @@ export function chunkWords(sentences: Array<Pick<RankedSentence, 'text'>>): Chun
  */
 export const NEAR_SENTENCE_SLACK = 2;
 
+/** Where a passage was found: its sentences (indices into the chunk's), and its first and last words. */
+export interface PassageHit {
+  from: number;
+  to: number;
+  /** The first quoted word (its sentence is `from`). */
+  first: WordRef;
+  /** The last quoted word (its sentence is `to`). */
+  last: WordRef;
+}
+
 /**
  * The sentences a passage covers, as indices into the chunk's sentences: the
  * sentence its first words start in to the sentence its last words end in,
- * the last words found at or after the first. Null when either anchor can't be
+ * the last words found at or after the first, with the first and last
+ * quoted words themselves. Null when either anchor can't be
  * found: the passage is dropped and counted, never guessed.
  *
  * `near` (a sentence index) is where the passage is said to start, for a
@@ -138,7 +159,7 @@ export const NEAR_SENTENCE_SLACK = 2;
  * hint, not a limit: a wrong number never loses a quote that is in the
  * transcript).
  */
-export function matchPassage(chunk: ChunkWords, firstWords: string, lastWords: string, near?: number): { from: number; to: number } | null {
+export function matchPassage(chunk: ChunkWords, firstWords: string, lastWords: string, near?: number): PassageHit | null {
   const first = anchorWords(firstWords);
   let start: AnchorHit | null = null;
   if (near !== undefined) {
@@ -151,5 +172,10 @@ export function matchPassage(chunk: ChunkWords, firstWords: string, lastWords: s
   // passage), but must end no earlier than they do.
   const end = findAnchor(chunk.words, anchorWords(lastWords), start.from, start.to);
   if (!end) return null;
-  return { from: chunk.sentenceOf[start.from], to: chunk.sentenceOf[end.to] };
+  return {
+    from: chunk.sentenceOf[start.from],
+    to: chunk.sentenceOf[end.to],
+    first: { sentence: chunk.sentenceOf[start.from], word: chunk.ordinal[start.from] },
+    last: { sentence: chunk.sentenceOf[end.to], word: chunk.ordinal[end.to] },
+  };
 }
