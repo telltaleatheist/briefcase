@@ -34,7 +34,8 @@ export type BackendTaskType =
   | 'transcribe'
   | 'analyze'
   | 'analyze-webpage'
-  | 'export-clip';
+  | 'export-clip'
+  | 'export-story';
 
 export interface BackendTask {
   type: BackendTaskType;

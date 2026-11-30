@@ -1350,7 +1350,8 @@ export class QueueService implements OnDestroy {
       'transcribe': 'transcribe',
       'analyze': 'ai-analyze',
       'analyze-webpage': 'analyze-webpage',
-      'export-clip': 'export-clip'
+      'export-clip': 'export-clip',
+      'export-story': 'export-story'
     };
 
     return mapping[backendType] || 'download-import';
@@ -1569,6 +1570,15 @@ export class QueueService implements OnDestroy {
       backendTasks.push({
         type: 'export-clip' as any,
         options: exportClipTask.options
+      });
+    }
+
+    // A Cut Room story (one joined file), carried as is like export-clip.
+    const exportStoryTask = tasks.find(t => t.type === 'export-story');
+    if (exportStoryTask) {
+      backendTasks.push({
+        type: 'export-story',
+        options: exportStoryTask.options
       });
     }
 

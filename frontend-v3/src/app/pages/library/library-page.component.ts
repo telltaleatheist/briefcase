@@ -675,7 +675,7 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
 
       // Refresh library when a task completes
       // Skip if there's a pending rename for this video to avoid race conditions
-      const refreshTaskTypes = ['analyze', 'transcribe', 'import', 'download', 'fix-aspect-ratio', 'normalize-audio', 'process-video', 'export-clip'];
+      const refreshTaskTypes = ['analyze', 'transcribe', 'import', 'download', 'fix-aspect-ratio', 'normalize-audio', 'process-video', 'export-clip', 'export-story'];
       if (refreshTaskTypes.includes(event.type)) {
         if (event.videoId && this.pendingRenames.has(event.videoId)) {
           console.log('Skipping library refresh - pending rename for videoId:', event.videoId);
