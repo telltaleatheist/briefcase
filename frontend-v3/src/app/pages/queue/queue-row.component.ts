@@ -32,8 +32,8 @@ import { UiTrackComponent } from '../../ui/track/ui-track.component';
     <div class="txt">
       <div class="t" [title]="job().title">{{ job().title }}</div>
       <div class="s" [class.act]="progress() !== null" [class.err]="kind() === 'attention'" [title]="status()">{{ status() }}</div>
-      @if (progress(); as p) {
-        <div class="pbar" role="progressbar" aria-valuemin="0" aria-valuemax="100" [attr.aria-valuenow]="p"><i [style.width.%]="p"></i></div>
+      @if (progress() !== null) {
+        <div class="pbar" role="progressbar" aria-valuemin="0" aria-valuemax="100" [attr.aria-valuenow]="progress()"><i [style.width.%]="progress()"></i></div>
       }
     </div>
     <ui-track class="trk" [nodes]="track()" />
