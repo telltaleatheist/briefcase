@@ -28,7 +28,7 @@ const INSPECTOR_WIDTH_KEY = 'briefcase-inspector-width';
 /** Inspector resize bounds (px). The upper bound is also clamped to 40vw at drag time. */
 export const INSPECTOR_MIN_WIDTH = 240;
 export const INSPECTOR_MAX_WIDTH = 800;
-export const INSPECTOR_DEFAULT_WIDTH = 300; // keep in sync with --inspector-width token
+export const INSPECTOR_DEFAULT_WIDTH = 340; // keep in sync with --inspector-width token
 
 /** Startup cap: the inspector opens at no more than ~30% of the window, even
  *  if a wider width was persisted from a resize on a larger screen. */

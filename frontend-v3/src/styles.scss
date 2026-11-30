@@ -1,14 +1,18 @@
 // ============================================================================
-// CREAMSICLE ANGULAR - GLOBAL STYLES
+// BRIEFCASE - GLOBAL STYLES
 // ============================================================================
 
 // Import design system
 @use 'styles/variables' as *;
 @use 'styles/mixins' as *;
-@use 'styles/themes';
+@use 'styles/tokens';
 @use 'styles/reset';
 @use 'styles/utilities';
 @use 'styles/layout-tokens';
+
+// The fonts ship with the app (Geist and Geist Mono, OFL): it must look right offline.
+@import '@fontsource-variable/geist/index.css';
+@import '@fontsource-variable/geist-mono/index.css';
 
 // Import timeline editor theme
 @import '../projects/ngx-video-timeline-editor/src/lib/styles/timeline-theme';

@@ -1,7 +1,9 @@
-// Creamsicle UI primitives kit — dumb, OnPush, token-driven components.
+// UI primitives kit — dumb, OnPush, token-driven components.
 // Everything in the shell (and eventually the whole app) composes from these.
 export { UiButtonComponent } from './button/ui-button.component';
 export { UiBadgeComponent } from './badge/ui-badge.component';
 export { UiSegmentedControlComponent, type SegmentOption } from './segmented-control/ui-segmented-control.component';
 export { UiPanelComponent } from './panel/ui-panel.component';
 export { UiTimecodeInputComponent } from './timecode-input/ui-timecode-input.component';
+export { UiIconComponent } from './icon/ui-icon.component';
+export { type IconName } from './icon/icons';

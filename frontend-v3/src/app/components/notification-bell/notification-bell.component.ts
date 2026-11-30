@@ -3,11 +3,12 @@ import { CommonModule } from '@angular/common';
 import { NotificationService, Notification } from '../../services/notification.service';
 import { Router } from '@angular/router';
 import { ElectronService } from '../../services/electron.service';
+import { IconName, UiIconComponent } from '../../ui';
 
 @Component({
   selector: 'app-notification-bell',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, UiIconComponent],
   templateUrl: './notification-bell.component.html',
   styleUrls: ['./notification-bell.component.scss']
 })
@@ -141,13 +142,12 @@ export class NotificationBellComponent {
   /**
    * Get notification icon based on type
    */
-  getNotificationIcon(type: string): string {
+  getNotificationIcon(type: string): IconName {
     switch (type) {
-      case 'success': return '✓';
-      case 'error': return '✗';
-      case 'warning': return '⚠️';
-      case 'info': return 'ℹ️';
-      default: return '•';
+      case 'success': return 'check';
+      case 'error': return 'close';
+      case 'warning': return 'warning';
+      default: return 'info';
     }
   }
 

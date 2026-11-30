@@ -1,0 +1,207 @@
+// ============================================================================
+// BRIEFCASE DESIGN TOKENS (the Cut Room's charcoal pro-editor look)
+// ============================================================================
+// The one styling source for the app. Components read these custom properties
+// and never hard-code a colour, a font or a pane size, so the look can change
+// again here without touching them.
+//
+// Dark is the default and the design's home: flat charcoal panes split by
+// hairlines, one orange accent (selection, the primary button, the playhead),
+// semantic green / yellow / red for status, monospaced tabular timecode.
+// Light keeps the same structure and accent on pale greys; its text colours
+// are checked for contrast (ink-dim >= 6.4:1, ink-faint >= 4.4:1 on the panes).
+//
+// The older Creamsicle names (--bg-primary, --text-secondary, …) are mapped
+// onto these at the bottom, so every screen that still uses them moves with
+// the redesign instead of keeping a second palette.
+
+// ── Dark (default) ──────────────────────────────────────────────────────────
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  // Surfaces, darkest to lightest
+  --surface-window: #141416;
+  --surface-pane: #1b1b1e;
+  --surface-pane-2: #202024;
+  --surface-raised: #28282d;
+  --surface-hover: #2e2e34;
+  /** Wells: timecode readouts, search fields. */
+  --surface-well: #0c0c0d;
+  --surface-menu: rgba(40, 40, 45, 0.97);
+  --surface-scrim: rgba(0, 0, 0, 0.6);
+  --surface-thumb: #000;
+
+  // Lines
+  /** The hard edge between two panes. */
+  --pane-edge: #000;
+  --hairline: rgba(255, 255, 255, 0.07);
+  --hairline-strong: rgba(255, 255, 255, 0.12);
+  --row-hover: rgba(255, 255, 255, 0.025);
+
+  // Text
+  --ink: #ececef;
+  --ink-dim: #a0a0a8;
+  --ink-faint: #74747d;
+  /** Text on the accent (the primary button, a hot menu item). */
+  --ink-on-accent: #fff;
+
+  // The one accent
+  --accent: #ff6b35;
+  --accent-hover: #ff7c4c;
+  /** The accent as text or a thin line on a dark pane. */
+  --accent-ink: #ff8a5c;
+  --accent-soft: rgba(255, 107, 53, 0.15);
+  --accent-faint: rgba(255, 107, 53, 0.07);
+
+  // Selection: a warm fill with an orange hairline
+  --selection-fill: #3a2820;
+  --selection-ring: rgba(255, 107, 53, 0.55);
+
+  // Status (semantic, never decorative)
+  --status-good: #4fb071;
+  --status-good-soft: rgba(79, 176, 113, 0.15);
+  --status-warn: #d9a33a;
+  --status-bad: #e46b6b;
+  --status-bad-soft: rgba(228, 107, 107, 0.14);
+
+  // Status tags on a library row
+  --tag-fill: var(--surface-raised);
+  --tag-line: var(--hairline);
+  --tag-highlight-fill: #3a2c22;
+  --tag-highlight-line: rgba(255, 107, 53, 0.35);
+  --tag-highlight-ink: #fff;
+
+  // Shadows
+  --shadow-menu: 0 18px 50px rgba(0, 0, 0, 0.6);
+  --shadow-sheet: 0 30px 80px rgba(0, 0, 0, 0.6);
+  --shadow-tab: 0 1px 0 rgba(0, 0, 0, 0.4);
+  --thumb-badge-fill: rgba(0, 0, 0, 0.72);
+  --thumb-badge-ink: #ddd;
+}
+
+// ── Light ───────────────────────────────────────────────────────────────────
+[data-theme='light'] {
+  color-scheme: light;
+
+  --surface-window: #e6e6ea;
+  --surface-pane: #f0f0f3;
+  --surface-pane-2: #fafafb;
+  --surface-raised: #e2e2e7;
+  --surface-hover: #e6e6eb;
+  --surface-well: #ffffff;
+  --surface-menu: rgba(250, 250, 252, 0.98);
+  --surface-scrim: rgba(20, 20, 24, 0.35);
+  --surface-thumb: #1b1b1e;
+
+  --pane-edge: #c6c6cc;
+  --hairline: rgba(0, 0, 0, 0.08);
+  --hairline-strong: rgba(0, 0, 0, 0.14);
+  --row-hover: rgba(0, 0, 0, 0.03);
+
+  --ink: #1c1c1f;
+  --ink-dim: #55555d;
+  --ink-faint: #6e6e77;
+  --ink-on-accent: #fff;
+
+  --accent: #ff6b35;
+  --accent-hover: #f45f28;
+  --accent-ink: #c2461a;
+  --accent-soft: rgba(255, 107, 53, 0.16);
+  --accent-faint: rgba(255, 107, 53, 0.08);
+
+  --selection-fill: #fbe3d7;
+  --selection-ring: rgba(255, 107, 53, 0.65);
+
+  --status-good: #2a7442;
+  --status-good-soft: rgba(42, 116, 66, 0.12);
+  --status-warn: #8a6212;
+  --status-bad: #b83c3c;
+  --status-bad-soft: rgba(184, 60, 60, 0.1);
+
+  --tag-fill: #ffffff;
+  --tag-line: var(--hairline-strong);
+  --tag-highlight-fill: #ffe4d6;
+  --tag-highlight-line: rgba(255, 107, 53, 0.45);
+  --tag-highlight-ink: #a8401a;
+
+  --shadow-menu: 0 14px 40px rgba(0, 0, 0, 0.18), 0 0 0 1px rgba(0, 0, 0, 0.06);
+  --shadow-sheet: 0 24px 60px rgba(0, 0, 0, 0.2);
+  --shadow-tab: 0 1px 0 rgba(0, 0, 0, 0.08);
+  --thumb-badge-fill: rgba(0, 0, 0, 0.72);
+  --thumb-badge-ink: #eee;
+}
+
+// ── Theme-independent: type, highlight categories, geometry ────────────────
+:root {
+  --font-ui: 'Geist Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'Geist Mono Variable', ui-monospace, 'SF Mono', Menlo, monospace;
+
+  --text-xs: 10.5px;
+  --text-sm: 11.5px;
+  --text-md: 12.5px;
+  --text-lg: 14px;
+
+  --radius-xs: 3px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 7px;
+  --radius-xl: 9px;
+
+  /** Icons: line icons drawn at 16 px with a 1.5 stroke (ui-icon). */
+  --icon-stroke: 1.5;
+
+  // Pane geometry
+  --titlebar-height: 44px;
+  --bar-height: 40px;
+  --column-header-height: 26px;
+  --week-header-height: 28px;
+  --library-row-height: 52px;
+  --control-height: 28px;
+  --control-height-sm: 22px;
+}
+
+// ── The Creamsicle names, mapped onto the tokens above ─────────────────────
+// Declared wherever a theme is, so they resolve against that theme's values.
+:root,
+[data-theme='dark'],
+[data-theme='light'] {
+  --bg-primary: var(--surface-window);
+  --bg-secondary: var(--surface-pane);
+  --bg-tertiary: var(--surface-raised);
+  --bg-card: var(--surface-pane-2);
+  --bg-elevated: var(--surface-raised);
+  --bg-hover: var(--surface-hover);
+  --bg-input: var(--row-hover);
+  --bg-overlay: var(--surface-scrim);
+
+  --text-primary: var(--ink);
+  --text-secondary: var(--ink-dim);
+  --text-tertiary: var(--ink-faint);
+  --text-muted: var(--ink-dim);
+  --text-inverse: var(--ink-on-accent);
+
+  --border-color: var(--hairline-strong);
+  --border-light: var(--hairline);
+  --border-dark: var(--hairline-strong);
+
+  --primary-orange: var(--accent);
+  --primary-orange-hover: var(--accent-hover);
+  --light-orange: var(--accent-ink);
+  --accent-orange: var(--accent-ink);
+  --dark-orange: #e55529;
+
+  --success: var(--status-good);
+  --warning: var(--status-warn);
+  --error: var(--status-bad);
+  --info: #4a86d9;
+
+  // One accent, flat: the old sunset gradients become the accent itself.
+  --gradient-primary: var(--accent);
+  --gradient-secondary: var(--accent-ink);
+  --gradient-hero: var(--surface-window);
+
+  --shadow-color: rgba(0, 0, 0, 0.4);
+  --glass-bg: var(--row-hover);
+  --glass-border: var(--hairline);
+}

@@ -1,8 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 
 /**
- * Creamsicle count badge primitive (e.g. queue count in the sidebar).
- * Dumb: value + tone in, pill out. Renders nothing when value is 0/undefined
+ * Count badge primitive (e.g. queue count in the sidebar): `accent` is the
+ * orange pill, `neutral` the plain mono count. Dumb: value + tone in. Renders nothing when value is 0/undefined
  * unless `showZero` is set.
  */
 @Component({
@@ -25,22 +25,22 @@ import { ChangeDetectionStrategy, Component, computed, input } from '@angular/co
       align-items: center;
       justify-content: center;
       min-width: 18px;
-      padding: 2px 7px;
+      padding: 0 6px;
       border-radius: 999px;
-      font-size: 10.5px;
-      font-weight: 700;
+      font-family: var(--font-mono);
+      font-size: var(--text-xs);
       font-variant-numeric: tabular-nums;
-      line-height: 1.2;
+      line-height: 16px;
 
       &.accent {
-        background: var(--primary-orange);
-        color: var(--text-inverse);
+        background: var(--accent);
+        color: var(--ink-on-accent);
       }
 
       &.neutral {
-        background: var(--bg-input);
-        color: var(--text-secondary);
-        border: 1px solid var(--border-color);
+        background: transparent;
+        color: var(--ink-faint);
+        padding: 0;
       }
     }
   `]

@@ -2,65 +2,42 @@
   position: relative;
 }
 
-// Bell Button
+// Bell Button: a titlebar icon button
 .bell-btn {
   position: relative;
-  padding: 8px 12px;
+  width: 30px;
+  height: var(--control-height);
+  padding: 0;
   background: transparent;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  cursor: pointer;
-  transition: all 0.2s ease;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  color: var(--ink-dim);
+  cursor: default;
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
 
   &:hover {
-    background: var(--bg-hover);
-    border-color: var(--primary-orange);
+    background: var(--surface-hover);
+    color: var(--ink);
   }
 
-  &.has-unread {
-    .bell-icon {
-      animation: ring 2s ease-in-out infinite;
-    }
-  }
-}
-
-.bell-icon {
-  font-size: 18px;
-  line-height: 1;
+  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 }
 
 .unread-badge {
   position: absolute;
-  top: -4px;
-  right: -4px;
-  background: var(--status-error);
-  color: white;
-  font-size: 10px;
-  font-weight: 600;
-  padding: 2px 5px;
-  border-radius: 10px;
-  min-width: 18px;
+  top: 0;
+  right: 0;
+  background: var(--accent);
+  color: var(--ink-on-accent);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  padding: 0 4px;
+  border-radius: 999px;
+  min-width: 14px;
   text-align: center;
-  line-height: 1.2;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
-}
-
-@keyframes ring {
-  0%, 100% {
-    transform: rotate(0deg);
-  }
-  10%, 30% {
-    transform: rotate(-15deg);
-  }
-  20%, 40% {
-    transform: rotate(15deg);
-  }
-  50% {
-    transform: rotate(0deg);
-  }
+  line-height: 14px;
 }
 
 // Notification Panel
@@ -71,10 +48,11 @@
   width: 400px;
   max-width: 90vw;
   max-height: 500px;
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 12px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
+  background: var(--surface-pane);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-menu);
+  font-size: var(--text-md);
   z-index: 1000;
   display: flex;
   flex-direction: column;

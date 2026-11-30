@@ -4,7 +4,7 @@ import { ChangeDetectionStrategy, Component, input, output } from '@angular/core
  * Creamsicle button primitive.
  *
  * Dumb presentational component: variant/size/disabled in, pressed event out.
- * All colors come from theme CSS variables — no hardcoded values.
+ * All colours come from the design tokens (styles/_tokens.scss).
  */
 @Component({
   selector: 'ui-button',
@@ -31,40 +31,43 @@ import { ChangeDetectionStrategy, Component, input, output } from '@angular/core
     .ui-button {
       display: inline-flex;
       align-items: center;
+      justify-content: center;
       gap: 6px;
-      padding: 7px 12px;
-      border-radius: 7px;
-      border: 1px solid var(--border-color);
-      background: var(--bg-elevated);
-      color: var(--text-primary);
+      height: var(--control-height);
+      padding: 0 10px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--hairline-strong);
+      background: var(--surface-pane-2);
+      color: var(--ink);
       font-family: inherit;
-      font-size: 13px;
+      font-size: var(--text-md);
       font-weight: 500;
       line-height: 1;
-      cursor: pointer;
-      transition: background-color 120ms ease, opacity 120ms ease, border-color 120ms ease;
+      white-space: nowrap;
+      cursor: default;
 
-      &:hover:not(:disabled) { background: var(--bg-input); }
-      &:focus-visible { outline: 2px solid var(--primary-orange); outline-offset: 1px; }
-      &:disabled { opacity: 0.4; cursor: default; }
+      &:hover:not(:disabled) { background: var(--surface-hover); }
+      &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+      &:disabled { opacity: 0.4; }
 
       &.primary {
-        background: var(--gradient-primary);
-        border-color: transparent;
-        color: var(--text-inverse);
+        background: var(--accent);
+        border-color: var(--accent);
+        color: var(--ink-on-accent);
         font-weight: 600;
-        &:hover:not(:disabled) { background: var(--gradient-primary); filter: brightness(1.05); }
+        &:hover:not(:disabled) { background: var(--accent-hover); }
       }
 
       &.ghost {
         background: transparent;
         border-color: transparent;
-        &:hover:not(:disabled) { background: var(--bg-input); }
+        color: var(--ink-dim);
+        &:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
       }
 
-      &.sm { padding: 5px 9px; font-size: 12px; }
+      &.sm { height: var(--control-height-sm); padding: 0 8px; font-size: var(--text-sm); }
 
-      &.block { width: 100%; justify-content: center; }
+      &.block { width: 100%; }
     }
 
     :host:has(.block) { display: flex; width: 100%; }

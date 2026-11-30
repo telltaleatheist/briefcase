@@ -3,12 +3,14 @@ import { ChangeDetectionStrategy, Component, input, model } from '@angular/core'
 export interface SegmentOption {
   value: string;
   label: string;
+  /** A count shown after the label in mono (e.g. how many items the segment holds). */
+  count?: number | null;
 }
 
 /**
- * Creamsicle segmented control primitive (pill-style option row).
- * Dumb: options in, two-way `value` model out. Used by Phase 2 for the
- * Library type filter (All / Videos / Documents / Web Archives).
+ * Segmented control: a recessed well of options, the chosen one raised.
+ * Dumb: options in, two-way `value` model out. The Library's type filter
+ * (All / Videos / Documents / Web Archives) uses it with counts.
  */
 @Component({
   selector: 'ui-segmented-control',
@@ -25,6 +27,9 @@ export interface SegmentOption {
           [attr.aria-selected]="option.value === value()"
           (click)="value.set(option.value)">
           {{ option.label }}
+          @if (option.count !== undefined && option.count !== null) {
+            <span class="count">{{ option.count.toLocaleString() }}</span>
+          }
         </button>
       }
     </div>
@@ -33,35 +38,47 @@ export interface SegmentOption {
     :host { display: inline-flex; }
 
     .ui-segments {
-      display: flex;
-      gap: 4px;
+      display: inline-flex;
+      gap: 2px;
+      padding: 2px;
+      border-radius: var(--radius-lg);
+      border: 1px solid var(--hairline-strong);
+      background: var(--surface-window);
     }
 
     .segment {
       appearance: none;
       border: 0;
       background: transparent;
-      cursor: pointer;
+      cursor: default;
       font-family: inherit;
-      font-size: 12px;
+      font-size: var(--text-md);
       font-weight: 500;
-      color: var(--text-secondary);
-      padding: 5px 11px;
-      border-radius: 999px;
-      transition: background-color 120ms ease, color 120ms ease;
+      line-height: 1.35;
+      color: var(--ink-dim);
+      padding: 3px 10px;
+      border-radius: 5px;
+      white-space: nowrap;
 
-      &:hover { background: var(--bg-input); }
-      &:focus-visible { outline: 2px solid var(--primary-orange); outline-offset: 1px; }
+      &:hover:not(.active) { color: var(--ink); }
+      &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
       &.active {
-        background: var(--bg-input);
-        color: var(--primary-orange);
-        font-weight: 600;
+        background: var(--surface-raised);
+        color: var(--ink);
+        box-shadow: var(--shadow-tab);
       }
+    }
+
+    .count {
+      margin-left: 4px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-faint);
     }
   `]
 })
 export class UiSegmentedControlComponent {
-  options = input.required<SegmentOption[]>();
-  value = model<string>('');
+  readonly options = input.required<SegmentOption[]>();
+  readonly value = model<string>('');
 }
