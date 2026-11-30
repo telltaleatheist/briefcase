@@ -5,7 +5,7 @@ import { Router, ActivatedRoute } from '@angular/router';
 import { firstValueFrom, timer, Subscription } from 'rxjs';
 import { ExportDialogComponent, ExportDialogData } from '../export-dialog/export-dialog.component';
 import { NavigationService } from '../../services/navigation.service';
-import { LibraryService, LibraryAnalysis, AnalysisSection as LibAnalysisSection } from '../../services/library.service';
+import { LibraryService } from '../../services/library.service';
 import { WebsocketService } from '../../services/websocket.service';
 import { TourService } from '../../services/tour.service';
 import {
@@ -1771,130 +1771,6 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
         filename: analysis.suggested_title
       }));
     }
-  }
-
-  private setDemoSections() {
-    // Set demo sections for visualization
-    const demoSections: TimelineSection[] = [
-      {
-        id: '1',
-        startTime: 5,
-        endTime: 15,
-        category: 'violence',
-        description: 'Scene contains violent imagery',
-        color: CATEGORY_COLORS['violence']
-      },
-      {
-        id: '2',
-        startTime: 30,
-        endTime: 45,
-        category: 'misinformation',
-        description: 'Claims without factual basis',
-        color: CATEGORY_COLORS['misinformation']
-      },
-      {
-        id: '3',
-        startTime: 60,
-        endTime: 80,
-        category: 'educational',
-        description: 'Educational content',
-        color: CATEGORY_COLORS['educational']
-      }
-    ];
-    this.sections.set(demoSections);
-
-    // Set demo analysis data
-    this.analysisData.set({
-      id: 'demo',
-      title: 'Demo Analysis',
-      summary: 'This is demo data. Run analysis to see actual results.',
-      sections: demoSections.map(s => ({
-        timeRange: `${this.formatTime(s.startTime)} - ${this.formatTime(s.endTime)}`,
-        startSeconds: s.startTime,
-        endSeconds: s.endTime,
-        category: s.category,
-        description: s.description
-      })),
-      quotes: []
-    });
-  }
-
-  private processAnalysisData(analysis: LibraryAnalysis) {
-    // Parse the analysis file if it exists
-    if (analysis.files?.analysis) {
-      // The analysis file path needs to be fetched and parsed
-      this.fetchAndParseAnalysis(analysis);
-    }
-
-    // Set metadata
-    this.metadata.update(m => ({
-      ...m,
-      filename: analysis.title || m.filename,
-      duration: analysis.video?.durationSeconds || m.duration
-    }));
-
-    // Update duration in editor state
-    if (analysis.video?.durationSeconds) {
-      this.editorState.update(state => ({
-        ...state,
-        duration: analysis.video.durationSeconds!
-      }));
-
-      // Waveform will be generated when video loads via onVideoDurationChange
-    }
-  }
-
-  private async fetchAndParseAnalysis(analysis: LibraryAnalysis) {
-    try {
-      // Fetch the analysis JSON file
-      const analysisUrl = `${this.API_BASE}/library/analyses/${analysis.id}/analysis`;
-      const analysisJson = await firstValueFrom(
-        this.http.get<any>(analysisUrl)
-      );
-
-      // Convert to timeline sections
-      const timelineSections: TimelineSection[] = [];
-
-      if (analysisJson.analysis?.sections) {
-        analysisJson.analysis.sections.forEach((section: any, index: number) => {
-          const startSeconds = this.parseTimeToSeconds(section.timeRange?.split(' - ')[0] || '0:00');
-          const endSeconds = this.parseTimeToSeconds(section.timeRange?.split(' - ')[1] || '0:00') || startSeconds + 10;
-
-          timelineSections.push({
-            id: `section-${index}`,
-            startTime: startSeconds,
-            endTime: endSeconds,
-            category: section.category || 'unknown',
-            description: section.description || '',
-            color: CATEGORY_COLORS[section.category?.toLowerCase()] || CATEGORY_COLORS['default']
-          });
-        });
-      }
-
-      this.sections.set(colorSets(timelineSections));
-
-      // Set analysis data for sidebar
-      this.analysisData.set({
-        id: analysis.id,
-        title: analysisJson.analysis?.title || analysis.title,
-        summary: analysisJson.analysis?.summary,
-        sections: analysisJson.analysis?.sections || [],
-        quotes: analysisJson.analysis?.quotes || []
-      });
-    } catch (error) {
-      console.error('Failed to fetch analysis:', error);
-    }
-  }
-
-  private parseTimeToSeconds(timeStr: string): number {
-    if (!timeStr) return 0;
-    const parts = timeStr.split(':').map(p => parseInt(p, 10));
-    if (parts.length === 2) {
-      return parts[0] * 60 + parts[1];
-    } else if (parts.length === 3) {
-      return parts[0] * 3600 + parts[1] * 60 + parts[2];
-    }
-    return 0;
   }
 
   ngOnDestroy() {
