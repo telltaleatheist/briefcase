@@ -179,4 +179,36 @@ describe('ProcessConfigComponent Crucible gate', () => {
     expect(card('AI Analyze').textContent).toContain('Analysis');
     expect(fixture.componentInstance.canSubmit()).toBeTrue();
   }));
+
+  describe('Align words', () => {
+    const alignCard = () => (Array.from(fixture.nativeElement.querySelectorAll('.part-card')) as HTMLLabelElement[])
+      .find(c => c.textContent!.includes('Align words'));
+
+    it('has no card of its own: it is an option in Analyze\'s settings, and runs before Analyze', fakeAsync(() => {
+      fixture.componentRef.setInput('offerAlignWords', true);
+      ready();
+      expect(cards().some(c => c.querySelector('.step-title')!.textContent!.trim() === 'Align Words')).toBeFalse();
+      expect(alignCard()).toBeUndefined();
+      openAnalyzeOptions();
+      alignCard()!.click();
+      fixture.detectChanges();
+      expect(fixture.componentInstance.composedSteps().map(s => s.type)).toEqual(['normalize-audio', 'transcribe', 'align-words', 'ai-analyze']);
+      expect(card('AI Analyze').textContent).toContain('Align words, then');
+    }));
+
+    it('for a video already analyzed, Analyze\'s card holds it: locked, unticked, and opening it offers only Align words', fakeAsync(() => {
+      fixture.componentRef.setInput('offerAlignWords', true);
+      fixture.componentRef.setInput('only', ['align-words']);
+      ready();
+      const analyze = card('AI Analyze');
+      expect((analyze.querySelector('input.step-box') as HTMLInputElement).disabled).toBeTrue();
+      expect((analyze.querySelector('input.step-box') as HTMLInputElement).checked).toBeFalse();
+      expect(analyze.textContent).toContain('Already analyzed');
+      openAnalyzeOptions();
+      expect(fixture.nativeElement.querySelector('app-ai-model-select')).toBeNull();
+      alignCard()!.click();
+      fixture.detectChanges();
+      expect(fixture.componentInstance.composedSteps().map(s => s.type)).toEqual(['align-words']);
+    }));
+  });
 });

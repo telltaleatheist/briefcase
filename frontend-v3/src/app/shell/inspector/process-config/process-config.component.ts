@@ -275,13 +275,34 @@ export class ProcessConfigComponent {
   /** The offered steps' cards: definition, number, the line about their settings, and the hint. */
   readonly cards = computed(() => {
     const offered = this.offered();
-    const numbers = recipeNumbers(offered, this.numbered(), this.trimEnabled() ? 2 : 1);
+    const holder = this.analyzeHolder();
+    // Align Words has no card of its own: it sits in Analyze's settings. When
+    // Analyze itself isn't offered (one video, already analyzed), its card is
+    // still shown, unticked and locked, to hold Align Words.
+    const shown = this.stepDefs
+      .filter(def => def.type !== 'align-words' && (offered.includes(def.type) || (def.type === 'ai-analyze' && holder)));
+    const numbers = recipeNumbers(shown.map(def => def.type), this.numbered(), this.trimEnabled() ? 2 : 1);
     const total = this.selectionCount();
     const needs = this.needs();
-    return this.stepDefs
-      .filter(def => offered.includes(def.type))
-      .map((def, i) => ({ def, number: numbers[i], hint: recipeHint(def.type, total, needs[def.type]) }));
+    return shown.map((def, i) => {
+      const isHolder = def.type === 'ai-analyze' && holder;
+      const hint = isHolder ? 'Words not timed yet' : recipeHint(def.type, total, needs[def.type]);
+      return { def, number: numbers[i], hint, holder: isHolder };
+    });
   });
+
+  /** Align Words is offered, inside Analyze's settings. */
+  readonly alignOffered = computed(() => this.offered().includes('align-words'));
+  /** Analyze's card is shown only to hold Align Words (Analyze itself is not offered). */
+  readonly analyzeHolder = computed(() => this.alignOffered() && !this.offered().includes('ai-analyze'));
+  /** "2 need it" on the Align words option, for a selection. */
+  readonly alignHint = computed(() => recipeHint('align-words', this.selectionCount(), this.needs()['align-words']));
+
+  /** A card's settings can open: it has options and is ticked, or it is Analyze holding Align Words. */
+  canOpen(type: PipelineStepType): boolean {
+    if (type === 'ai-analyze' && this.alignOffered()) return true;
+    return this.isEnabled(type) && this.hasOptions(type);
+  }
 
   /** The line under a card's name: what its settings are. */
   stepSub(type: PipelineStepType): string {
@@ -294,7 +315,9 @@ export class ProcessConfigComponent {
       case 'ai-analyze': {
         const model = this.aiModelValue();
         const name = model.includes(':') ? model.slice(model.indexOf(':') + 1) : model;
-        return this.isEnabled(type) && name ? `${this.partsSummary()} · ${name}` : this.partsSummary();
+        const base = this.isEnabled(type) && name ? `${this.partsSummary()} · ${name}` : this.partsSummary();
+        if (!this.alignOffered() || !this.isEnabled('align-words')) return base;
+        return this.isEnabled(type) ? `Align words, then ${base.charAt(0).toLowerCase()}${base.slice(1)}` : 'Align words only';
       }
     }
   }
@@ -588,7 +611,7 @@ export class ProcessConfigComponent {
       return;
     }
     this.enabled.update(state => ({ ...state, [type]: !state[type] }));
-    if (!this.enabled()[type]) {
+    if (!this.enabled()[type] && !(type === 'ai-analyze' && this.alignOffered())) {
       this.expandedSteps.update(state => ({ ...state, [type]: false }));
     }
     this.persistStickyState();

@@ -298,6 +298,11 @@
       font-size: 11px;
       color: var(--ink-faint);
     }
+
+    .part-hint {
+      font-size: var(--text-xs);
+      color: var(--accent-ink);
+    }
   }
 
   .opt-textarea {

@@ -97,17 +97,17 @@
         [number]="card.number"
         [sub]="stepSub(card.def.type)"
         [hint]="card.hint"
-        [on]="isEnabled(card.def.type)"
-        [disabled]="aiLocked(card.def.type)"
-        [reason]="aiLocked(card.def.type) ? readiness.reason() : null"
-        [expandable]="!aiLocked(card.def.type) && isEnabled(card.def.type) && hasOptions(card.def.type)"
-        [expanded]="isExpanded(card.def.type) && isEnabled(card.def.type)"
+        [on]="!card.holder && isEnabled(card.def.type)"
+        [disabled]="aiLocked(card.def.type) || card.holder"
+        [reason]="aiLocked(card.def.type) ? readiness.reason() : card.holder ? 'Already analyzed. Redo it above to run it again.' : null"
+        [expandable]="!aiLocked(card.def.type) && canOpen(card.def.type)"
+        [expanded]="isExpanded(card.def.type) && canOpen(card.def.type)"
         (toggled)="toggleStep(card.def.type)"
         (expandToggled)="toggleExpanded(card.def.type)">
         @if (aiLocked(card.def.type) && readiness.doorLabel(); as door) {
           <button recipeDoor type="button" class="link-affordance" (click)="$event.stopPropagation(); openDoor()">{{ door }}</button>
         }
-        @if (isExpanded(card.def.type) && isEnabled(card.def.type)) {
+        @if (isExpanded(card.def.type) && canOpen(card.def.type)) {
           <div class="step-options">
             @switch (card.def.type) {
               @case ('fix-aspect-ratio') {
@@ -148,6 +148,26 @@
                 </div>
               }
               @case ('ai-analyze') {
+                <!-- Align Words lives here: it times a transcript's words so highlights snap to them -->
+                @if (alignOffered()) {
+                  <div class="opt-block">
+                    <label class="part-card" [class.on]="isEnabled('align-words')">
+                      <input
+                        type="checkbox"
+                        class="part-box"
+                        [checked]="isEnabled('align-words')"
+                        (change)="toggleStep('align-words')" />
+                      <span class="part-text">
+                        <span class="part-title">Align words</span>
+                        <span class="part-sub">Time each word of the transcript, so highlights snap to the words. For videos transcribed before word times were kept.</span>
+                        @if (alignHint(); as hint) {
+                          <span class="part-hint">{{ hint }}</span>
+                        }
+                      </span>
+                    </label>
+                  </div>
+                }
+                @if (isEnabled('ai-analyze') && !analyzeHolder()) {
 
                 <!-- What to run: each part is its own set of calls on Crucible -->
                 <div class="opt-block">
@@ -228,6 +248,7 @@
                     </div>
                   }
                 </div>
+                }
               }
             }
           </div>
