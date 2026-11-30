@@ -1,0 +1,625 @@
+import {
+  AfterViewInit, ChangeDetectorRef, Component, ElementRef, EventEmitter, Input, NgZone, OnChanges, OnDestroy, Output, ViewChild, inject,
+} from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { WaveformData } from '../../../models/video-editor.model';
+import { formatHms } from '../../../core/format';
+import {
+  CutRoomState, EMPTY_CUT_ROOM, JOIN_LABEL, PlacedClip, TimelineLayout, layoutTimeline, moveClip, nextJoin,
+  removeClips, renameStory, setJoin, trimClip,
+} from '../cut-room-model';
+import { TimelineRenderer } from './timeline-renderer';
+import { TimelineScene } from './timeline-scene';
+import { WaveformCache } from './waveform-cache';
+import {
+  RULER_H, RIBBON_H, LANE_PAD_TOP, CLIP_TRACK_H, CLIP_INSET_Y, CLIP_LABEL_H, EDGE_GRAB_PX, JOIN_W, JOIN_H, ZOOM_MAX,
+} from './timeline-metrics';
+import { isMultiPick } from './editor-math';
+
+/** An edit from the timeline. `label` null: live (a trim in progress), not an undo step yet. */
+export interface CutRoomEdit {
+  next: CutRoomState;
+  label: string | null;
+  /** The state the step undoes to, when it is not the current one (the end of a trim). */
+  before?: CutRoomState;
+}
+
+/** How far (CSS px) a press moves before it is a drag rather than a click. */
+const DRAG_THRESHOLD_PX = 4;
+/** A clip dragged this far above or below the timeline goes back to the bin. */
+const REMOVE_MARGIN_PX = 36;
+
+type Gesture =
+  | { kind: 'scrub' }
+  | { kind: 'trim'; id: string; side: 'in' | 'out'; x0: number; t0: number; before: CutRoomState }
+  | { kind: 'press'; id: string; x0: number; y0: number; time: number; additive: boolean; range: boolean }
+  | { kind: 'move'; id: string; gap: number; remove: boolean }
+  | { kind: 'scrollbar'; grabDx: number };
+
+/**
+ * The Cut Room's timeline: a canvas in the style of ContentStudio's editor (ruler, stories ribbon,
+ * one clip lane, playhead), its zoom, scroll and scrollbar ported from that editor's shell, and the
+ * Cut Room's gestures: drag a clip's side to trim it, drag a clip along to reorder it (or off the
+ * timeline to send it back to the bin), click a join to change it, double-click a story's name
+ * to rename it.
+ */
+@Component({
+  selector: 'app-cut-timeline',
+  standalone: true,
+  imports: [CommonModule],
+  templateUrl: './cut-timeline.component.html',
+  styleUrls: ['./cut-timeline.component.scss'],
+})
+export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy {
+  private zone = inject(NgZone);
+  private cdr = inject(ChangeDetectorRef);
+
+  @Input() state: CutRoomState = EMPTY_CUT_ROOM;
+  /** The source video's length: trims stop there. */
+  @Input() duration = 0;
+  @Input() waveformData: WaveformData | null = null;
+  /** A clip's category colour. */
+  @Input() colorOf: (clipId: string, category: string) => string = () => '#6c757d';
+  @Input() selectedIds: ReadonlySet<string> = new Set();
+  /** Timeline seconds. */
+  @Input() playheadTime = 0;
+  @Input() playing = false;
+  /** A drag from the bin is over the timeline: where it would land, in timeline seconds. */
+  @Input() externalDropAt: number | null = null;
+
+  @Output() edit = new EventEmitter<CutRoomEdit>();
+  @Output() seek = new EventEmitter<number>();
+  /** A clip was clicked (not dragged), at timeline time `time`. */
+  @Output() clipClick = new EventEmitter<{ id: string; time: number; additive: boolean; range: boolean }>();
+  @Output() storyClick = new EventEmitter<string>();
+  @Output() emptyClick = new EventEmitter<void>();
+
+  @ViewChild('canvas') private canvasRef?: ElementRef<HTMLCanvasElement>;
+  @ViewChild('nameInput') private nameInputRef?: ElementRef<HTMLInputElement>;
+
+  pxPerSec = 2;
+  scrollOffset = 0;
+  private fitted = false;
+
+  private layout: TimelineLayout = layoutTimeline(EMPTY_CUT_ROOM);
+  private readonly waveform = new WaveformCache();
+  private readonly renderer = new TimelineRenderer((span, w) => this.waveform.getOrBuild(span, w));
+  private renderScheduled = false;
+  private resizeObserver?: ResizeObserver;
+  private gesture: Gesture | null = null;
+  private hoverEdge: { clipId: string; side: 'in' | 'out' } | null = null;
+
+  /** The readout beside the pointer: a trim's new in/out and how far past the box it reaches. */
+  readout: { text: string; x: number; y: number } | null = null;
+  /** A drag's note when the clip would go back to the bin. */
+  dragNote: { text: string; x: number; y: number } | null = null;
+  /** The story being renamed, and where its name input sits (CSS px in the canvas). */
+  renaming: { id: string; name: string; left: number; width: number } | null = null;
+  cursor = 'default';
+
+  // ── Lifecycle ─────────────────────────────────────────────────────────────
+  ngAfterViewInit(): void {
+    const wrap = this.canvasRef?.nativeElement.parentElement;
+    if (wrap) {
+      this.resizeObserver = new ResizeObserver(() => {
+        this.scrollOffset = this.clampScroll(this.scrollOffset);
+        this.requestRender();
+      });
+      this.resizeObserver.observe(wrap);
+    }
+    this.fitIfReady();
+    this.requestRender();
+  }
+
+  ngOnChanges(): void {
+    this.layout = layoutTimeline(this.state);
+    this.waveform.setData(this.waveformData);
+    this.fitIfReady();
+    if (this.playing) this.followPlayhead();
+    this.requestRender();
+  }
+
+  ngOnDestroy(): void {
+    this.resizeObserver?.disconnect();
+    this.detachWindow();
+  }
+
+  /** Zoom to fit the first time there is something to fit. */
+  private fitIfReady(): void {
+    if (this.fitted || !this.canvasRef || this.layout.duration <= 0) return;
+    this.fitted = true;
+    this.zoomToFit();
+  }
+
+  // ── Coordinate mapping (ported) ───────────────────────────────────────────
+  private get viewportWidth(): number {
+    const c = this.canvasRef?.nativeElement;
+    return c ? (c.clientWidth || 1) : 1;
+  }
+  private get viewportSec(): number {
+    return this.viewportWidth / this.pxPerSec;
+  }
+  private timeToX(t: number): number {
+    return (t - this.scrollOffset) * this.pxPerSec;
+  }
+  private xToTime(x: number): number {
+    return this.scrollOffset + x / this.pxPerSec;
+  }
+  private get laneTop(): number {
+    return RULER_H + RIBBON_H + LANE_PAD_TOP;
+  }
+  private get laneHeight(): number {
+    const h = this.canvasRef?.nativeElement.clientHeight ?? 0;
+    return Math.max(40, Math.min(CLIP_TRACK_H, h - this.laneTop - 6));
+  }
+  /**
+   * Over-scroll breathing room on the LEFT so the first clip isn't jammed against the edge:
+   * a small pad before 0 (<= 2s, and <= 15% of the visible span).
+   */
+  private overscrollMargin(): number {
+    return Math.min(2, 0.15 * this.viewportSec);
+  }
+  /**
+   * The far end of the scroll range: far enough right that the END of the timeline sits at the
+   * viewport CENTRE, and not one second further. One function owns this number because
+   * clampScroll, the scrollbar thumb and the thumb drag all need it, and they must agree.
+   */
+  private maxScrollOffset(): number {
+    return Math.max(0, this.layout.duration - this.viewportSec / 2);
+  }
+  private clampScroll(v: number): number {
+    return Math.min(this.maxScrollOffset(), Math.max(-this.overscrollMargin(), v));
+  }
+  /**
+   * Dynamic zoom floor: all the way out = the whole timeline shrunk to HALF the viewport width,
+   * capped at 1 px/s so short timelines behave the same.
+   */
+  private get minZoom(): number {
+    const dur = this.layout.duration;
+    if (!(dur > 0)) return 1;
+    return Math.min(1, this.viewportWidth / (2 * dur));
+  }
+  private clampZoom(v: number): number {
+    return Math.min(ZOOM_MAX, Math.max(this.minZoom, v));
+  }
+
+  // ── Rendering (rAF-batched, ported) ───────────────────────────────────────
+  private requestRender(): void {
+    if (this.renderScheduled) return;
+    this.renderScheduled = true;
+    this.zone.runOutsideAngular(() => requestAnimationFrame(() => { this.renderScheduled = false; this.draw(); }));
+  }
+
+  private draw(): void {
+    const c = this.canvasRef?.nativeElement;
+    if (!c) return;
+    this.renderer.draw(c, this.buildScene());
+  }
+
+  private buildScene(): TimelineScene {
+    const g = this.gesture;
+    const lifted = g?.kind === 'move' ? g.id : null;
+    const focusedFile = this.layout.files.findIndex(f => this.playheadTime >= f.start && this.playheadTime < f.end);
+    return {
+      clips: this.layout.clips.map((p, i) => ({
+        id: p.clip.sectionId,
+        start: p.start,
+        end: p.end,
+        in: p.clip.in,
+        out: p.clip.out,
+        boxStart: p.clip.boxStart,
+        boxEnd: p.clip.boxEnd,
+        label: p.clip.text,
+        color: this.colorOf(p.clip.sectionId, p.clip.category),
+        storyId: p.storyId,
+        joinBefore: p.joinBefore,
+        startsFile: i === 0 || this.layout.clips[i - 1].fileIndex !== p.fileIndex,
+        selected: this.selectedIds.has(p.clip.sectionId),
+        lifted: p.clip.sectionId === lifted,
+      })),
+      stories: this.layout.files
+        .map((f, i) => ({ f, i }))
+        .filter(({ f }) => f.file.kind === 'story')
+        .map(({ f, i }) => ({ id: f.file.id, name: f.file.name, start: f.start, end: f.end, focused: i === focusedFile })),
+      scrollOffset: this.scrollOffset,
+      pxPerSec: this.pxPerSec,
+      playheadTime: this.playheadTime,
+      laneTop: this.laneTop,
+      laneHeight: this.laneHeight,
+      dropAt: g?.kind === 'move' && !g.remove ? this.seamTime(g.gap, g.id) : this.externalDropAt,
+      activeEdge: g?.kind === 'trim' ? { clipId: g.id, side: g.side } : this.hoverEdge,
+      renamingStoryId: this.renaming?.id ?? null,
+    };
+  }
+
+  // ── Zoom (ported) ─────────────────────────────────────────────────────────
+  zoomToFit(): void {
+    const dur = this.layout.duration;
+    if (dur <= 0) return;
+    // The whole timeline plus the same breathing room on both sides (at most 2 s each).
+    const pad = Math.min(2, 0.15 * dur);
+    this.pxPerSec = this.clampZoom(this.viewportWidth / (dur + 2 * pad));
+    this.scrollOffset = this.clampScroll(-pad);
+    this.requestRender();
+  }
+
+  /** ⌘+ / ⌘-: zoom about the playhead. */
+  zoomBy(factor: number): void {
+    this.setZoom(this.pxPerSec * factor, this.playheadTime, this.timeToX(this.playheadTime));
+  }
+
+  /**
+   * Zoom slider position (0..1000) mapped LOGARITHMICALLY between minZoom (whole timeline
+   * fits) and ZOOM_MAX — a linear px/s slider would waste almost the whole track on the
+   * useless far-in end.
+   */
+  get zoomSliderPos(): number {
+    const lo = this.minZoom, hi = ZOOM_MAX;
+    if (!(hi > lo)) return 1000;
+    const p = Math.log(this.pxPerSec / lo) / Math.log(hi / lo);
+    return Math.round(1000 * Math.min(1, Math.max(0, p)));
+  }
+
+  onZoomSlider(value: number): void {
+    // Slider zooms about the playhead (keeps it fixed on screen).
+    const lo = this.minZoom, hi = ZOOM_MAX;
+    const pps = hi > lo ? lo * Math.pow(hi / lo, Number(value) / 1000) : hi;
+    this.setZoom(pps, this.playheadTime, this.timeToX(this.playheadTime));
+  }
+
+  private setZoom(newPps: number, anchorTime: number, anchorCssX: number): void {
+    this.pxPerSec = this.clampZoom(newPps);
+    // Keep anchorTime under anchorCssX: scrollOffset = anchorTime - anchorCssX/pxPerSec.
+    this.scrollOffset = this.clampScroll(anchorTime - anchorCssX / this.pxPerSec);
+    this.closeRename();
+    this.requestRender();
+  }
+
+  // ── Wheel: pan / pinch-zoom (ported) ──────────────────────────────────────
+  onWheel(ev: WheelEvent): void {
+    ev.preventDefault();
+    if (ev.ctrlKey || ev.metaKey) {
+      // Pinch / ctrl-wheel → zoom about the cursor.
+      const rect = this.canvasRef!.nativeElement.getBoundingClientRect();
+      const cssX = ev.clientX - rect.left;
+      const cursorTime = this.xToTime(cssX);
+      const factor = Math.exp(-ev.deltaY * 0.0015);
+      this.setZoom(this.pxPerSec * factor, cursorTime, cssX);
+    } else {
+      // Horizontal wheel pans; on a single lane the vertical wheel pans too.
+      const delta = ev.deltaX || ev.deltaY;
+      this.scrollOffset = this.clampScroll(this.scrollOffset + delta / this.pxPerSec);
+      this.closeRename();
+      this.requestRender();
+    }
+  }
+
+  // ── Scrollbar (ported) ────────────────────────────────────────────────────
+  get scrollbarThumb(): { left: number; width: number } {
+    // The track stands for the SCROLLABLE EXTENT — the full travel of the viewport's left edge
+    // (maxScrollOffset) plus the viewport itself — not for the timeline's duration.
+    const maxScroll = this.maxScrollOffset();
+    const extent = maxScroll + this.viewportSec;
+    const width = Math.max(6, Math.min(100, (this.viewportSec / extent) * 100));
+    const left = maxScroll <= 0 ? 0 : (Math.max(0, this.scrollOffset) / maxScroll) * (100 - width);
+    return { left, width };
+  }
+
+  onScrollbarThumbDown(ev: MouseEvent): void {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const track = (ev.currentTarget as HTMLElement).parentElement!;
+    const rect = track.getBoundingClientRect();
+    const thumbLeftPx = (this.scrollbarThumb.left / 100) * rect.width;
+    this.gesture = { kind: 'scrollbar', grabDx: (ev.clientX - rect.left) - thumbLeftPx };
+    this.scrollbarTrack = track;
+    this.attachWindow();
+  }
+  private scrollbarTrack: HTMLElement | null = null;
+
+  private setScrollFromScrollbar(clientX: number, grabDx: number): void {
+    const rect = this.scrollbarTrack!.getBoundingClientRect();
+    const thumbWpx = (this.scrollbarThumb.width / 100) * rect.width;
+    const leftPx = (clientX - rect.left) - grabDx;
+    const frac = rect.width - thumbWpx <= 0 ? 0 : Math.min(1, Math.max(0, leftPx / (rect.width - thumbWpx)));
+    // Same range the clamp and the thumb geometry use, so a thumb dragged to the end of its
+    // track lands exactly on the maximum scroll rather than stopping short of it.
+    this.scrollOffset = this.clampScroll(frac * this.maxScrollOffset());
+    this.requestRender();
+  }
+
+  /** Keep the playhead in view while playing: page on when it nears the right edge. */
+  private followPlayhead(): void {
+    const x = this.timeToX(this.playheadTime);
+    if (x > this.viewportWidth * 0.92 || x < 0) {
+      this.scrollOffset = this.clampScroll(this.playheadTime - this.viewportSec * 0.1);
+    }
+  }
+
+  // ── Hit-testing ───────────────────────────────────────────────────────────
+  private local(ev: { clientX: number; clientY: number }): { x: number; y: number } {
+    const rect = this.canvasRef!.nativeElement.getBoundingClientRect();
+    return { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
+  }
+
+  private clipAtX(x: number): PlacedClip | null {
+    const t = this.xToTime(x);
+    return this.layout.clips.find(p => t >= p.start && t < p.end) ?? null;
+  }
+
+  /** A clip's side within grabbing distance of x (the nearer one; never on a clip too thin to tell). */
+  private edgeAt(x: number, y: number): { clip: PlacedClip; side: 'in' | 'out' } | null {
+    if (!this.inLane(y)) return null;
+    let best: { clip: PlacedClip; side: 'in' | 'out'; d: number } | null = null;
+    for (const p of this.layout.clips) {
+      const x0 = this.timeToX(p.start), x1 = this.timeToX(p.end);
+      if (x1 - x0 < EDGE_GRAB_PX * 3) continue;
+      for (const [side, ex] of [['in', x0], ['out', x1]] as const) {
+        // Inside the clip only, so two touching clips split the seam between them.
+        const d = side === 'in' ? x - ex : ex - x;
+        if (d >= -1 && d <= EDGE_GRAB_PX && (!best || d < best.d)) best = { clip: p, side, d };
+      }
+    }
+    return best;
+  }
+
+  /** The join control under (x, y): the clip it joins into. */
+  private joinAt(x: number, y: number): PlacedClip | null {
+    const mid = this.laneTop + this.laneHeight / 2 + CLIP_LABEL_H / 2;
+    if (Math.abs(y - mid) > JOIN_H / 2) return null;
+    return this.layout.clips.find(p => p.joinBefore && Math.abs(this.timeToX(p.start) - x) <= JOIN_W / 2 + 1) ?? null;
+  }
+
+  private inLane(y: number): boolean {
+    return y >= this.laneTop + CLIP_INSET_Y && y <= this.laneTop + this.laneHeight - CLIP_INSET_Y;
+  }
+
+  private storyAt(x: number, y: number): { id: string; name: string; start: number; end: number } | null {
+    if (y < RULER_H || y >= RULER_H + RIBBON_H) return null;
+    const t = this.xToTime(x);
+    const f = this.layout.files.find(f => f.file.kind === 'story' && t >= f.start && t < f.end);
+    return f ? { id: f.file.id, name: f.file.name, start: f.start, end: f.end } : null;
+  }
+
+  /**
+   * Where a clip dropped at x lands: the gap in the play order (without `excludeId`, the clip
+   * being moved), the nearer side of the clip under the pointer.
+   */
+  gapAtX(x: number, excludeId?: string): number {
+    const t = this.xToTime(x);
+    const placed = this.layout.clips.filter(p => p.clip.sectionId !== excludeId);
+    const i = placed.findIndex(p => t < (p.start + p.end) / 2);
+    return i < 0 ? placed.length : i;
+  }
+
+  /** The seam a gap is drawn at (timeline seconds, in the layout as it is now). */
+  private seamTime(gap: number, excludeId?: string): number {
+    const placed = this.layout.clips.filter(p => p.clip.sectionId !== excludeId);
+    if (!placed.length) return 0;
+    return gap < placed.length ? placed[gap].start : placed[placed.length - 1].end;
+  }
+
+  /** For a drag from the bin: the gap under a pointer, or null when it isn't over the timeline. */
+  dropTargetAt(clientX: number, clientY: number): { gap: number; seam: number } | null {
+    const canvas = this.canvasRef?.nativeElement;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    if (clientX < rect.left || clientX > rect.right || clientY < rect.top - 10 || clientY > rect.bottom + 10) return null;
+    const gap = this.gapAtX(clientX - rect.left);
+    return { gap, seam: this.seamTime(gap) };
+  }
+
+  // ── Gestures ──────────────────────────────────────────────────────────────
+  onPointerDown(ev: PointerEvent): void {
+    if (ev.button !== 0) return;
+    this.closeRename();
+    const { x, y } = this.local(ev);
+
+    if (y < RULER_H) {
+      this.gesture = { kind: 'scrub' };
+      this.seek.emit(Math.max(0, Math.min(this.layout.duration, this.xToTime(x))));
+      this.attachWindow();
+      return;
+    }
+    const story = this.storyAt(x, y);
+    if (story) {
+      this.storyClick.emit(story.id);
+      return;
+    }
+    const join = this.joinAt(x, y);
+    if (join && join.joinBefore) {
+      const next = setJoin(this.state, join.clip.sectionId, nextJoin(join.joinBefore));
+      this.edit.emit({ next, label: `Join: ${JOIN_LABEL[nextJoin(join.joinBefore)]}` });
+      return;
+    }
+    const edge = this.edgeAt(x, y);
+    if (edge) {
+      ev.preventDefault();
+      const c = edge.clip.clip;
+      this.gesture = { kind: 'trim', id: c.sectionId, side: edge.side, x0: ev.clientX, t0: edge.side === 'in' ? c.in : c.out, before: this.state };
+      this.showTrimReadout(ev);
+      this.attachWindow();
+      this.requestRender();
+      return;
+    }
+    const clip = this.inLane(y) ? this.clipAtX(x) : null;
+    if (clip) {
+      ev.preventDefault();
+      this.gesture = { kind: 'press', id: clip.clip.sectionId, x0: ev.clientX, y0: ev.clientY, time: this.xToTime(x), additive: isMultiPick(ev), range: ev.shiftKey };
+      this.attachWindow();
+      return;
+    }
+    this.emptyClick.emit();
+    this.seek.emit(Math.max(0, Math.min(this.layout.duration, this.xToTime(x))));
+  }
+
+  /** Hover: the cursor says what a press would do, and a side under the pointer lights up. */
+  onCanvasHover(ev: PointerEvent): void {
+    if (this.gesture) return;
+    const { x, y } = this.local(ev);
+    const edge = this.edgeAt(x, y);
+    const nextEdge = edge ? { clipId: edge.clip.clip.sectionId, side: edge.side } : null;
+    if (nextEdge?.clipId !== this.hoverEdge?.clipId || nextEdge?.side !== this.hoverEdge?.side) {
+      this.hoverEdge = nextEdge;
+      this.requestRender();
+    }
+    this.cursor = y < RULER_H ? 'text'
+      : edge ? 'ew-resize'
+      : this.joinAt(x, y) || this.storyAt(x, y) ? 'pointer'
+      : this.inLane(y) && this.clipAtX(x) ? 'grab'
+      : 'default';
+  }
+
+  onCanvasLeave(): void {
+    if (this.hoverEdge && !this.gesture) {
+      this.hoverEdge = null;
+      this.requestRender();
+    }
+  }
+
+  private readonly onWindowMove = (ev: PointerEvent | MouseEvent) => {
+    const g = this.gesture;
+    if (!g) return;
+    this.zone.run(() => {
+      // These listeners are not template events, and the app shell is OnPush: say what changed.
+      this.cdr.markForCheck();
+      if (g.kind === 'scrub') {
+        const { x } = this.local(ev);
+        this.seek.emit(Math.max(0, Math.min(this.layout.duration, this.xToTime(x))));
+      } else if (g.kind === 'scrollbar') {
+        this.setScrollFromScrollbar(ev.clientX, g.grabDx);
+      } else if (g.kind === 'trim') {
+        const time = g.t0 + (ev.clientX - g.x0) / this.pxPerSec;
+        this.edit.emit({ next: trimClip(g.before, g.id, g.side, time, this.duration), label: null });
+        this.showTrimReadout(ev);
+      } else if (g.kind === 'press') {
+        if (Math.hypot(ev.clientX - g.x0, ev.clientY - g.y0) < DRAG_THRESHOLD_PX) return;
+        this.gesture = { kind: 'move', id: g.id, gap: 0, remove: false };
+        this.cursor = 'grabbing';
+        this.trackMove(ev);
+      } else if (g.kind === 'move') {
+        this.trackMove(ev);
+      }
+    });
+  };
+
+  private readonly onWindowUp = (ev: PointerEvent | MouseEvent) => {
+    const g = this.gesture;
+    this.gesture = null;
+    this.detachWindow();
+    this.zone.run(() => {
+      this.cdr.markForCheck();
+      this.readout = null;
+      this.dragNote = null;
+      if (!g) return;
+      if (g.kind === 'trim') {
+        const now = this.state;
+        if (now !== g.before) this.edit.emit({ next: now, label: g.side === 'in' ? 'Trim start' : 'Trim end', before: g.before });
+      } else if (g.kind === 'press') {
+        this.clipClick.emit({ id: g.id, time: g.time, additive: g.additive, range: g.range });
+      } else if (g.kind === 'move') {
+        this.cursor = 'grab';
+        if (g.remove) this.edit.emit({ next: removeClips(this.state, [g.id]), label: 'Take off the timeline' });
+        else this.edit.emit({ next: moveClip(this.state, g.id, g.gap), label: 'Move clip' });
+      }
+      this.requestRender();
+    });
+  };
+
+  private trackMove(ev: PointerEvent | MouseEvent): void {
+    const g = this.gesture;
+    if (g?.kind !== 'move') return;
+    const rect = this.canvasRef!.nativeElement.getBoundingClientRect();
+    g.remove = ev.clientY < rect.top - REMOVE_MARGIN_PX || ev.clientY > rect.bottom + REMOVE_MARGIN_PX;
+    g.gap = this.gapAtX(ev.clientX - rect.left, g.id);
+    this.dragNote = g.remove ? { text: 'Release to take it off the timeline', x: ev.clientX, y: ev.clientY } : null;
+    this.requestRender();
+  }
+
+  private showTrimReadout(ev: PointerEvent | MouseEvent): void {
+    const g = this.gesture;
+    if (g?.kind !== 'trim') return;
+    const c = this.state.clips[g.id];
+    if (!c) return;
+    const delta = g.side === 'in' ? c.boxStart - c.in : c.out - c.boxEnd;
+    const sign = delta >= 0 ? '+' : '-';
+    this.readout = {
+      // Whole seconds both, rounded alike, so the time and the change agree.
+      text: `${g.side === 'in' ? 'In' : 'Out'} ${formatHms(Math.round(g.side === 'in' ? c.in : c.out))} · ${sign}${formatHms(Math.abs(Math.round(delta)))}`,
+      x: ev.clientX,
+      y: ev.clientY,
+    };
+  }
+
+  private attachWindow(): void {
+    this.zone.runOutsideAngular(() => {
+      window.addEventListener('pointermove', this.onWindowMove);
+      window.addEventListener('pointerup', this.onWindowUp);
+      window.addEventListener('pointercancel', this.onWindowUp);
+    });
+  }
+
+  private detachWindow(): void {
+    window.removeEventListener('pointermove', this.onWindowMove);
+    window.removeEventListener('pointerup', this.onWindowUp);
+    window.removeEventListener('pointercancel', this.onWindowUp);
+  }
+
+  // ── Renaming a story in place ─────────────────────────────────────────────
+  onDoubleClick(ev: MouseEvent): void {
+    const { x, y } = this.local(ev);
+    const story = this.storyAt(x, y);
+    if (story) this.startRename(story.id);
+  }
+
+  /** Put the name input over a story's ribbon block (scrolled into view if need be). */
+  startRename(storyId: string): void {
+    const f = this.layout.files.find(f => f.file.id === storyId && f.file.kind === 'story');
+    if (!f) return;
+    if (this.timeToX(f.start) < 0 || this.timeToX(f.start) > this.viewportWidth - 40) {
+      this.scrollOffset = this.clampScroll(f.start - this.overscrollMargin());
+    }
+    const left = Math.max(0, this.timeToX(f.start));
+    const width = Math.max(140, Math.min(this.viewportWidth - left, this.timeToX(f.end) - left));
+    this.renaming = { id: storyId, name: f.file.name, left, width };
+    this.requestRender();
+    setTimeout(() => {
+      const input = this.nameInputRef?.nativeElement;
+      input?.focus();
+      input?.select();
+    });
+  }
+
+  onRenameKeydown(ev: KeyboardEvent): void {
+    ev.stopPropagation();
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      this.commitRename((ev.target as HTMLInputElement).value);
+    } else if (ev.key === 'Escape') {
+      ev.preventDefault();
+      this.closeRename();
+    }
+  }
+
+  /** Enter and the blur that follows both land here; only the first one counts. */
+  commitRename(value: string): void {
+    const r = this.renaming;
+    if (!r) return;
+    this.renaming = null;
+    const next = renameStory(this.state, r.id, value);
+    if (next !== this.state) this.edit.emit({ next, label: 'Rename story' });
+    this.requestRender();
+  }
+
+  private closeRename(): void {
+    if (!this.renaming) return;
+    this.renaming = null;
+    this.requestRender();
+  }
+
+  /** Repaint (the room's playhead moved during playback without an input change). */
+  refresh(): void {
+    if (this.playing) this.followPlayhead();
+    this.requestRender();
+  }
+}

@@ -1,0 +1,129 @@
+// Ported from ContentStudio's editor (editor.component.scss: .timeline-body, .canvas-wrap,
+// .timeline-footer, .scrollbar-track, .zoom-control) — the FCP charcoal timeline chrome.
+
+:host {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: #232326;
+  user-select: none;
+}
+
+.timeline-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+
+.canvas-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  position: relative;
+
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+  }
+}
+
+// Over the story's ribbon block: RULER_H down, RIBBON_H tall.
+.story-name-input {
+  position: absolute;
+  top: 26px;
+  height: 18px;
+  box-sizing: border-box;
+  padding: 0 5px;
+  font: 600 11px -apple-system, 'Segoe UI', sans-serif;
+  color: #f4f4f6;
+  background: #141416;
+  border: 1px solid #ff6b35;
+  border-radius: 3px;
+  outline: none;
+}
+
+/* Footer: scrollbar left, zoom right. */
+.timeline-footer {
+  flex: 0 0 auto;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  background: #202022;
+  border-top: 1px solid #0d0d0e;
+
+  .scrollbar-track {
+    position: relative;
+    flex: 1 1 auto;
+    height: 8px;
+    background: #303034;
+    border-radius: 4px;
+
+    .scrollbar-thumb {
+      position: absolute;
+      top: 0;
+      height: 8px;
+      min-width: 18px;
+      background: #55555c;
+      border-radius: 4px;
+      cursor: grab;
+
+      &:hover { background: #66666e; }
+      &:active { cursor: grabbing; }
+    }
+  }
+
+  .zoom-control {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+
+    .zoom-slider {
+      width: 140px;
+      accent-color: #7f8db0;
+      cursor: pointer;
+    }
+
+    .zoom-step,
+    .zoom-fit {
+      display: grid;
+      place-items: center;
+      height: 18px;
+      min-width: 18px;
+      padding: 0 4px;
+      font: 600 10px -apple-system, 'Segoe UI', sans-serif;
+      color: #b0b0b6;
+      background: #2c2c30;
+      border: 1px solid #3a3a40;
+      border-radius: 4px;
+      cursor: pointer;
+
+      &:hover { background: #37373d; color: #e8e8ea; }
+      &:focus-visible { outline: 2px solid #ff6b35; outline-offset: 1px; }
+    }
+  }
+}
+
+// The trim readout and the drag note, beside the pointer.
+.pointer-tip {
+  position: fixed;
+  z-index: 1000;
+  transform: translate(-50%, calc(-100% - 14px));
+  padding: 4px 8px;
+  font: 11px ui-monospace, 'SF Mono', Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: #fff;
+  background: #0f0f0f;
+  border: 1px solid #3a3a40;
+  border-radius: 5px;
+  pointer-events: none;
+
+  &.note {
+    font-family: -apple-system, 'Segoe UI', sans-serif;
+    color: #c8c8ce;
+  }
+}

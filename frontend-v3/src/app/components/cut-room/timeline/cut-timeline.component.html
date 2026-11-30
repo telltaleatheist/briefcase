@@ -1,0 +1,57 @@
+<div class="timeline-body">
+  <!-- Canvas: ruler + stories ribbon + the clip lane + playhead. -->
+  <div class="canvas-wrap">
+    <canvas #canvas
+            [style.cursor]="cursor"
+            (pointerdown)="onPointerDown($event)"
+            (pointermove)="onCanvasHover($event)"
+            (pointerleave)="onCanvasLeave()"
+            (dblclick)="onDoubleClick($event)"
+            (wheel)="onWheel($event)"></canvas>
+
+    <!-- A story's name, edited in place over its ribbon block -->
+    @if (renaming; as r) {
+      <input #nameInput
+             class="story-name-input"
+             type="text"
+             aria-label="Story name"
+             [style.left.px]="r.left"
+             [style.width.px]="r.width"
+             [value]="r.name"
+             (keydown)="onRenameKeydown($event)"
+             (blur)="commitRename($any($event.target).value)" />
+    }
+  </div>
+</div>
+
+<!-- Footer: scrollbar left, zoom right (ported). -->
+<div class="timeline-footer">
+  <div class="scrollbar-track">
+    <div class="scrollbar-thumb"
+         [style.left.%]="scrollbarThumb.left"
+         [style.width.%]="scrollbarThumb.width"
+         (mousedown)="onScrollbarThumbDown($event)"></div>
+  </div>
+  <div class="zoom-control">
+    <button type="button" class="zoom-step" (click)="zoomBy(1 / 1.25)" title="Zoom out (⌘-)" aria-label="Zoom out">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+    </button>
+    <input type="range" class="zoom-slider"
+           min="0" max="1000" step="1"
+           aria-label="Zoom"
+           title="Zoom (pinch, ⌘+ / ⌘-)"
+           [value]="zoomSliderPos"
+           (input)="onZoomSlider($any($event.target).value)" />
+    <button type="button" class="zoom-step" (click)="zoomBy(1.25)" title="Zoom in (⌘+)" aria-label="Zoom in">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+    </button>
+    <button type="button" class="zoom-fit" (click)="zoomToFit()" title="Fit the whole timeline">Fit</button>
+  </div>
+</div>
+
+@if (readout; as r) {
+  <div class="pointer-tip" [style.left.px]="r.x" [style.top.px]="r.y">{{ r.text }}</div>
+}
+@if (dragNote; as n) {
+  <div class="pointer-tip note" [style.left.px]="n.x" [style.top.px]="n.y">{{ n.text }}</div>
+}
