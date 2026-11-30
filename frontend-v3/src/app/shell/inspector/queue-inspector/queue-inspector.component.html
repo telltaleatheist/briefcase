@@ -1,13 +1,6 @@
 <div class="qi">
   @if (single(); as job) {
     <div class="head">
-      <div class="thumb">
-        @if (job.thumbnail) {
-          <img [src]="job.thumbnail" alt="" referrerpolicy="no-referrer" />
-        } @else {
-          <ui-icon name="film" [size]="22" />
-        }
-      </div>
       <h4 class="title" [title]="job.title">{{ job.title }}</h4>
       <ui-track [nodes]="track()" [wrap]="true" />
       <p class="status" [class.err]="failed()">{{ status() }}</p>
