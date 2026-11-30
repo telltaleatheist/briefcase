@@ -15,7 +15,14 @@
     <!-- Bin: the highlights on neither the timeline nor in a file, as the side panel lists them -->
     <section class="bin" aria-label="Highlights">
       <div class="pane-head">
-        <h4>Highlights</h4>
+        <div class="head-row">
+          <h4>Highlights</h4>
+          <button type="button" class="add-all-btn" [disabled]="!ready || !binRows.length" (click)="addAll()"
+                  [title]="search.trim() ? 'Add the highlights this search shows to the end of the timeline, in this order (⌘Z undoes it)' : 'Add every highlight here to the end of the timeline, in this order (⌘Z undoes it)'">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            {{ addAllLabel }}
+          </button>
+        </div>
         <input class="search" type="search" placeholder="Search the text" aria-label="Search highlights"
                [value]="search" (input)="search = $any($event.target).value" />
       </div>

@@ -1,6 +1,6 @@
 import {
   CutRoomState, CutSource, EMPTY_CUT_ROOM, JOIN_SECONDS, MIN_CLIP_SECONDS,
-  appendClip, breakStory, clipFromSection, clipOrder, deleteFile, editFile, fileExportState, fileHolding, fileOutput,
+  appendClip, appendSections, breakStory, clipFromSection, clipOrder, deleteFile, editFile, fileExportState, fileHolding, fileOutput,
   finalize, insertClipAt, isKept, isOnTimeline, itemClipIds, keptLength, keptSpans, layoutTimeline, makeStory,
   markExported, moveClip, nextJoin, parseCutRoomState, pieceFileLinks, piecesOf, placedAt, removeClips, renameStory,
   returnToBin, setJoin, storyOf, syncWithSections, trimClip, withExportsOf,
@@ -67,6 +67,13 @@ describe('Cut Room model', () => {
       s = appendClip(s, clipFromSection(ROWS.a, DUR));
       expect(shape(s)).toBe('a b');
       expect(s.clips['a']).toEqual(jasmine.objectContaining({ in: 176, out: 299, boxStart: 176, boxEnd: 299, text: 'Text a' }));
+    });
+
+    it('appends several rows at the end in the order given, skipping ones already kept', () => {
+      const s = appendSections(withClips('b'), [ROWS.d, ROWS.b, ROWS.a], DUR);
+      expect(shape(s)).toBe('b d a');
+      expect(s.clips['d']).toEqual(jasmine.objectContaining({ in: 2465, out: 2610 }));
+      expect(appendSections(s, [], DUR)).toBe(s);
     });
 
     it('gives a point marker the minimum length, inside the video', () => {

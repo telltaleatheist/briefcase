@@ -294,6 +294,14 @@ export function appendClip(state: CutRoomState, clip: CutClip): CutRoomState {
   };
 }
 
+/**
+ * Put clips for these rows at the end of the timeline, in the order given, as one change (the
+ * bin's Add all). Rows already on the timeline or in a file are skipped.
+ */
+export function appendSections(state: CutRoomState, sections: readonly CutSource[], duration: number): CutRoomState {
+  return sections.reduce((s, section) => appendClip(s, clipFromSection(section, duration)), state);
+}
+
 /** A merged group's join map holding only the joins its clips use (every clip but the first). */
 function tidyJoins(clipIds: string[], joinBefore: Record<string, JoinKind>): Record<string, JoinKind> {
   const out: Record<string, JoinKind> = {};

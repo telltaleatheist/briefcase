@@ -12,7 +12,7 @@ import { NotificationService } from '../../services/notification.service';
 import { shownRows } from '../export-dialog/export-list';
 import {
   CutFile, CutRoomState, EMPTY_CUT_ROOM, FileExportState, FinalFile, JOIN_LABEL, TimelineLayout,
-  breakStoriesOf, clipFromSection, clipOrder, deleteFile, editFile, fileExportState, fileOutput, finalize, insertClipAt,
+  appendSections, breakStoriesOf, clipFromSection, clipOrder, deleteFile, editFile, fileExportState, fileOutput, finalize, insertClipAt,
   isKept, isOnTimeline, layoutTimeline, makeStory, markExported, newStoryId, pieceFileLinks, removeClips, storyOf,
 } from './cut-room-model';
 import { buildExportJobs } from './cut-room-export';
@@ -164,6 +164,25 @@ export class CutRoomComponent implements OnChanges, OnDestroy {
   addToEnd(section: TimelineSection, ev: Event): void {
     ev.stopPropagation();
     this.insert(section, clipOrder(this.state).length);
+  }
+
+  /** The bin's Add all button: "Add all", or "Add all 4 shown" while a search narrows the bin. */
+  get addAllLabel(): string {
+    const n = this.binRows.length;
+    return this.search.trim() ? `Add all ${n} shown` : 'Add all';
+  }
+
+  /**
+   * Add all: every highlight the bin lists (what the search leaves showing, when there is one) to
+   * the end of the timeline, in the bin's order, as one change (one ⌘Z takes them all back).
+   */
+  addAll(): void {
+    const rows = this.binRows;
+    if (!this.ready || !rows.length) return;
+    const next = appendSections(this.state, rows, this.duration);
+    if (next === this.state) return;
+    this.edit.emit({ next, label: rows.length === 1 ? 'Add to the timeline' : `Add ${rows.length} highlights to the timeline` });
+    this.selected = new Set(rows.map(r => r.id));
   }
 
   private insert(section: TimelineSection, gap: number): void {
