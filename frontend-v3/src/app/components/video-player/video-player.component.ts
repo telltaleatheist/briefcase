@@ -62,7 +62,7 @@ import { inSidePanelOrder } from './analysis-panel/side-panel-order';
 import { CutRoomComponent } from '../cut-room/cut-room.component';
 import { CutRoomService } from '../cut-room/cut-room.service';
 import { CutRoomEdit } from '../cut-room/timeline/cut-timeline.component';
-import { CutRoomState, appendClip, clipFromSection, isOnTimeline, keptSpans, removeClips, syncWithSections, withExportsOf } from '../cut-room/cut-room-model';
+import { CutRoomState, appendClip, clipFromSection, isKept, keptSpans, returnToBin, syncWithSections, withExportsOf } from '../cut-room/cut-room-model';
 
 // Tool types for editor
 export enum EditorTool {
@@ -837,12 +837,12 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   // ---- Cut Room --------------------------------------------------------------
   /** The Cut Room view is open over Scout (Scout stays as it was underneath). */
   cutRoomOpen = signal(false);
-  /** The open video's Cut Room: its timeline of kept clips and stories. */
+  /** The open video's Cut Room: its timeline and its finished files. */
   cutRoomState = computed(() => this.cutRooms.stateOf(this.videoId()));
   cutRoomReady = computed(() => this.cutRooms.isLoaded(this.videoId()));
-  /** The kept rows and the ranges they are trimmed to, for the side panel's ticks and rows. */
+  /** The kept rows (on the Cut Room timeline or in a file) and their trimmed ranges, for the side panel's ticks and rows. */
   keptRanges = computed(() => new Map(keptSpans(this.cutRoomState()).map(k => [k.id, k] as const)));
-  /** The kept clips' trimmed ranges, for the orange outlines on Scout's timeline. */
+  /** The kept clips' trimmed ranges (timeline and files), for the orange outlines on Scout's timeline. */
   keptOutlineSpans = computed(() => keptSpans(this.cutRoomState()));
   /** The Cut Room's bin: the highlights as the side panel lists them (its filters, its order). */
   cutRoomHighlights = computed(() => inSidePanelOrder(this.filteredSections()));
@@ -872,13 +872,17 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
     });
   }
 
-  /** A side-panel tick: onto the end of the Cut Room timeline, or off it. */
+  /**
+   * A side-panel tick: send the row to the end of the Cut Room timeline. Unticking takes it back
+   * from wherever it is (the timeline, or a file), into the Cut Room's Highlights list.
+   */
   onKeepToggle(section: TimelineSection): void {
     const state = this.cutRoomState();
-    const next = isOnTimeline(state, section.id)
-      ? removeClips(state, [section.id])
+    const kept = isKept(state, section.id);
+    const next = kept
+      ? returnToBin(state, [section.id])
       : appendClip(state, clipFromSection(section, this.editorState().duration));
-    this.onCutRoomEdit({ next, label: isOnTimeline(state, section.id) ? 'Untick for the Cut Room' : 'Keep for the Cut Room' });
+    this.onCutRoomEdit({ next, label: kept ? 'Untick for the Cut Room' : 'Send to the Cut Room' });
   }
 
   /** Open the Cut Room over Scout, which pauses and stays exactly where it is. */

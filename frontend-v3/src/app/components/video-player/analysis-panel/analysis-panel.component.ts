@@ -108,13 +108,13 @@ export class AnalysisPanelComponent implements OnChanges {
 
   // ---- Cut Room: the keep tick on each row, and the tray under the list ----
   /**
-   * The rows on the Cut Room timeline, by id, with the range they are trimmed to there. A kept
-   * row shows that range (and its length) instead of its own.
+   * The rows in the Cut Room (on its timeline or in a file), by id, with the range they are
+   * trimmed to there. A kept row shows that range (and its length) instead of its own.
    */
   @Input() keptRanges: ReadonlyMap<string, { startTime: number; endTime: number }> = new Map();
   /** The video's Cut Room has loaded, so a tick can be saved. */
   @Input() cutRoomReady = false;
-  /** Tick or untick a row: on the Cut Room timeline (at the end), or off it. */
+  /** Tick or untick a row: onto the end of the Cut Room timeline, or back out of the Cut Room. */
   @Output() keepToggle = new EventEmitter<TimelineSection>();
   /** The tray's Open Cut Room. */
   @Output() openCutRoom = new EventEmitter<void>();
