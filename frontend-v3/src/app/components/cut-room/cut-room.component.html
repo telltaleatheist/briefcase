@@ -55,7 +55,7 @@
     <!-- Preview: the timeline piece under the playhead -->
     <section class="stage" aria-label="Preview">
       <div class="viewer-box">
-        <video #preview class="viewer-video" [src]="videoUrl" preload="auto" playsinline (click)="togglePlay()"></video>
+        <video #preview class="viewer-video" [class.idle]="!layout.clips.length" [src]="videoUrl" preload="auto" playsinline (click)="togglePlay()"></video>
         <div class="fade-overlay" [style.opacity]="black"></div>
         @if (!layout.clips.length) {
           <div class="viewer-empty">Nothing to preview yet</div>

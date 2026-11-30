@@ -238,6 +238,9 @@
   max-height: 100%;
   object-fit: contain;
   background: #000;
+
+  // Nothing on the timeline: no stray frame of the source behind "Nothing to preview yet".
+  &.idle { visibility: hidden; }
 }
 
 // A fade to black, over the video.
@@ -339,6 +342,8 @@
   .sub { grid-column: 2 / 5; font-size: 11px; color: #8a8a90; }
 
   .state {
+    display: inline-block;
+    white-space: nowrap;
     margin-left: 6px;
     padding: 0 5px;
     font-size: 10px;
