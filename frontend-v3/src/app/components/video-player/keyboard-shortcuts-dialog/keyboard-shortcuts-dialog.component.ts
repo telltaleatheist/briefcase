@@ -65,7 +65,7 @@ interface Shortcut {
       left: 0;
       right: 0;
       bottom: 0;
-      background: rgba(0, 0, 0, 0.7);
+      background: var(--surface-scrim);
       display: flex;
       align-items: center;
       justify-content: center;
@@ -74,37 +74,37 @@ interface Shortcut {
     }
 
     .dialog-container {
-      background: #1e1e1e;
-      border: 1px solid #3a3a3a;
-      border-radius: 12px;
+      background: var(--surface-pane);
+      border: 1px solid var(--hairline-strong);
+      border-radius: var(--radius-xl);
       max-width: 700px;
       width: 90%;
       max-height: 80vh;
       display: flex;
       flex-direction: column;
-      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+      box-shadow: var(--shadow-sheet);
     }
 
     .dialog-header {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 20px 24px;
-      border-bottom: 1px solid #3a3a3a;
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--hairline);
     }
 
     .dialog-header h2 {
       margin: 0;
-      font-size: 1.25rem;
+      font-size: var(--text-lg);
       font-weight: 600;
-      color: #fff;
+      color: var(--ink);
     }
 
     .close-btn {
       background: transparent;
       border: none;
-      color: #888;
-      cursor: pointer;
+      color: var(--ink-dim);
+      cursor: default;
       padding: 4px;
       border-radius: 4px;
       display: flex;
@@ -114,8 +114,8 @@ interface Shortcut {
     }
 
     .close-btn:hover {
-      color: #fff;
-      background: rgba(255, 255, 255, 0.1);
+      color: var(--ink);
+      background: var(--surface-hover);
     }
 
     .dialog-content {
@@ -132,11 +132,11 @@ interface Shortcut {
 
     .shortcut-group h3 {
       margin: 0 0 12px 0;
-      font-size: 0.875rem;
+      font-size: var(--text-xs);
       font-weight: 600;
-      color: #ff6b35;
+      color: var(--ink-faint);
       text-transform: uppercase;
-      letter-spacing: 0.5px;
+      letter-spacing: 0.08em;
     }
 
     .shortcuts-list {
@@ -151,7 +151,7 @@ interface Shortcut {
       justify-content: space-between;
       gap: 16px;
       padding: 8px 0;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+      border-bottom: 1px solid var(--hairline);
     }
 
     .shortcut-row:last-child {
@@ -169,39 +169,39 @@ interface Shortcut {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      min-width: 28px;
-      height: 28px;
+      min-width: 24px;
+      height: 22px;
       padding: 0 8px;
-      background: linear-gradient(180deg, #3a3a3a 0%, #2a2a2a 100%);
-      border: 1px solid #4a4a4a;
-      border-radius: 6px;
-      font-family: inherit;
-      font-size: 0.8rem;
+      background: var(--surface-raised);
+      border: 1px solid var(--hairline-strong);
+      border-radius: var(--radius-sm);
+      font-family: var(--font-mono);
+      font-size: var(--text-sm);
       font-weight: 500;
-      color: #fff;
-      box-shadow: 0 2px 0 #1a1a1a;
+      color: var(--ink);
+      box-shadow: var(--shadow-tab);
     }
 
     .separator {
-      color: #666;
-      font-size: 0.75rem;
+      color: var(--ink-faint);
+      font-size: var(--text-xs);
     }
 
     .description {
-      color: #aaa;
-      font-size: 0.875rem;
+      color: var(--ink-dim);
+      font-size: var(--text-md);
       text-align: right;
     }
 
     .dialog-footer {
-      padding: 16px 24px;
-      border-top: 1px solid #3a3a3a;
+      padding: 12px 20px;
+      border-top: 1px solid var(--hairline);
       text-align: center;
     }
 
     .hint {
-      color: #666;
-      font-size: 0.8rem;
+      color: var(--ink-faint);
+      font-size: var(--text-sm);
     }
 
     .hint kbd {

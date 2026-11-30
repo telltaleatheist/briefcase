@@ -1,6 +1,4 @@
-@use '../../../../styles/variables' as *;
-@use '../../../../styles/mixins' as *;
-
+// Scout's right-click menu, in the menu look the redesign uses everywhere (tab bar, ui-menu).
 :host {
   position: fixed;
   top: 0;
@@ -14,49 +12,44 @@
 .context-menu {
   position: absolute;
   min-width: 180px;
-  background: var(--bg-card);
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-  padding: 6px 0;
+  padding: 5px;
+  background: var(--surface-menu);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-menu);
+  backdrop-filter: blur(20px);
   pointer-events: auto;
-  animation: fadeIn 0.15s ease-out;
+  animation: menu-in 0.12s ease-out;
+}
 
-  @keyframes fadeIn {
-    from {
-      opacity: 0;
-      transform: scale(0.95);
-    }
-    to {
-      opacity: 1;
-      transform: scale(1);
-    }
-  }
+@keyframes menu-in {
+  from { opacity: 0; transform: scale(0.97); }
+  to { opacity: 1; transform: scale(1); }
 }
 
 .menu-item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
-  padding: 8px 14px;
-  background: none;
-  border: none;
-  color: var(--text-primary);
-  font-size: 13px;
+  padding: 5px 9px;
+  font: inherit;
+  font-size: var(--text-md);
   text-align: left;
-  cursor: pointer;
-  transition: background-color 0.15s ease;
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  cursor: default;
 
   &:hover:not(.disabled) {
-    background: var(--bg-hover);
+    background: var(--accent);
+    color: var(--ink-on-accent);
+
+    .menu-icon { color: inherit; }
   }
 
-  &.disabled {
-    color: var(--text-muted);
-    cursor: not-allowed;
-    opacity: 0.5;
-  }
+  &.disabled { opacity: 0.4; }
 
   .menu-icon {
     display: flex;
@@ -64,21 +57,16 @@
     justify-content: center;
     width: 16px;
     height: 16px;
-    color: var(--text-secondary);
+    color: var(--ink-dim);
 
-    svg {
-      width: 14px;
-      height: 14px;
-    }
+    svg { width: 14px; height: 14px; }
   }
 
-  .menu-label {
-    flex: 1;
-  }
+  .menu-label { flex: 1; }
 }
 
 .menu-divider {
   height: 1px;
-  background: var(--border-color);
-  margin: 6px 0;
+  margin: 5px 4px;
+  background: var(--hairline-strong);
 }
