@@ -366,12 +366,37 @@ describe('Cut Room model', () => {
       expectOnePlaceEach(s);
     });
 
-    it('removing all of a file being edited deletes the file, its highlights back in the bin', () => {
+    it('taking all of a file being edited off the timeline leaves the file in Files as last finalized', () => {
       let s = finalize(bench(), null, ids());
+      const before = filesShape(s);
       s = editFile(s, 'f1');
+      s = trimClip(s, 'a', 'in', 100, DUR); // an edit, then given up
       s = removeClips(s, ['a']);
       expect(filesShape(s)).toContain('f1*'); // b is still on the timeline
       s = removeClips(s, ['b']);
+      expect(filesShape(s)).toBe(before);
+      expect(s.files[0].clips['a'].in).not.toBe(100);
+      expect(isKept(s, 'a') && isKept(s, 'b')).toBeTrue();
+      expectOnePlaceEach(s);
+    });
+
+    it('a clip of a file being edited finalized into another file stays there; the file reverts without it', () => {
+      let s = finalize(bench(), null, ids()); // f1:[a b] f2:c f3:d f4:e
+      expect(filesShape(s)).toBe('f1:[a b] f2:c f3:d f4:e');
+      const story = (s.files[0].item as { kind: 'story'; story: { id: string } }).story.id;
+      s = editFile(editFile(s, 'f1'), 'f2');      // timeline: [a b] c
+      s = breakStory(s, story);                    // a b c
+      s = makeStory(s, ['b', 'c'], 'st-bc');       // a [b c]
+      s = finalize(s, ['c'], ids());               // [b c] updates f2; a still being edited for f1
+      expect(filesShape(s)).toBe('f1*:[a b] f2:[b c] f3:d f4:e');
+      s = removeClips(s, ['a']);                   // done with f1: back as last finalized, less b
+      expect(filesShape(s)).toBe('f1:a f2:[b c] f3:d f4:e');
+      expectOnePlaceEach(s);
+    });
+
+    it('only the x deletes a file: its highlights go back to the bin', () => {
+      let s = finalize(bench(), null, ids());
+      s = deleteFile(s, 'f1');
       expect(filesShape(s)).toBe('f2:c f3:d f4:e');
       expect(isKept(s, 'a') || isKept(s, 'b')).toBeFalse();
       expectOnePlaceEach(s);
@@ -504,7 +529,7 @@ describe('Cut Room model', () => {
       };
       const s = parseCutRoomState(raw);
       expect(shape(s)).toBe('a');
-      expect(filesShape(s)).toBe('f2:b');
+      expect(filesShape(s)).toBe('f2:b f3:d'); // f3 was being edited with nothing on the timeline: back as last finalized
       expect(s.editing).toEqual({});
       expect(s.exported).toEqual({ f2: '["x"]' });
     });

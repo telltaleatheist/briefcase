@@ -146,7 +146,7 @@
   <div class="tl-tools">
     <button type="button" class="btn" [disabled]="!canMerge || !ready" (click)="merge()" title="Merge the selected clips into one file (⌘G)">Merge</button>
     <button type="button" class="btn" [disabled]="!canUnmerge || !ready" (click)="unmerge()" title="Split the selected merged clips back into loose clips (⇧⌘G)">Unmerge</button>
-    <button type="button" class="btn ghost" [disabled]="!selectedOnTimeline.length || !ready" (click)="removeSelected()" title="Back to the bin (Delete)">Remove</button>
+    <button type="button" class="btn ghost" [disabled]="!selectedOnTimeline.length || !ready" (click)="removeSelected()" title="Take off the timeline (Delete): a highlight goes back to the bin; a file you were editing stays in Files as last finalized">Remove</button>
     <!-- Snap to words: trimmed edges land on the transcript's words (N; hold ⌥ to invert while trimming) -->
     <button type="button" class="btn ghost snap-btn"
             [class.on]="snapToWords && !snapUnavailable"

@@ -327,8 +327,8 @@ function withoutInOrder(items: CutItem[], ids: ReadonlySet<string>): CutItem[] {
 
 /**
  * Tie up after clips leave the timeline or files change: drop editing tags of clips no longer on
- * the timeline or of files no longer being edited, and drop a file being edited once none of its
- * clips are left on the timeline (they all went back to the bin, or into another file).
+ * the timeline or of files no longer being edited, and a file being edited once none of its clips
+ * are left on the timeline goes back to how it was last finalized.
  */
 function settle(state: CutRoomState): CutRoomState {
   const editingFiles = new Set(state.files.filter(f => f.editing).map(f => f.id));
@@ -338,8 +338,29 @@ function settle(state: CutRoomState): CutRoomState {
     if (editing === state.editing) editing = { ...state.editing };
     delete editing[clipId];
   }
+  // A file being edited with none of its clips left on the timeline stops being edited and stays
+  // in Files as it was last finalized: taking it off the timeline means done with it, not delete
+  // it (only its x in Files deletes it). A clip of it that has since gone into another file, or
+  // is still on the timeline untagged, stays there instead: a highlight is in one place.
   const tagged = new Set(Object.values(editing));
-  const files = state.files.some(f => f.editing && !tagged.has(f.id)) ? state.files.filter(f => !f.editing || tagged.has(f.id)) : state.files;
+  let files = state.files;
+  if (state.files.some(f => f.editing && !tagged.has(f.id))) {
+    const elsewhere = new Set(Object.keys(state.clips));
+    for (const f of state.files) if (!f.editing || tagged.has(f.id)) itemClipIds(f.item).forEach(id => elsewhere.add(id));
+    files = [];
+    for (const f of state.files) {
+      if (!f.editing || tagged.has(f.id)) {
+        files.push(f);
+        continue;
+      }
+      const [item] = withoutInOrder([f.item], elsewhere);
+      if (!item) continue;
+      const clips = { ...f.clips };
+      for (const id of Object.keys(clips)) if (elsewhere.has(id)) delete clips[id];
+      files.push({ ...f, item, clips, editing: false });
+      itemClipIds(item).forEach(id => elsewhere.add(id));
+    }
+  }
   return editing === state.editing && files === state.files ? state : { ...state, editing, files };
 }
 
