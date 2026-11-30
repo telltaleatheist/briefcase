@@ -122,14 +122,25 @@ export class AddSheetComponent {
     const text = event.clipboardData?.getData('text') ?? '';
     if (this.store.addLinks(text) > 0) {
       event.preventDefault();
-      this.pasteText.set('');
+      this.clearBox();
     }
   }
 
   /** Enter (or leaving the box) makes rows of whatever links were typed. */
   commitTyped(event?: Event): void {
     event?.preventDefault();
-    this.store.addLinks(this.pasteText());
+    this.store.addLinks(this.pasteBox()?.nativeElement.value ?? this.pasteText());
+    this.clearBox();
+  }
+
+  /**
+   * Empty the paste box. The DOM value is cleared too: when the signal was
+   * already '' at the last render, the [value] binding sees no change and
+   * would leave the typed text in the box.
+   */
+  private clearBox(): void {
+    const box = this.pasteBox()?.nativeElement;
+    if (box) box.value = '';
     this.pasteText.set('');
   }
 

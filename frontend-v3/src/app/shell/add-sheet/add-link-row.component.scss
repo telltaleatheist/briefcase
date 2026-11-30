@@ -107,6 +107,17 @@
   font-size: 11.5px;
   color: var(--ink-faint);
 
+  > span {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  > .site {
+    flex: none;
+  }
+
   .err {
     min-width: 0;
     overflow: hidden;
