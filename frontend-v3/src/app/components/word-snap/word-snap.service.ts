@@ -20,9 +20,6 @@ interface WordsReply {
   words: Array<[number, number, string]> | null;
 }
 
-/** The tasks that write a video's words: a transcription, or an alignment of the transcript it has. */
-export const WORD_WRITING_TASKS: ReadonlySet<string> = new Set(['transcribe', 'align-words']);
-
 /** Where "Align Words" is, for the sentence that says how to get word times. */
 export const ALIGN_WORDS_HOW = 'right-click the video in the library and choose Align Words';
 
@@ -41,12 +38,11 @@ export class WordSnapService {
   readonly enabled = signal(loadSnapToWords());
 
   constructor() {
-    // A video's words change when a transcription or an alignment of it finishes: read them again
-    // if they have been asked for (the toggle and the word marks then follow).
-    inject(WebsocketService).onTaskCompleted(event => {
-      if (event.videoId && WORD_WRITING_TASKS.has(event.type) && this.videos.has(event.videoId)) {
-        void this.load(event.videoId);
-      }
+    // The backend says whenever a video's words are stored or removed (a transcription, Align
+    // Words, a transcript deleted): read them again if they have been asked for, so the toggle
+    // and the word marks follow.
+    inject(WebsocketService).onTranscriptWordsChanged(event => {
+      if (this.videos.has(event.videoId)) void this.load(event.videoId);
     });
   }
 
