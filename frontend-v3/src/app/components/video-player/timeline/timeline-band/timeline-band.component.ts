@@ -51,6 +51,8 @@ export class TimelineBandComponent implements OnChanges {
   @Input() duration: number = 0;
   @Input() zoomState: ZoomState = { level: 1, offset: 0 };
   @Input() selectedSection?: TimelineSection;
+  /** The sections kept for the Cut Room: outlined in the accent. */
+  @Input() keptIds: ReadonlySet<string> = new Set();
   /** What the band holds ("Highlights", "Markers"): its tooltip and accessible name. */
   @Input() label = '';
   @Output() sectionClick = new EventEmitter<TimelineSection>();

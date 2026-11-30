@@ -12,8 +12,7 @@
       (click)="onChapterClick(chapter, $event)"
       (mouseenter)="onChapterMouseEnter(chapter)"
       (mouseleave)="onChapterMouseLeave()">
-      <span class="chapter-number">{{ i + 1 }}</span>
-      <span class="chapter-title">{{ chapter.title }}</span>
+      <span class="chapter-title"><span class="chapter-number">{{ i + 1 }} ·</span> {{ chapter.title }}</span>
     </div>
   }
 </div>

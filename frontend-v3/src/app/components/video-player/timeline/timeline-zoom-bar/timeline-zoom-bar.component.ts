@@ -3,6 +3,11 @@ import { CommonModule } from '@angular/common';
 import { ZoomState } from '../../../../models/video-editor.model';
 import { MIN_VISIBLE_SECONDS, maxZoomLevel } from '../visible-span';
 
+/**
+ * The slim scrollbar under Scout's lanes: the thumb is the stretch of the video in view. Drag it
+ * to scroll, drag one of its ends to zoom (the other stays put), click the track to centre the
+ * view there, or scroll the wheel over it. Zooming by steps is the toolbar's (−, slider, +, Fit).
+ */
 @Component({
   selector: 'app-timeline-zoom-bar',
   standalone: true,
@@ -152,36 +157,6 @@ export class TimelineZoomBarComponent {
 
     document.addEventListener('mousemove', onMouseMove);
     document.addEventListener('mouseup', onMouseUp);
-  }
-
-  zoomIn(): void {
-    const maxZoom = maxZoomLevel(this.duration);
-    const newLevel = Math.min(maxZoom, this.zoomState.level * 1.2);
-    const visibleDuration = this.duration / newLevel;
-    const maxOffset = this.duration - visibleDuration;
-
-    this.zoomChange.emit({
-      level: newLevel,
-      offset: Math.min(this.zoomState.offset, maxOffset)
-    });
-  }
-
-  zoomOut(): void {
-    const newLevel = Math.max(1, this.zoomState.level / 1.2);
-    const visibleDuration = this.duration / newLevel;
-    const maxOffset = this.duration - visibleDuration;
-
-    this.zoomChange.emit({
-      level: newLevel,
-      offset: Math.min(this.zoomState.offset, Math.max(0, maxOffset))
-    });
-  }
-
-  resetZoom(): void {
-    this.zoomChange.emit({
-      level: 1,
-      offset: 0
-    });
   }
 
   onWheel(event: WheelEvent): void {

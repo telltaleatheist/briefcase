@@ -1,104 +1,87 @@
-@use '../../../../../styles/variables' as *;
-@use '../../../../../styles/mixins' as *;
-
 :host {
   display: block;
   width: 100%;
   height: 100%;
 }
 
+// The lanes, top to bottom: chapters, muted, Ask's proposals, highlights, markers, then the
+// waveform clip. Flat, split by hairlines, each with its name small at its top left (in the
+// gutter left of the time axis), as in the Cut Room.
 .timeline-track-container {
   position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
-  width: calc(100% - 24px); // Left inset only; reach the right edge
-  margin: 0 0 0 24px; // Left margin to align with ruler, no right margin
-  // Component is vertically centered by parent container
+  width: calc(100% - 24px); // the ruler's left inset; the lanes reach the right edge
+  margin: 0 0 0 24px;
 }
 
-// Round the outer corners of the stacked track: top corners on the first
-// visible row, bottom corners on the waveform (always the last row). Using
-// per-corner properties so the two rules compose when the waveform is the
-// only row (rather than the shorthand clobbering one set of corners).
-.timeline-track-container > div:first-child {
-  border-top: 1px solid var(--border-color);
-  border-top-left-radius: 8px;
-  border-top-right-radius: 8px;
-}
-
-// Chapters header - above waveform
-.track-chapters-header {
-  position: relative;
-  height: 24px;
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-top: none; // Connect with sections
-  border-bottom: none; // Connect with waveform
-  overflow: hidden;
-
-  app-timeline-chapters-layer {
-    display: block;
-    width: 100%;
-    height: 100%;
-  }
-}
-
-// Mute sections header - shows muted audio regions
-.track-mute-header {
-  position: relative;
-  height: 24px;
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-top: none; // Connect with sections/chapters
-  border-bottom: none; // Connect with waveform
-  overflow: hidden;
-
-  app-timeline-mute-layer {
-    display: block;
-    width: 100%;
-    height: 100%;
-  }
-}
-
-// Ask proposals lane - dashed, translucent blocks (see timeline-proposals-layer)
-.track-proposals-header {
-  position: relative;
-  height: 22px;
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-top: none;
-  border-bottom: none;
-  overflow: hidden;
-}
-
-// A band of highlights or of markers (TimelineBandComponent draws it, in the Cut Room's look,
-// and sets its own height from how many sub-rows its overlaps need)
+.track-chapters-header,
+.track-mute-header,
+.track-proposals-header,
 .track-band {
   position: relative;
   flex: 0 0 auto;
-  border: 1px solid var(--border-color);
-  border-top: none;
-  border-bottom: none;
-  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--hairline);
+
+  app-timeline-chapters-layer,
+  app-timeline-mute-layer,
+  app-timeline-proposals-layer {
+    display: block;
+    width: 100%;
+    overflow: hidden;
+  }
 }
 
-// Waveform container: the Cut Room's clip lane (its canvas paints the lane), taking whatever
-// height the rows above leave. Always the last row, so it carries the rounded bottom corners.
+.lane-label {
+  flex: none;
+  height: 14px;
+  margin-left: -18px; // starts in the gutter, 6px from the timeline's edge
+  padding-top: 3px;
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--ink-faint);
+  pointer-events: none;
+  user-select: none;
+}
+
+.track-mute-header app-timeline-mute-layer { height: 24px; }
+.track-proposals-header app-timeline-proposals-layer { height: 22px; }
+
+// The waveform: the Cut Room's clip lane (its canvas paints the lane and the clip), taking
+// whatever height the lanes above leave.
 .track-waveform-container {
   position: relative;
   flex: 1 1 auto;
   min-height: 44px;
   box-sizing: border-box;
-  border: 1px solid var(--border-color);
-  border-top: none; // Connect seamlessly with the row above (if any)
-  border-bottom-left-radius: 8px; // Always the last row → rounded bottom
-  border-bottom-right-radius: 8px;
   overflow: hidden;
 
   app-timeline-waveform {
     position: absolute;
     inset: 0;
+  }
+
+  // The file name at the clip's top left, like a Cut Room clip's
+  .wave-name {
+    position: absolute;
+    top: 6px;
+    max-width: calc(100% - 12px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.8);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+    pointer-events: none;
+    z-index: 3;
   }
 
   // The selected section's stretch: a faint wash of its colour with its edges marked.
@@ -146,9 +129,9 @@
   // over the waveform, never catching the mouse.
   .kept-outline {
     position: absolute;
-    top: 1px;
-    bottom: 1px;
-    border: 2px solid var(--primary-orange);
+    top: 2px;
+    bottom: 2px;
+    border: 1.5px solid var(--accent);
     border-radius: 3px;
     pointer-events: none;
     z-index: 40;
@@ -166,77 +149,82 @@
     }
   }
 
+  // The selection's grips and drag area on the waveform; its tint and edges are the
+  // .selection-span through every lane.
   .selection-overlay {
     position: absolute;
     top: 0;
     bottom: 0;
-    background: rgba(255, 107, 53, 0.2);
-    border: 1px solid var(--primary-orange);
-    border-radius: 2px;
     pointer-events: none;
     z-index: 50;
     display: flex;
     align-items: stretch;
 
-    // An edge past the visible window runs on off the track: no border there.
-    &.clipped-left {
-      border-left: none;
-    }
-
-    &.clipped-right {
-      border-right: none;
-    }
-
-    // Selection handles for resizing - smaller and less obtrusive
+    // A grip at each real edge: a thin white bar, the accent when hovered
     .selection-handle {
-      width: 6px;
-      background: var(--primary-orange);
+      position: relative;
+      width: 7px;
       cursor: ew-resize;
       pointer-events: all;
-      transition: all 0.15s ease;
-      opacity: 0.8;
-      position: relative;
 
       &::before {
         content: '';
         position: absolute;
         top: 50%;
-        left: 50%;
-        transform: translate(-50%, -50%);
-        width: 2px;
-        height: 12px;
-        background: white;
-        border-radius: 1px;
-        opacity: 0.6;
+        width: 3px;
+        height: 18px;
+        transform: translateY(-50%);
+        border-radius: 2px;
+        background: var(--ink);
+        box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
       }
 
-      &:hover {
-        background: var(--light-orange);
-        opacity: 1;
-        width: 8px;
+      &.left { margin-left: -3px; &::before { left: 2px; } }
+      &.right { margin-right: -3px; &::before { right: 2px; } }
 
-        &::before {
-          opacity: 1;
-          height: 16px;
-        }
-      }
-
-      &.left {
-        border-radius: 2px 0 0 2px;
-      }
-
-      &.right {
-        border-radius: 0 2px 2px 0;
-      }
+      &:hover::before { background: var(--accent); height: 24px; }
     }
 
-    // Drag area in the center of selection
     .selection-drag-area {
       flex: 1;
       cursor: move;
       pointer-events: all;
     }
   }
+}
+
+// The range selection through every lane: a faint wash, edges in the ink colour, and its length
+// in a dark well at the top. Never catches the mouse (the waveform's grips do).
+.selection-span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  box-sizing: border-box;
+  background: var(--hairline);
+  border-left: 1px solid var(--ink);
+  border-right: 1px solid var(--ink);
+  pointer-events: none;
+  z-index: 45;
+
+  &.clipped-left { border-left: none; }
+  &.clipped-right { border-right: none; }
+}
+
+.selection-length {
+  position: absolute;
+  top: 3px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 5px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  line-height: 1.3;
+  white-space: nowrap;
+  color: var(--ink);
+  background: var(--surface-well);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-xs);
 }
 
 // A dragged edge snapped to a word: Final Cut's snap line, through every lane.

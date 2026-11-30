@@ -55,7 +55,7 @@ import { ChatMarker, formatChatRange } from '../../../../models/video-chat.model
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      color: var(--text-secondary);
+      color: var(--ink-dim);
     }
   `],
 })

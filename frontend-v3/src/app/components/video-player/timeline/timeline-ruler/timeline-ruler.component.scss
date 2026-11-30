@@ -1,11 +1,14 @@
+// The ruler, as the Cut Room's: a dim strip, a hairline at each major tick with its timecode
+// beside it in mono, short ticks between.
 .timeline-ruler {
   position: relative;
-  height: 24px;
-  background: var(--bg-secondary, #f8f9fa);
-  border-bottom: 1px solid var(--border-color, #dee2e6);
+  height: 22px;
+  padding: 0 0 0 24px; // the lanes' left inset
+  background: var(--surface-pane-2);
+  border-bottom: 1px solid var(--hairline);
   user-select: none;
   cursor: pointer;
-  padding: 0 0 0 24px; // Match track-lane: left inset only, reach the right edge
+  overflow: hidden;
 }
 
 .ruler-content {
@@ -18,21 +21,24 @@
   position: absolute;
   bottom: 0;
   width: 1px;
-  height: 6px;
-  background: var(--text-muted, #adb5bd);
+  height: 5px;
+  background: var(--hairline-strong);
 
   &.major {
-    height: 12px;
-    background: var(--text-secondary, #6c757d);
+    top: 4px;
+    bottom: 0;
+    height: auto;
   }
 }
 
 .ruler-label {
   position: absolute;
-  bottom: 14px;
-  left: 50%;
-  transform: translateX(-50%);
+  top: 0;
+  left: 4px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10px;
-  color: var(--text-secondary, #6c757d);
+  line-height: 12px;
   white-space: nowrap;
+  color: var(--ink-faint);
 }

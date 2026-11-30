@@ -11,6 +11,7 @@ import { VisibleSpan, visibleSpan } from '../visible-span';
 import { FCP_AUDIO_GREEN } from '../../../fcp-look/fcp-look';
 import { TimelineSection, TimelineChapter, MuteSection, ZoomState, TimelineSelection } from '../../../../models/video-editor.model';
 import { VideoWaveform } from '../../../fcp-look/video-waveform';
+import { formatHmsHundredths } from '../../../../core/format';
 import { WORD_TEXT_MIN_PX_PER_SEC, WORD_TICKS_MIN_PX_PER_SEC, WordTimes, wordsInView } from '../../../word-snap/word-snap';
 
 /** One word drawn on the waveform at deep zoom: where it starts (percent) and, when there is room, its text. */
@@ -52,6 +53,8 @@ export class TimelineTrackComponent implements OnChanges, AfterViewInit, OnDestr
   @Input() selectedMuteSection?: MuteSection;
   @Input() waveform: VideoWaveform | null = null;
   @Input() waveformColor: string = FCP_AUDIO_GREEN;
+  /** The video's file name, shown at the waveform clip's top left. */
+  @Input() clipName = '';
 
   // Selection highlight inputs
   @Input() selection: TimelineSelection | null = null;
@@ -195,6 +198,29 @@ export class TimelineTrackComponent implements OnChanges, AfterViewInit, OnDestr
     const span = visibleSpan(section.startTime, section.endTime, this.duration, this.zoomState);
     return span ? { ...span, color: section.color } : null;
   }
+
+  /** Where the clip's name goes (percent): its start, or the lane's left edge once that is scrolled past. Null out of view. */
+  get clipNameLeft(): number | null {
+    const span = visibleSpan(0, this.duration, this.duration, this.zoomState);
+    return span ? span.left : null;
+  }
+
+  /** The selection's length, HH:MM:SS.mm, on the selection. */
+  get selectionLength(): string {
+    const selection = this.selection;
+    return selection ? formatHmsHundredths(selection.endTime - selection.startTime) : '';
+  }
+
+  /** The kept clips' ids, for the outline on their highlight in its band. */
+  get keptIds(): ReadonlySet<string> {
+    if (this.keptSpans !== this.keptIdsFor) {
+      this.keptIdsFor = this.keptSpans;
+      this.keptIdsCache = new Set(this.keptSpans.map(k => k.id));
+    }
+    return this.keptIdsCache;
+  }
+  private keptIdsFor: ReadonlyArray<{ id: string }> | null = null;
+  private keptIdsCache: ReadonlySet<string> = new Set();
 
   /** Each kept clip's outline, anchored to its video time like the highlight. */
   get keptOutlines(): Array<VisibleSpan & { id: string }> {

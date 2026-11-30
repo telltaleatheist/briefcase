@@ -1,5 +1,6 @@
 import { Component, Input, Output, EventEmitter, OnChanges, SimpleChanges } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { formatSpanLength } from '../../../../core/format';
 import { TimelineChapter, ZoomState } from '../../../../models/video-editor.model';
 
 interface ChapterStyle {
@@ -105,10 +106,8 @@ export class TimelineChaptersLayerComponent implements OnChanges {
     return `${story ? `Story: ${story}\n` : ''}${chapter.title} (${this.formatDuration(chapter)})`;
   }
 
+  /** How long the chapter is, HH:MM:SS. */
   formatDuration(chapter: TimelineChapter): string {
-    const duration = chapter.endTime - chapter.startTime;
-    const mins = Math.floor(duration / 60);
-    const secs = Math.floor(duration % 60);
-    return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+    return formatSpanLength(chapter.startTime, chapter.endTime);
   }
 }

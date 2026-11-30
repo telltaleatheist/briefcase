@@ -1,7 +1,9 @@
 <div class="timeline-track-container">
-  <!-- Chapters layer - above waveform -->
+  <!-- Each lane is labelled small at its top left: Chapters, Muted, Ask, Highlights, Markers -->
+  <!-- Chapters: quiet grey blocks -->
   @if (chapters.length > 0) {
     <div class="track-chapters-header">
+      <span class="lane-label">Chapters</span>
       <app-timeline-chapters-layer
         [chapters]="chapters"
         [storyStarts]="storyStarts"
@@ -18,6 +20,7 @@
   <!-- Mute sections layer - shows muted audio regions -->
   @if (muteSections.length > 0) {
     <div class="track-mute-header">
+      <span class="lane-label">Muted</span>
       <app-timeline-mute-layer
         [muteSections]="muteSections"
         [duration]="duration"
@@ -33,6 +36,7 @@
   <!-- Ask proposals lane - the open chat's proposed markers, not yet applied -->
   @if (proposals.length > 0) {
     <div class="track-proposals-header">
+      <span class="lane-label">Ask's proposals</span>
       <app-timeline-proposals-layer
         [markers]="proposals"
         [duration]="duration"
@@ -47,12 +51,14 @@
   @for (band of bands; track band.kind) {
     @if (band.sections.length > 0) {
       <div class="track-band" [attr.data-band]="band.kind">
+        <span class="lane-label">{{ band.label }}</span>
         <app-timeline-band
           [label]="band.label"
           [sections]="band.sections"
           [duration]="duration"
           [zoomState]="zoomState"
           [selectedSection]="selectedSection"
+          [keptIds]="keptIds"
           (sectionClick)="onSectionClick($event)"
           (sectionHover)="onSectionHover($event)"
           (sectionResizeStart)="sectionResizeStart.emit($event)">
@@ -70,6 +76,11 @@
       [color]="waveformColor"
       [lane]="true">
     </app-timeline-waveform>
+
+    <!-- The clip's name at its top left, as on a Cut Room clip -->
+    @if (clipName && clipNameLeft !== null) {
+      <span class="wave-name" [style.left]="'calc(' + clipNameLeft + '% + 6px)'">{{ clipName }}</span>
+    }
 
     <!-- Zoomed in: each word's start, and its text when there is room (where Snap to words lands) -->
     @for (mark of wordMarks; track $index) {
@@ -123,6 +134,17 @@
       </div>
     }
   </div>
+
+  <!-- The range selection through every lane, its length on it (the drag handles are on the waveform) -->
+  @if (selectionSpan; as span) {
+    <div class="selection-span"
+         [class.clipped-left]="span.clippedLeft"
+         [class.clipped-right]="span.clippedRight"
+         [style.left.%]="span.left"
+         [style.width.%]="span.width">
+      <span class="selection-length">{{ selectionLength }}</span>
+    </div>
+  }
 
   <!-- A dragged edge snapped to a word: a line through every lane there -->
   @if (snapLine !== null) {

@@ -1,102 +1,42 @@
-.zoom-bar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
-  margin-top: 16px;
-  background: var(--bg-secondary, #f8f9fa);
-  border-top: 1px solid var(--border-color, #dee2e6);
-}
-
-.zoom-controls {
-  display: flex;
-  gap: 4px;
-}
-
-.zoom-btn {
-  padding: 4px 8px;
-  font-size: 12px;
-  font-weight: 500;
-  background: var(--bg-card, #fff);
-  border: 1px solid var(--border-color, #dee2e6);
-  border-radius: 4px;
-  cursor: pointer;
-  transition: all 0.15s ease;
-
-  &:hover {
-    background: var(--bg-tertiary, #e9ecef);
-  }
-
-  &:active {
-    transform: scale(0.95);
-  }
+// A slim scrollbar under Scout's lanes, as under the Cut Room's: the thumb is the stretch in
+// view. Drag it to scroll, drag its ends to zoom, click the track to jump there.
+:host {
+  display: block;
+  flex: none;
+  padding: 4px 10px 5px 34px; // under the lanes (their 24px inset)
+  background: var(--surface-pane);
+  border-top: 1px solid var(--hairline);
 }
 
 .zoom-track {
-  flex: 1;
-  height: 16px;
-  background: var(--bg-tertiary, #e9ecef);
-  border-radius: 8px;
   position: relative;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--surface-raised);
   cursor: pointer;
 }
 
 .zoom-thumb {
   position: absolute;
-  top: 2px;
-  bottom: 2px;
-  background: var(--primary-orange, #ff6b35);
-  border-radius: 6px;
+  top: 0;
+  height: 8px;
+  min-width: 18px;
+  border-radius: 4px;
+  background: var(--ink-faint);
   cursor: grab;
-  display: flex;
-  align-items: center;
-  min-width: 40px;
 
-  &:active {
-    cursor: grabbing;
-  }
+  &:hover { background: var(--ink-dim); }
+  &:active { cursor: grabbing; }
 }
 
+// The thumb's ends: drag one to zoom (the other end stays put)
 .handle {
-  width: 8px;
-  height: 100%;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 6px;
   cursor: ew-resize;
-  position: relative;
 
-  &::after {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    width: 2px;
-    height: 8px;
-    background: rgba(255, 255, 255, 0.6);
-    border-radius: 1px;
-  }
-
-  &.left {
-    border-radius: 6px 0 0 6px;
-  }
-
-  &.right {
-    border-radius: 0 6px 6px 0;
-  }
-}
-
-.handle-center {
-  flex: 1;
-  height: 100%;
-  cursor: grab;
-
-  &:active {
-    cursor: grabbing;
-  }
-}
-
-.zoom-info {
-  font-size: 11px;
-  color: var(--text-secondary, #6c757d);
-  min-width: 40px;
-  text-align: right;
+  &.left { left: 0; }
+  &.right { right: 0; }
 }

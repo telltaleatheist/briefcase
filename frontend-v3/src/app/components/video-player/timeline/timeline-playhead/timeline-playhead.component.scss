@@ -1,11 +1,8 @@
 .timeline-playhead-container {
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  inset: 0;
   pointer-events: none;
-  z-index: 9999; // Very high z-index
+  z-index: 9999;
 }
 
 .playhead {
@@ -17,23 +14,19 @@
   cursor: ew-resize;
   z-index: 100;
 
-  &:hover {
-    .playhead-handle {
-      transform: translateX(-50%) scale(1.2);
-    }
-  }
+  &:hover .playhead-handle { transform: translateX(-50%) scale(1.2); }
 }
 
+// The head: an orange arrow on the ruler, as the mockup's
 .playhead-handle {
   position: absolute;
   top: 0;
   left: 50%;
   transform: translateX(-50%);
   width: 12px;
-  height: 12px;
-  background: var(--primary-orange, #ff6b35);
-  border-radius: 2px;
-  clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%);
+  height: 9px;
+  background: var(--accent);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
   transition: transform 0.15s ease;
 }
 
@@ -42,7 +35,7 @@
   top: 0;
   left: 50%;
   transform: translateX(-50%);
-  width: 2px;
+  width: 1px;
   height: 100%;
-  background: var(--primary-orange, #ff6b35);
+  background: var(--accent);
 }

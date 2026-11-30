@@ -11,8 +11,8 @@
   top: 0;
   height: 20px;
   border-radius: 3px;
-  background-color: rgba(220, 53, 69, 0.35);
-  border: 1px solid rgba(220, 53, 69, 0.8);
+  background-color: color-mix(in srgb, var(--status-bad) 35%, transparent);
+  border: 1px solid color-mix(in srgb, var(--status-bad) 80%, transparent);
   cursor: pointer;
   pointer-events: auto;
   transition: background-color 0.15s ease, box-shadow 0.15s ease;
@@ -22,8 +22,8 @@
   box-sizing: border-box;
 
   &:hover {
-    background-color: rgba(220, 53, 69, 0.5);
-    box-shadow: 0 1px 4px rgba(220, 53, 69, 0.4);
+    background-color: color-mix(in srgb, var(--status-bad) 50%, transparent);
+    box-shadow: 0 1px 4px color-mix(in srgb, var(--status-bad) 40%, transparent);
 
     .delete-btn {
       opacity: 1;
@@ -35,8 +35,8 @@
   }
 
   &.selected {
-    background-color: rgba(220, 53, 69, 0.6);
-    box-shadow: 0 2px 6px rgba(220, 53, 69, 0.5);
+    background-color: color-mix(in srgb, var(--status-bad) 60%, transparent);
+    box-shadow: 0 2px 6px color-mix(in srgb, var(--status-bad) 50%, transparent);
     z-index: 10;
   }
 }
@@ -53,14 +53,14 @@
 
 .resize-handle {
   width: 6px;
-  background: rgba(220, 53, 69, 0.8);
+  background: color-mix(in srgb, var(--status-bad) 80%, transparent);
   cursor: ew-resize;
   opacity: 0;
   transition: opacity 0.15s ease, background-color 0.15s ease;
   flex-shrink: 0;
 
   &:hover {
-    background: #dc3545;
+    background: var(--status-bad);
     opacity: 1;
   }
 
@@ -77,7 +77,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #dc3545;
+  color: var(--status-bad);
   flex-shrink: 0;
 }
 
@@ -86,7 +86,7 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.5px;
-  color: #dc3545;
+  color: var(--status-bad);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

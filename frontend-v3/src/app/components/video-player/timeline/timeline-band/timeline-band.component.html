@@ -2,6 +2,7 @@
   <div
     class="band-block"
     [class.selected]="selectedSection?.id === block.section.id"
+    [class.kept]="keptIds.has(block.section.id)"
     [class.ghosted]="block.ghosted"
     [class.clipped-left]="block.clippedLeft"
     [class.clipped-right]="block.clippedRight"
