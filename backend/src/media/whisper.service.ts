@@ -8,6 +8,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { CrucibleTranscriptionService } from '../crucible/asr/crucible-transcription.service';
 import { isAsrUnavailable } from '../crucible/asr/crucible-asr-job';
+import type { TranscriptWord } from '../crucible/asr/crucible-transcript';
 import { buildAsrContext, titleFromFilename } from '../crucible/asr/asr-context';
 import { isParked } from '../crucible/llm/errors';
 
@@ -33,6 +34,8 @@ export interface TranscriptionOutcome {
   srtPath: string;
   /** The plain text of the same cues, one per line (what transcript search reads). */
   txtPath: string;
+  /** The words the SRT's cues were cut from, with their times (crucible-transcript.ts). */
+  words: readonly TranscriptWord[];
   /** The Crucible asr model that transcribed. */
   model: string;
   /** The language the engine detected. */
@@ -152,7 +155,7 @@ export class WhisperService {
       fs.copyFileSync(outcome.srtFile, srtPath);
       fs.copyFileSync(outcome.txtFile, txtPath);
       fs.rmSync(outputDir, { recursive: true, force: true });
-      return { srtPath, txtPath, model: outcome.model, language: outcome.language };
+      return { srtPath, txtPath, words: outcome.words, model: outcome.model, language: outcome.language };
     } catch (error) {
       try {
         fs.rmSync(outputDir, { recursive: true, force: true });

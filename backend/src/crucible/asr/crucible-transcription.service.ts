@@ -31,7 +31,7 @@ import { CrucibleProbeService } from '../probe';
 import type { TranscriptionServerView, TranscriptionView } from '../wire/transcription-wire';
 import { QWEN_ALIGNER_MODEL, QWEN_ASR_MODEL, asrOfferOf, qwenAsrParams, qwenUnavailable, type AsrOffer } from './asr-models';
 import { classifyAsrRefusal, runAsrJob, type AsrBlobCache, type AsrJobProgress, type RunAsrJobOptions } from './crucible-asr-job';
-import { transcriptToSrt } from './crucible-transcript';
+import { transcriptToSrt, type TranscriptWord } from './crucible-transcript';
 import { decideTranscriptionRoute, type TranscriptionRoute, type TranscriptionVenueHost } from './transcription-venue';
 
 /** `/v1/info` is read at most this often per server for the venue rule. */
@@ -63,6 +63,8 @@ export interface CrucibleTranscriptionOutcome {
   readonly txtFile: string;
   readonly jobId: string;
   readonly cues: number;
+  /** The words the cues were cut from, with their times: the same job's, so they match the SRT. */
+  readonly words: readonly TranscriptWord[];
   readonly model: string;
   readonly revision: string;
   readonly language: string;
@@ -283,7 +285,7 @@ export class CrucibleTranscriptionService {
       ...this.jobTiming,
     });
 
-    const { srt, cues, transcript, plainText } = transcriptToSrt(outcome.transcript);
+    const { srt, cues, transcript, plainText, words } = transcriptToSrt(outcome.transcript);
     fs.mkdirSync(request.outputDir, { recursive: true });
     const srtFile = path.join(request.outputDir, `${request.baseName}.srt`);
     const txtFile = path.join(request.outputDir, `${request.baseName}.txt`);
@@ -291,8 +293,8 @@ export class CrucibleTranscriptionService {
     fs.writeFileSync(temp, srt, 'utf-8');
     fs.renameSync(temp, srtFile);
     fs.writeFileSync(txtFile, plainText, 'utf-8');
-    log(`${server} transcribed it: ${cues} cue(s)${transcript.durationS !== null ? `, ${hms(transcript.durationS)}` : ''}, language ${transcript.language}, ${transcript.model}${transcript.revision ? `@${transcript.revision.slice(0, 12)}` : ''}`);
-    return { srtFile, txtFile, jobId: outcome.jobId, cues, model: transcript.model, revision: transcript.revision, language: transcript.language };
+    log(`${server} transcribed it: ${cues} cue(s), ${words.length} timed word(s)${transcript.durationS !== null ? `, ${hms(transcript.durationS)}` : ''}, language ${transcript.language}, ${transcript.model}${transcript.revision ? `@${transcript.revision.slice(0, 12)}` : ''}`);
+    return { srtFile, txtFile, jobId: outcome.jobId, cues, words, model: transcript.model, revision: transcript.revision, language: transcript.language };
   }
 
   private blobCacheFor(server: string, file: string): AsrBlobCache | undefined {

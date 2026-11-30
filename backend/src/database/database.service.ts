@@ -10,6 +10,7 @@ import { migrateChaptersOutline } from './chapter-outline';
 import { removeEditorRows, restoreEditorRows, updateSectionText, type EditorRowIds, type EditorRows } from './editor-rows';
 import { sweepOrphans } from './orphan-sweep';
 import { readCutRoom, writeCutRoom, type StoredCutRoom } from './cut-room';
+import { deleteTranscriptWords, ensureTranscriptWordsTable, readTranscriptWords, writeTranscriptWords, type StoredWords, type TimedWord, type WordSource } from './transcript-words';
 import { FilenameDateUtil } from '../common/utils/filename-date.util';
 import {
   ensureMomentSchema,
@@ -2119,6 +2120,24 @@ export class DatabaseService {
         `Check that the library volume is mounted and writable, then reopen the library.`,
       );
     }
+
+    // Migration 35: transcript_words, every word of a video's transcript with
+    // its own start and end (database/transcript-words.ts), kept from the
+    // Crucible job that made the SRT so highlights can snap to words. Runs on
+    // a new library too: this is where the table is made. Older transcripts
+    // have none until they are aligned or transcribed again.
+    try {
+      if (ensureTranscriptWordsTable(db)) {
+        this.saveDatabase();
+        this.logger.log('Migration complete: transcript_words table created');
+      }
+    } catch (migrationError: any) {
+      throw new Error(
+        `Library database migration failed: ${migrationError?.message || 'Unknown error'}. ` +
+        `Loading was aborted because continuing with an out-of-date schema would corrupt data. ` +
+        `Check that the library volume is mounted and writable, then reopen the library.`,
+      );
+    }
   }
 
   /**
@@ -2920,7 +2939,13 @@ export class DatabaseService {
   }
 
   /**
-   * Insert transcript for a video
+   * Save a video's transcript (replacing the one it had), with its words when
+   * the same job placed them (database/transcript-words.ts). A transcript
+   * saved without words removes the old words with the old transcript: words
+   * are only ever kept beside the transcript they came from.
+   *
+   * `dbPath`: the library to write to (withDatabaseAt), for work that started
+   * in one library and finishes minutes later; absent, the open library.
    */
   insertTranscript(transcript: {
     videoId: string;
@@ -2929,12 +2954,11 @@ export class DatabaseService {
     whisperModel?: string;
     language?: string;
     transcriptionTimeSeconds?: number;
+    words?: { words: readonly TimedWord[]; source: WordSource; model: string | null } | null;
+    dbPath?: string | null;
   }) {
-    const db = this.ensureInitialized();
-
     const transcribedAt = new Date().toISOString();
-
-    const insertTranscriptTxn = db.transaction(() => {
+    const write = (db: Database.Database) => db.transaction(() => {
       db.prepare(
         `INSERT OR REPLACE INTO transcripts (
           video_id, plain_text, srt_format, whisper_model, language, transcribed_at, transcription_time_seconds
@@ -2949,6 +2973,13 @@ export class DatabaseService {
         transcript.transcriptionTimeSeconds || null,
       );
 
+      // The words go with this transcript, or the old ones go.
+      if (transcript.words) {
+        writeTranscriptWords(db, transcript.videoId, transcript.words.words, transcript.words.source, transcript.words.model);
+      } else {
+        deleteTranscriptWords(db, transcript.videoId);
+      }
+
       // Search: the transcript's segments and windows, in the same transaction.
       indexVideoMoments(db, transcript.videoId, transcript.srtFormat, transcribedAt);
 
@@ -2956,12 +2987,31 @@ export class DatabaseService {
       db.prepare(
         `UPDATE videos SET has_transcript = 1 WHERE id = ?`
       ).run(transcript.videoId);
-    });
-    insertTranscriptTxn();
+    })();
+    if (transcript.dbPath) this.withDatabaseAt(transcript.dbPath, write);
+    else write(this.ensureInitialized());
 
     this.saveDatabase();
     this.notifyTranscriptsIndexed();
-    this.logger.log(`Set has_transcript flag for video ${transcript.videoId}`);
+    this.logger.log(`Set has_transcript flag for video ${transcript.videoId}${transcript.words ? ` (${transcript.words.words.length} words with their times)` : ''}`);
+  }
+
+  /** The video's words with their times, or null when it has none (database/transcript-words.ts). */
+  getTranscriptWords(videoId: string): StoredWords | null {
+    return readTranscriptWords(this.ensureInitialized(), videoId);
+  }
+
+  /**
+   * Store words for the transcript a video already has (an `align` job over
+   * its text), in the library at `dbPath`. Throws when the video has no
+   * transcript there: words without their transcript would match nothing.
+   */
+  saveTranscriptWordsAt(dbPath: string, videoId: string, words: readonly TimedWord[], source: WordSource, model: string | null): void {
+    this.withDatabaseAt(dbPath, (db) => {
+      const has = db.prepare('SELECT 1 FROM transcripts WHERE video_id = ?').get(videoId);
+      if (!has) throw new Error(`Video ${videoId} has no transcript in this library to keep words for`);
+      writeTranscriptWords(db, videoId, words, source, model);
+    });
   }
 
   /**

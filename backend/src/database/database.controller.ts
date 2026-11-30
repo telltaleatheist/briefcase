@@ -879,6 +879,38 @@ export class DatabaseController {
   }
 
   /**
+   * GET /api/database/videos/:videoId/words
+   * The words of the video's transcript with their times, for snapping edges
+   * to words (database/transcript-words.ts): `words` as `[start, end, text]`
+   * in order, or null when it has none; `hasTranscript` says whether that is
+   * because there is no transcript at all; `fps` is the video's frame rate
+   * when it is known (null otherwise).
+   */
+  @Get('videos/:videoId/words')
+  getTranscriptWords(@Param('videoId') videoId: string) {
+    try {
+      const video = this.databaseService.getVideoById(videoId);
+      if (!video) {
+        throw new HttpException({ success: false, error: `Video not found: ${videoId}` }, HttpStatus.NOT_FOUND);
+      }
+      const stored = this.databaseService.getTranscriptWords(videoId);
+      const fps = typeof video.fps === 'number' && video.fps > 0 ? video.fps : null;
+      return {
+        success: true,
+        hasTranscript: !!this.databaseService.getTranscript(videoId),
+        fps,
+        words: stored ? stored.words.map((w) => [w.start, w.end, w.text]) : null,
+        source: stored?.source ?? null,
+        model: stored?.model ?? null,
+      };
+    } catch (error: any) {
+      if (error instanceof HttpException) throw error;
+      this.logger.error(`Failed to read the words of video ${videoId}: ${error?.message}`);
+      throw new HttpException({ success: false, error: error?.message || 'Failed to read the words' }, HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  /**
    * GET /api/database/videos/:videoId/cut-room
    * The video's Cut Room in the open library (`state` null when it has none),
    * with that library's id: the Cut Room's saves name it, so they land there.
@@ -2634,6 +2666,7 @@ export class DatabaseController {
           const chapters = this.databaseService.getChapters(videoId);
           const relationships = this.databaseService.getRelatedMedia(videoId);
           const cutRoom = this.databaseService.getCutRoom(videoId);
+          const words = this.databaseService.getTranscriptWords(videoId);
 
           // Store for undo
           this.undoStack.push({
@@ -2650,6 +2683,7 @@ export class DatabaseController {
               chapters,
               relationships,
               cutRoom,
+              words,
             },
             timestamp: new Date(),
             description: `Deleted: ${video.filename}`,
@@ -2730,7 +2764,7 @@ export class DatabaseController {
 
     try {
       if (entry.type === 'video') {
-        const { video, transcript, tags, analysis, aiSections, customMarkers, muteSections, chapters, relationships, cutRoom } = entry.data;
+        const { video, transcript, tags, analysis, aiSections, customMarkers, muteSections, chapters, relationships, cutRoom, words } = entry.data;
 
         // Re-insert the video with only supported fields
         this.databaseService.insertVideo({
@@ -2767,6 +2801,7 @@ export class DatabaseController {
             whisperModel: transcript.whisper_model,
             language: transcript.language,
             transcriptionTimeSeconds: transcript.transcription_time_seconds,
+            words: words ? { words: words.words, source: words.source, model: words.model } : null,
           });
         }
 

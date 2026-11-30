@@ -763,6 +763,7 @@ export class LibraryManagerService implements OnModuleInit {
 
           // Get associated data
           const transcript = this.databaseService.getTranscript(videoId);
+          const words = this.databaseService.getTranscriptWords(videoId);
           const analysis = this.databaseService.getAnalysis(videoId);
           const analysisSections =
             this.databaseService.getAnalysisSections(videoId);
@@ -895,6 +896,7 @@ export class LibraryManagerService implements OnModuleInit {
               srtFormat: transcript.srt_format as string,
               whisperModel: transcript.whisper_model as string | undefined,
               language: transcript.language as string | undefined,
+              words: words ? { words: words.words, source: words.source, model: words.model } : null,
             });
           }
 

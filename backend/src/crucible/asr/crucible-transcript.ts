@@ -55,6 +55,11 @@ export interface TranscriptCue {
   readonly start: number;
   readonly end: number;
   readonly text: string;
+  /**
+   * The cue's words with their own times (cueWords), text trimmed; empty for
+   * a cue made from a segment with no words.
+   */
+  readonly words: readonly TranscriptWord[];
 }
 
 /** Sentence-final punctuation (full-width too), with closing quotes/brackets after the mark. BookForge's, plus 。！？. */
@@ -199,22 +204,46 @@ function oneLine(text: string): string {
 }
 
 /**
+ * The words a cue keeps, from alignWordsToText's: each with text, trimmed. A
+ * word given no text (its letters ended up in a later word's token: "don" of
+ * "don't.", which goes to "t") is folded into the next word that has text, so
+ * that word starts where it is first heard. Such words left at the end (none
+ * follows in the cue) are dropped with their nothing.
+ */
+function cueWords(timed: readonly TranscriptWord[]): TranscriptWord[] {
+  const out: TranscriptWord[] = [];
+  let pendingStart: number | null = null;
+  for (const w of timed) {
+    const text = w.word.trim();
+    if (text === '') {
+      pendingStart = pendingStart === null ? w.start : Math.min(pendingStart, w.start);
+      continue;
+    }
+    const start = pendingStart === null ? w.start : Math.min(pendingStart, w.start);
+    out.push({ start, end: Math.max(start, w.end), word: text });
+    pendingStart = null;
+  }
+  return out;
+}
+
+/**
  * Segments → cues. With word timings, words accumulate into a cue that ends at
  * a word carrying sentence-final punctuation or once the cue holds 240
  * characters (BookForge's grouping). A segment with no words is one cue of its
  * own text. Empty text is never a cue. Then the cues are ordered by start and
  * overlaps resolved: a cue inside the kept one is a boundary duplicate and is
- * dropped; one that overlaps and runs on starts where the kept one ends.
+ * dropped with its words; one that overlaps and runs on starts where the kept
+ * one ends, keeping the words heard from there on.
  */
 export function groupTranscriptCues(segments: readonly TranscriptSegment[]): TranscriptCue[] {
   const cues: TranscriptCue[] = [];
-  let words: string[] = [];
+  let words: TranscriptWord[] = [];
   let start: number | null = null;
   let end: number | null = null;
   const flush = (): void => {
     if (words.length > 0 && start !== null && end !== null) {
-      const text = oneLine(words.join(''));
-      if (text !== '') cues.push({ start, end: Math.max(start, end), text });
+      const text = oneLine(words.map((w) => w.word).join(''));
+      if (text !== '') cues.push({ start, end: Math.max(start, end), text, words: cueWords(words) });
     }
     words = [];
     start = null;
@@ -227,14 +256,14 @@ export function groupTranscriptCues(segments: readonly TranscriptSegment[]): Tra
       for (const w of timed) {
         if (start === null) start = w.start;
         end = w.end;
-        words.push(w.word);
-        const chars = words.reduce((n, x) => n + x.length, 0);
+        words.push(w);
+        const chars = words.reduce((n, x) => n + x.word.length, 0);
         if ((w.word.trim() !== '' && SENTENCE_END_RE.test(w.word.trim())) || chars >= MAX_CUE_CHARS) flush();
       }
     } else {
       flush();
       const text = oneLine(segment.text);
-      if (text !== '') cues.push({ start: segment.start, end: Math.max(segment.start, segment.end), text });
+      if (text !== '') cues.push({ start: segment.start, end: Math.max(segment.start, segment.end), text, words: [] });
     }
   }
   flush();
@@ -251,7 +280,7 @@ export function groupTranscriptCues(segments: readonly TranscriptSegment[]): Tra
       continue;
     }
     if (cue.end <= last.end + OVERLAP_TOLERANCE_S) continue; // inside the kept cue: a boundary duplicate
-    kept.push({ start: last.end, end: cue.end, text: cue.text });
+    kept.push({ start: last.end, end: cue.end, text: cue.text, words: cue.words.filter((w) => (w.start + w.end) / 2 >= last.end) });
   }
   return kept;
 }
@@ -285,14 +314,16 @@ export function renderPlainText(cues: readonly TranscriptCue[]): string {
 }
 
 /**
- * `transcript.json` (parsed) → SRT text, its plain text and its cue count.
+ * `transcript.json` (parsed) → SRT text, its plain text, its cue count and
+ * the words the cues were cut from, with their times (in order; none for cues
+ * from segments without words).
  *
  * A transcript with no speech is an EMPTY SRT, not a refusal: a library holds
  * music videos and silent clips, for which "no speech" is the true
  * transcript.
  */
-export function transcriptToSrt(parsed: unknown): { srt: string; plainText: string; cues: number; transcript: CrucibleTranscript } {
+export function transcriptToSrt(parsed: unknown): { srt: string; plainText: string; cues: number; words: TranscriptWord[]; transcript: CrucibleTranscript } {
   const transcript = readCrucibleTranscript(parsed);
   const cues = groupTranscriptCues(transcript.segments);
-  return { srt: renderSrt(cues), plainText: renderPlainText(cues), cues: cues.length, transcript };
+  return { srt: renderSrt(cues), plainText: renderPlainText(cues), cues: cues.length, words: cues.flatMap((cue) => cue.words), transcript };
 }

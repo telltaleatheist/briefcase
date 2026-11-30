@@ -595,6 +595,9 @@ export class MediaOperationsService {
         videoPath = videoIdOrPath;
       }
 
+      // The library this video is in now: the transcript is saved there, whichever is open when it lands.
+      const dbPath = this.databaseService.getCurrentDbPath();
+
       this.eventService.emitTaskProgress(jobId || '', 'transcribe', 0, 'Starting transcription...');
 
       const outcome = await this.whisperService.transcribe(videoPath, { jobId, route, ...(context === undefined ? {} : { context }) });
@@ -614,6 +617,8 @@ export class MediaOperationsService {
           srtFormat: transcriptSrt,
           whisperModel: outcome.model,
           language: outcome.language || 'en',
+          words: { words: outcome.words.map((w) => ({ start: w.start, end: w.end, text: w.word })), source: 'asr', model: outcome.model },
+          dbPath,
         });
         this.logger.log(`[${jobId || 'standalone'}] Transcript saved to database for video ${videoId}`);
 

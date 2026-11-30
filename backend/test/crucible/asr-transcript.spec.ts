@@ -77,7 +77,7 @@ describe('transcript.json → SRT', () => {
         { start: 10, end: 15, text: 'first' },
         { start: 14, end: 18, text: 'second' },
       ]);
-      expect(cues).toEqual([{ start: 10, end: 15, text: 'first' }, { start: 15, end: 18, text: 'second' }]);
+      expect(cues).toEqual([{ start: 10, end: 15, text: 'first', words: [] }, { start: 15, end: 18, text: 'second', words: [] }]);
     });
 
     it('jitter within 0.1 s is not an overlap; out-of-order segments are sorted', () => {
@@ -85,11 +85,11 @@ describe('transcript.json → SRT', () => {
         { start: 5, end: 6, text: 'b' },
         { start: 0, end: 5.05, text: 'a' },
       ]);
-      expect(cues).toEqual([{ start: 0, end: 5.05, text: 'a' }, { start: 5, end: 6, text: 'b' }]);
+      expect(cues).toEqual([{ start: 0, end: 5.05, text: 'a', words: [] }, { start: 5, end: 6, text: 'b', words: [] }]);
     });
 
     it('an end before its start is clamped to the start', () => {
-      expect(groupTranscriptCues([{ start: 3, end: 2, text: 'x' }])).toEqual([{ start: 3, end: 3, text: 'x' }]);
+      expect(groupTranscriptCues([{ start: 3, end: 2, text: 'x' }])).toEqual([{ start: 3, end: 3, text: 'x', words: [] }]);
     });
   });
 
@@ -101,7 +101,33 @@ describe('transcript.json → SRT', () => {
       ] },
       { start: 2.3, end: 3.5, text: 'y', words: [{ start: 2.3, end: 3.5, word: ' you?' }] },
     ]);
-    expect(cues).toEqual([{ start: 0, end: 1, text: 'Hello there.' }, { start: 1.2, end: 3.5, text: 'How are you?' }]);
+    expect(cues.map(({ start, end, text }) => ({ start, end, text }))).toEqual([{ start: 0, end: 1, text: 'Hello there.' }, { start: 1.2, end: 3.5, text: 'How are you?' }]);
+    // Each cue keeps the words it was cut from, so the stored words say what the SRT says.
+    expect(cues[0].words).toEqual([{ start: 0, end: 0.5, word: 'Hello' }, { start: 0.5, end: 1, word: 'there.' }]);
+    expect(cues[1].words.map((w) => w.word)).toEqual(['How', 'are', 'you?']);
+  });
+
+  describe('the words kept with the cues', () => {
+    it('a word given no text (its letters in the next token) starts that word: "don" + "t" is "don\'t." from don\'s start', () => {
+      const { words } = transcriptToSrt(doc([
+        { start: 0, end: 2, text: "I don't.", words: [{ start: 0, end: 0.3, word: 'I' }, { start: 0.4, end: 0.7, word: 'don' }, { start: 0.7, end: 0.9, word: 't' }] },
+      ]));
+      expect(words).toEqual([{ start: 0, end: 0.3, word: 'I' }, { start: 0.4, end: 0.9, word: "don't." }]);
+    });
+
+    it('a duplicate cue goes with its words; a cue that runs on keeps the words heard after the kept one', () => {
+      const { srt, words } = transcriptToSrt(doc([
+        { start: 10, end: 12, text: 'One two.', words: [{ start: 10, end: 11, word: 'One' }, { start: 11, end: 12, word: 'two' }] },
+        { start: 11, end: 12, text: 'two.', words: [{ start: 11.2, end: 11.9, word: 'two' }] },
+        { start: 11.5, end: 14, text: 'two three.', words: [{ start: 11.5, end: 11.9, word: 'two' }, { start: 12.5, end: 14, word: 'three' }] },
+      ]));
+      expect(srt).toContain('One two.');
+      expect(words.map((w) => w.word)).toEqual(['One', 'two.', 'three.']);
+    });
+
+    it('a segment with no words is a cue with none', () => {
+      expect(transcriptToSrt(doc([{ start: 0, end: 3, text: 'No words here.' }])).words).toEqual([]);
+    });
   });
 
   describe('long hours', () => {
