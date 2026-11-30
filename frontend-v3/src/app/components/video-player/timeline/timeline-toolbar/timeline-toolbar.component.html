@@ -1,0 +1,37 @@
+<button type="button" class="tb icon" [class.on]="tool() === 'cursor'" [attr.aria-pressed]="tool() === 'cursor'"
+        (click)="toolChange.emit('cursor')" aria-label="Select tool" title="Select: click to seek and pick (A)">
+  <ui-icon name="arrow" />
+</button>
+<button type="button" class="tb icon" [class.on]="tool() === 'highlight'" [attr.aria-pressed]="tool() === 'highlight'"
+        (click)="toolChange.emit('highlight')" aria-label="Range tool" title="Range: drag across the timeline to mark a stretch (R)">
+  <ui-icon name="range" />
+</button>
+<div class="sep"></div>
+<!-- Snap to words: dragged edges land on the transcript's words (N; hold ⌥ to invert while dragging) -->
+<button type="button" class="tb snap-btn" [class.on]="snapActive()" [disabled]="!!snapUnavailable()"
+        [attr.aria-pressed]="snapActive()" aria-label="Snap to words" [title]="snapTitle()"
+        (click)="snapToggle.emit()">
+  <ui-icon name="magnet" [size]="14" />Snap to words
+</button>
+@if (selection(); as length) {
+  <span class="meta" title="How long the selection is">Selection <span class="tc">{{ length }}</span></span>
+}
+<div class="grow"></div>
+<button type="button" class="tb" (click)="exportClick.emit()" title="Export (⌘E)">
+  <ui-icon name="export" [size]="14" />Export
+</button>
+<div class="sep"></div>
+<div class="zoom">
+  <button type="button" class="tb icon small" (click)="zoomOut.emit()" aria-label="Zoom out" title="Zoom out (⌘−)">
+    <ui-icon name="minus" [size]="14" />
+  </button>
+  <input type="range" class="slider" min="0" [max]="zoomMax" step="1" aria-label="Zoom"
+         title="Zoom (⌘+ and ⌘−, or ⌘ and the scroll wheel)"
+         [value]="zoomPosition()"
+         [style.--range-pct]="(zoomPosition() / zoomMax) * 100 + '%'"
+         (input)="zoomTo.emit(+$any($event.target).value)" />
+  <button type="button" class="tb icon small" (click)="zoomIn.emit()" aria-label="Zoom in" title="Zoom in (⌘+)">
+    <ui-icon name="plus" [size]="14" />
+  </button>
+  <button type="button" class="tb fit" (click)="fit.emit()" title="Fit the whole video (⌘0)">Fit</button>
+</div>

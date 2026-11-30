@@ -1,0 +1,68 @@
+@use '../../scout-controls' as c;
+
+:host {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  padding: 0 10px;
+  background: var(--surface-pane);
+  border-bottom: 1px solid var(--pane-edge);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+}
+
+.tb {
+  @include c.quiet-button;
+  height: 26px;
+
+  &.icon { width: 28px; padding: 0; }
+  &.small { width: 24px; height: 24px; }
+
+  &.on {
+    color: var(--accent-ink);
+    background: var(--surface-raised);
+    border-color: var(--hairline-strong);
+  }
+}
+
+.fit {
+  height: 22px;
+  padding: 0 8px;
+  font-size: var(--text-sm);
+  border-color: var(--hairline-strong);
+}
+
+.sep {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  margin: 0 6px;
+  background: var(--hairline-strong);
+}
+
+.grow { flex: 1; min-width: 0; }
+
+.meta {
+  margin: 0 6px;
+  white-space: nowrap;
+  color: var(--ink-faint);
+  font-size: var(--text-sm);
+
+  .tc {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
+  }
+}
+
+.zoom {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink-faint);
+
+  .slider { @include c.range(120px, var(--ink-dim)); }
+}
