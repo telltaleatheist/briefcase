@@ -267,12 +267,24 @@
 
 // ==================== MAIN EDITOR ====================
 .editor-main {
+  position: relative; // the Cut Room layer covers it
   display: flex;
   flex-direction: row;
   flex: 1 1 auto;
   min-height: 0; // Critical for flexbox children to shrink
   width: 100%;
   overflow: hidden;
+}
+
+// The Cut Room over the player, timeline and docked sidebar. Scout keeps its layout (scroll,
+// zoom, sizes) underneath but is hidden, so none of its layers can show through or take a click.
+.cut-room-layer {
+  position: absolute;
+  inset: 0;
+}
+
+.editor-main.under-cut-room > :not(.cut-room-layer) {
+  visibility: hidden;
 }
 
 // ==================== SIDEBARS ====================

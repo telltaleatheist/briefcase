@@ -156,9 +156,9 @@
       <!-- A row's time line: its range, category and (on a rejected passage) the verdict -->
       <ng-template #sectionTime let-section>
         <div class="section-time">
-          <span class="section-range">
-            {{ formatTimeRange(section.startTime, section.endTime) }}
-            @if (spanLength(section.startTime, section.endTime); as length) {
+          <span class="section-range" [title]="isKept(section) ? 'As trimmed in the Cut Room' : ''">
+            {{ formatTimeRange(rangeOf(section).startTime, rangeOf(section).endTime) }}
+            @if (spanLength(rangeOf(section).startTime, rangeOf(section).endTime); as length) {
               <span class="section-length" title="How long it is">· {{ length }}</span>
             }
           </span>
@@ -177,8 +177,19 @@
             [class.selected]="selectedSection?.id === section.id"
             [class.follow-current]="followCursor() && section.id === currentSectionId"
             [class.ghosted]="isGhostSection(section)"
+            [class.kept]="isKept(section)"
             [style.--section-color]="section.color"
             [title]="isGhostSection(section) ? ghostCaption(section) + ' — ' + section.description : section.description">
+            <!-- Keep tick: on the Cut Room timeline or not. The row's text still seeks. -->
+            <label class="keep-toggle" [title]="isKept(section) ? 'Kept: on the Cut Room timeline (untick to take it off)' : 'Keep: put it on the Cut Room timeline'">
+              <input
+                type="checkbox"
+                [checked]="isKept(section)"
+                [disabled]="!cutRoomReady"
+                [attr.aria-label]="'Keep for the Cut Room: ' + section.description"
+                (click)="$event.stopPropagation()"
+                (change)="onKeepToggle(section, $event)" />
+            </label>
             @if (editingSectionId() === section.id) {
               <!-- Renaming: the text is an input (Enter or leaving it saves, Escape cancels) -->
               <div class="section-content editing">
@@ -239,6 +250,17 @@
         </div>
       }
   }
+
+      <!-- Cut Room tray: what is kept, and the way in -->
+      @if (keptRanges.size > 0 || sections.length > 0) {
+        <div class="keep-tray">
+          <span class="keep-count">{{ keptRanges.size }} kept</span>
+          <span class="keep-length" title="Their length, as trimmed">· {{ keptTotal }}</span>
+          <button type="button" class="open-cut-room" (click)="openCutRoom.emit()" title="Arrange, trim and join the kept clips, then export them">
+            Open Cut Room
+          </button>
+        </div>
+      }
   }
 
   <!-- Chapters Tab Content -->

@@ -63,6 +63,15 @@
       (sectionResizeStart)="sectionResizeStart.emit($event)">
     </app-timeline-sections-layer>
 
+    <!-- Kept for the Cut Room: an orange outline on each kept clip's trimmed range -->
+    @for (span of keptOutlines; track span.id) {
+      <div class="kept-outline"
+           [class.clipped-left]="span.clippedLeft"
+           [class.clipped-right]="span.clippedRight"
+           [style.left.%]="span.left"
+           [style.width.%]="span.width"></div>
+    }
+
     <!-- Selection overlay - positioned within waveform container -->
     @if (selectionSpan; as span) {
       <div class="selection-overlay"

@@ -59,6 +59,10 @@ import { PipelinePresetsService } from '../../core/stores/pipeline-presets.servi
 import { splitAiModelValue } from '../../models/ai-model-value';
 import { leafChapters, storyStarts } from './analysis-panel/chapter-outline';
 import { inSidePanelOrder } from './analysis-panel/side-panel-order';
+import { CutRoomComponent } from '../cut-room/cut-room.component';
+import { CutRoomService } from '../cut-room/cut-room.service';
+import { CutRoomEdit } from '../cut-room/timeline/cut-timeline.component';
+import { CutRoomState, appendClip, clipFromSection, isOnTimeline, keptSpans, removeClips, syncWithSections } from '../cut-room/cut-room-model';
 
 // Tool types for editor
 export enum EditorTool {
@@ -186,7 +190,8 @@ const CATEGORY_COLORS: Record<string, string> = {
     MarkerDialogComponent,
     ExportDialogComponent,
     KeyboardShortcutsDialogComponent,
-    TabBarComponent
+    TabBarComponent,
+    CutRoomComponent
   ],
   templateUrl: './video-player.component.html',
   styleUrls: ['./video-player.component.scss']
@@ -205,6 +210,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   private readiness = inject(CrucibleReadinessService);
   private pipelinePresets = inject(PipelinePresetsService);
   private zone = inject(NgZone);
+  private cutRooms = inject(CutRoomService);
 
   private readonly API_BASE = getApiBase();
   private readonly MAX_TABS = 15;
@@ -229,6 +235,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   @ViewChild(MediaDisplayComponent) videoPlayer?: MediaDisplayComponent;
   @ViewChild('videoPlayerArea', { static: false }) videoPlayerArea?: ElementRef<HTMLDivElement>;
   @ViewChild('analysisSidebar') private analysisSidebar?: ElementRef<HTMLDivElement>;
+  @ViewChild(CutRoomComponent) private cutRoomView?: CutRoomComponent;
 
   // Keyboard shortcuts
   @HostListener('document:keydown', ['$event'])
@@ -250,6 +257,12 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
         }
         return;
       }
+    }
+
+    // The Cut Room covers Scout: its keys are the Cut Room's (undo and redo above are shared).
+    if (this.cutRoomOpen()) {
+      this.cutRoomView?.onKeydown(event);
+      return;
     }
 
     if (event.code === 'Space') {
@@ -384,6 +397,9 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
 
   // Bound wheel handler for proper cleanup
   private wheelHandler = (event: WheelEvent) => {
+    // The Cut Room's timeline zooms and scrolls itself; Scout's stays where it was.
+    if (this.cutRoomOpen()) return;
+
     // Check if over timeline area
     const timeline = (event.target as HTMLElement).closest('.timeline-area');
 
@@ -818,6 +834,65 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
    */
   analysisLoadFailed = signal(false);
 
+  // ---- Cut Room --------------------------------------------------------------
+  /** The Cut Room view is open over Scout (Scout stays as it was underneath). */
+  cutRoomOpen = signal(false);
+  /** The open video's Cut Room: its timeline of kept clips and stories. */
+  cutRoomState = computed(() => this.cutRooms.stateOf(this.videoId()));
+  cutRoomReady = computed(() => this.cutRooms.isLoaded(this.videoId()));
+  /** The kept rows and the ranges they are trimmed to, for the side panel's ticks and rows. */
+  keptRanges = computed(() => new Map(keptSpans(this.cutRoomState()).map(k => [k.id, k] as const)));
+  /** The kept clips' trimmed ranges, for the orange outlines on Scout's timeline. */
+  keptOutlineSpans = computed(() => keptSpans(this.cutRoomState()));
+  /** The Cut Room's bin: the highlights as the side panel lists them (its filters, its order). */
+  cutRoomHighlights = computed(() => inSidePanelOrder(this.filteredSections()));
+  /** A clip's colour: its row's, as Scout draws it, or its category's once the row is gone. */
+  private sectionColors = computed(() => new Map(this.sections().map(s => [s.id, s.color] as const)));
+  readonly cutRoomColorOf = (clipId: string, category: string): string =>
+    this.sectionColors().get(clipId) ?? this.getCategoryColor(category);
+
+  /**
+   * Apply a Cut Room edit to the open video. With a label it is one undoable step (from `before`,
+   * or the state it replaced); without one it is live (a trim being dragged) and records nothing.
+   */
+  onCutRoomEdit(edit: CutRoomEdit): void {
+    const videoId = this.videoId();
+    if (!videoId || !this.cutRooms.isLoaded(videoId)) return;
+    const before = edit.before ?? this.cutRoomState();
+    this.cutRooms.set(videoId, edit.next);
+    if (edit.label && edit.next !== before) this.recordCutRoom(videoId, edit.label, before, edit.next);
+  }
+
+  private recordCutRoom(videoId: string, label: string, before: CutRoomState, after: CutRoomState): void {
+    this.history.record(videoId, {
+      label,
+      undo: () => this.cutRooms.set(videoId, before),
+      redo: () => this.cutRooms.set(videoId, after),
+    });
+  }
+
+  /** A side-panel tick: onto the end of the Cut Room timeline, or off it. */
+  onKeepToggle(section: TimelineSection): void {
+    const state = this.cutRoomState();
+    const next = isOnTimeline(state, section.id)
+      ? removeClips(state, [section.id])
+      : appendClip(state, clipFromSection(section, this.editorState().duration));
+    this.onCutRoomEdit({ next, label: isOnTimeline(state, section.id) ? 'Untick for the Cut Room' : 'Keep for the Cut Room' });
+  }
+
+  /** Open the Cut Room over Scout, which pauses and stays exactly where it is. */
+  async openCutRoom(): Promise<void> {
+    if (!this.videoId()) return;
+    if (this.editorState().isPlaying) this.togglePlayPause();
+    if (this.isFullscreen()) await this.toggleFullscreen();
+    this.showContextMenu$.set(false);
+    this.cutRoomOpen.set(true);
+  }
+
+  closeCutRoom(): void {
+    this.cutRoomOpen.set(false);
+  }
+
   // Export dialog
   showExportDialog = signal(false);
   exportDialogData = signal<ExportDialogData | null>(null);
@@ -996,6 +1071,28 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   private wasPlaying = false;
 
   constructor() {
+    // Each video's Cut Room is read when Scout opens it: the side panel's ticks need it.
+    effect(() => {
+      const videoId = this.videoId();
+      if (videoId) untracked(() => void this.cutRooms.load(videoId));
+    });
+
+    // A Cut Room that couldn't be read or saved says so (the tick stays locked until it is read).
+    effect(() => {
+      const error = this.cutRooms.saveError();
+      if (error) untracked(() => this.showEditorError(error, null));
+    });
+
+    // Keep the Cut Room's copies of its rows current (renamed, re-filed, edges dragged here).
+    effect(() => {
+      const videoId = this.videoId();
+      const state = this.cutRoomState();
+      const sections = this.sections();
+      if (!videoId || !this.cutRooms.isLoaded(videoId)) return;
+      const synced = syncWithSections(state, sections);
+      if (synced !== state) untracked(() => this.cutRooms.set(videoId, synced));
+    }, { allowSignalWrites: true });
+
     // The popped-out sidebar's window is titled after the open video.
     effect(() => {
       if (this.sidebarPoppedOut()) this.sidebarWindow?.setTitle(this.sidebarWindowTitle());
@@ -1795,6 +1892,8 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy() {
+    // Save what the Cut Room is still waiting to save.
+    void this.cutRooms.flushAll();
     // Show the side navigation when leaving the editor
     this.navService.showNav();
     this.sidebarWindow?.close();
@@ -3691,6 +3790,10 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
     if (this.activeTabId() === tabId && this.editorState().isPlaying) {
       this.togglePlayPause();
     }
+
+    // Its Cut Room saves now rather than after the usual pause.
+    const closing = tabs[tabIndex];
+    if (closing.videoId) void this.cutRooms.flush(closing.videoId);
 
     // Remove the tab
     this.tabs.update(tabs => tabs.filter(t => t.id !== tabId));

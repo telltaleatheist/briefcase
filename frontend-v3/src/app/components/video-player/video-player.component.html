@@ -87,7 +87,7 @@
   }
 
   <!-- Main editor area -->
-  <div class="editor-main">
+  <div class="editor-main" [class.under-cut-room]="cutRoomOpen()">
     <!-- Center Content Area -->
     <div class="editor-content">
       <!-- Video Player Area -->
@@ -328,6 +328,7 @@
                     [waveformData]="waveformData()"
                     [waveformColor]="settings().waveformColor"
                     [selection]="highlightSelection()"
+                    [keptSpans]="keptOutlineSpans()"
                     (sectionClick)="onSectionClick($event)"
                     (sectionHover)="onSectionHover($event)"
                     (sectionResizeStart)="onSectionResizeStart($event)"
@@ -474,8 +475,35 @@
           (askMarkersApplied)="onAskMarkersApplied()"
           [poppedOut]="sidebarPoppedOut()"
           (popOut)="popOutSidebar()"
-          (popIn)="popInSidebar()">
+          (popIn)="popInSidebar()"
+          [keptRanges]="keptRanges()"
+          [cutRoomReady]="cutRoomReady()"
+          (keepToggle)="onKeepToggle($event)"
+          (openCutRoom)="openCutRoom()">
         </app-analysis-panel>
+      </div>
+    }
+
+    <!-- The Cut Room, over the player, timeline and docked sidebar. Scout stays as it was
+         underneath, so Back returns to exactly where it was. A popped-out sidebar stays up in
+         its own window, and its ticks land on this timeline. -->
+    @if (cutRoomOpen()) {
+      <div class="cut-room-layer">
+        <app-cut-room
+          [videoId]="videoId()"
+          [videoTitle]="metadata().filename"
+          [videoUrl]="videoUrl()"
+          [state]="cutRoomState()"
+          [ready]="cutRoomReady()"
+          [duration]="editorState().duration"
+          [highlights]="cutRoomHighlights()"
+          [colorOf]="cutRoomColorOf"
+          [waveformData]="waveformData()"
+          [volume]="editorState().volume"
+          [muteSections]="muteSections()"
+          (edit)="onCutRoomEdit($event)"
+          (back)="closeCutRoom()">
+        </app-cut-room>
       </div>
     }
   </div>

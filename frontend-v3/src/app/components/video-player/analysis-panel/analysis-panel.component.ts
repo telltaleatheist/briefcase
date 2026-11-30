@@ -106,6 +106,19 @@ export class AnalysisPanelComponent implements OnChanges {
   /** Close the panel's window and show it in Scout's sidebar again. */
   @Output() popIn = new EventEmitter<void>();
 
+  // ---- Cut Room: the keep tick on each row, and the tray under the list ----
+  /**
+   * The rows on the Cut Room timeline, by id, with the range they are trimmed to there. A kept
+   * row shows that range (and its length) instead of its own.
+   */
+  @Input() keptRanges: ReadonlyMap<string, { startTime: number; endTime: number }> = new Map();
+  /** The video's Cut Room has loaded, so a tick can be saved. */
+  @Input() cutRoomReady = false;
+  /** Tick or untick a row: on the Cut Room timeline (at the end), or off it. */
+  @Output() keepToggle = new EventEmitter<TimelineSection>();
+  /** The tray's Open Cut Room. */
+  @Output() openCutRoom = new EventEmitter<void>();
+
   // "Follow cursor": when enabled, the list scrolls to (and highlights) the
   // item containing the current playback position — chapter, category section,
   // or transcript segment, depending on the open view. Persisted across runs.
@@ -487,6 +500,28 @@ export class AnalysisPanelComponent implements OnChanges {
 
   onSectionDelete(section: TimelineSection): void {
     this.sectionDelete.emit(section.id);
+  }
+
+  // ---- Cut Room ------------------------------------------------------------
+  isKept(section: TimelineSection): boolean {
+    return this.keptRanges.has(section.id);
+  }
+
+  /** The range a row shows: its trim in the Cut Room when it is kept there, else its own. */
+  rangeOf(section: TimelineSection): { startTime: number; endTime: number } {
+    return this.keptRanges.get(section.id) ?? section;
+  }
+
+  onKeepToggle(section: TimelineSection, event: Event): void {
+    event.stopPropagation();
+    this.keepToggle.emit(section);
+  }
+
+  /** The tray's total: every kept clip's trimmed length. */
+  get keptTotal(): string {
+    let total = 0;
+    this.keptRanges.forEach(r => (total += Math.max(0, r.endTime - r.startTime)));
+    return formatHms(total);
   }
 
   // ---- renaming in place -------------------------------------------------

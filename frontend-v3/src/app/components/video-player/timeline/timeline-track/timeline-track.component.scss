@@ -101,6 +101,30 @@
   }
 
   // Selection overlay - positioned within waveform container
+  // A clip kept for the Cut Room: an orange outline on its trimmed range,
+  // over the section blocks, never catching the mouse.
+  .kept-outline {
+    position: absolute;
+    top: 1px;
+    bottom: 1px;
+    border: 2px solid var(--primary-orange);
+    border-radius: 3px;
+    pointer-events: none;
+    z-index: 40;
+
+    &.clipped-left {
+      border-left: none;
+      border-top-left-radius: 0;
+      border-bottom-left-radius: 0;
+    }
+
+    &.clipped-right {
+      border-right: none;
+      border-top-right-radius: 0;
+      border-bottom-right-radius: 0;
+    }
+  }
+
   .selection-overlay {
     position: absolute;
     top: 0;

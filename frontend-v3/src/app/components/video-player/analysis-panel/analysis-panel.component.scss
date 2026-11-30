@@ -483,6 +483,82 @@
   }
 }
 
+// Kept for the Cut Room: the house checkbox card's orange border (add-popover's
+// .trim-card), the category rail kept on the left. The tick is its own column, so
+// clicking the row's text still seeks there.
+.section-item.kept {
+  border-color: rgba(255, 107, 53, 0.5);
+  border-left-color: var(--section-color);
+  background: rgba(255, 107, 53, 0.06);
+
+  &:hover {
+    border-color: var(--primary-orange, #ff6b35);
+    border-left-color: var(--section-color);
+  }
+}
+
+.keep-toggle {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  padding: 9px 0 9px 10px;
+  cursor: pointer;
+
+  input[type='checkbox'] {
+    margin: 0;
+    accent-color: var(--primary-orange, #ff6b35);
+    cursor: pointer;
+
+    &:disabled {
+      cursor: default;
+    }
+  }
+}
+
+// The tray under the list: how much is kept, and the way into the Cut Room.
+.keep-tray {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px 8px 14px;
+  border-top: 1px solid var(--border-color, #dee2e6);
+  background: var(--bg-secondary, #f8f9fa);
+  font-size: 12px;
+
+  .keep-count {
+    font-weight: 600;
+    color: var(--text-primary, #212529);
+  }
+
+  .keep-length {
+    color: var(--text-secondary, #6c757d);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .open-cut-room {
+    margin-left: auto;
+    padding: 6px 12px;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    color: #fff;
+    background: var(--primary-orange, #ff6b35);
+    border: 1px solid var(--primary-orange, #ff6b35);
+    border-radius: 6px;
+    cursor: pointer;
+
+    &:hover {
+      filter: brightness(1.08);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--primary-orange, #ff6b35);
+      outline-offset: 2px;
+    }
+  }
+}
+
 .section-content {
   flex: 1;
   padding: 8px 12px;

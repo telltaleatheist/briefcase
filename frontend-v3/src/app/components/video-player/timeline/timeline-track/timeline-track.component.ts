@@ -43,6 +43,9 @@ export class TimelineTrackComponent {
   // Selection highlight inputs
   @Input() selection: TimelineSelection | null = null;
 
+  /** The clips kept for the Cut Room, at the ranges they are trimmed to there. */
+  @Input() keptSpans: ReadonlyArray<{ id: string; startTime: number; endTime: number }> = [];
+
   @Output() sectionClick = new EventEmitter<TimelineSection>();
   @Output() sectionHover = new EventEmitter<TimelineSection | null>();
   @Output() sectionResizeStart = new EventEmitter<SectionResizeEvent>();
@@ -98,6 +101,16 @@ export class TimelineTrackComponent {
    * zooming moves the view past it rather than dragging it along. Null when it
    * is out of view or has no length yet (a press that hasn't become a drag).
    */
+  /** Each kept clip's outline, anchored to its video time like the highlight. */
+  get keptOutlines(): Array<VisibleSpan & { id: string }> {
+    const out: Array<VisibleSpan & { id: string }> = [];
+    for (const kept of this.keptSpans) {
+      const span = visibleSpan(kept.startTime, kept.endTime, this.duration, this.zoomState);
+      if (span) out.push({ ...span, id: kept.id });
+    }
+    return out;
+  }
+
   get selectionSpan(): VisibleSpan | null {
     const selection = this.selection;
     if (!selection || selection.endTime <= selection.startTime) return null;
