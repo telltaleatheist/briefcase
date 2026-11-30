@@ -1,0 +1,176 @@
+// Scout's form controls on the design tokens: a range slider, a checkbox, a text field and a
+// select, drawn like the redesign's (no browser-default white controls). Mixins, so each Scout
+// component styles its own controls with them.
+
+// A slim slider: a hairline track, the filled part in `$fill`, a round white knob.
+@mixin range($width: 90px, $fill: var(--ink)) {
+  -webkit-appearance: none;
+  appearance: none;
+  width: $width;
+  height: 14px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  cursor: default;
+  --range-fill: #{$fill};
+
+  &::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 2px;
+    background: linear-gradient(to right, var(--range-fill) 0 var(--range-pct, 0%), var(--hairline-strong) var(--range-pct, 0%) 100%);
+  }
+
+  &::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 12px;
+    height: 12px;
+    margin-top: -4px;
+    border-radius: 50%;
+    background: #fff;
+    border: 0;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+
+  &:disabled {
+    opacity: 0.4;
+  }
+}
+
+// The redesign's checkbox: a 14px rounded box, the accent with a white tick when checked.
+@mixin checkbox {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--ink-faint);
+  background: transparent;
+  cursor: default;
+
+  &::after {
+    content: '';
+    width: 7px;
+    height: 3.5px;
+    border: 1.8px solid var(--ink-on-accent);
+    border-top: 0;
+    border-right: 0;
+    transform: rotate(-45deg) translate(1px, -1px);
+    opacity: 0;
+  }
+
+  &:checked {
+    background: var(--accent);
+    border-color: var(--accent);
+
+    &::after { opacity: 1; }
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  &:disabled {
+    opacity: 0.4;
+  }
+}
+
+// A text field or search box: a recessed well with a hairline, the accent ring when focused.
+@mixin text-field {
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  height: var(--control-height);
+  padding: 0 10px;
+  font: inherit;
+  font-size: var(--text-md);
+  color: var(--ink);
+  background: var(--surface-window);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-lg);
+
+  &::placeholder { color: var(--ink-faint); }
+
+  &:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
+  }
+}
+
+// A select: the text field's well with a chevron at its right.
+@mixin select {
+  @include text-field;
+  padding-right: 26px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 16 16' fill='none' stroke='%23888' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  text-overflow: ellipsis;
+
+  &:disabled { opacity: 0.55; }
+}
+
+// A quiet button: dim text, a raised fill on hover (the redesign's .tb).
+@mixin quiet-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: var(--text-md);
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--ink-dim);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  cursor: default;
+
+  &:hover:not(:disabled) {
+    background: var(--surface-hover);
+    color: var(--ink);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  &:disabled {
+    opacity: 0.4;
+  }
+}
+
+// A quiet icon-only button (square).
+@mixin icon-button($size: 28px) {
+  @include quiet-button;
+  width: $size;
+  height: $size;
+  padding: 0;
+}
+
+// The primary button: the accent, white text.
+@mixin primary-button {
+  @include quiet-button;
+  color: var(--ink-on-accent);
+  background: var(--accent);
+  font-weight: 600;
+
+  &:hover:not(:disabled) {
+    background: var(--accent-hover);
+    color: var(--ink-on-accent);
+  }
+}

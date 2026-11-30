@@ -1,0 +1,48 @@
+@use '../scout-controls' as c;
+
+:host {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--titlebar-height);
+  padding: 0 10px 0 14px;
+  background: var(--surface-pane-2);
+  border-bottom: 1px solid var(--pane-edge);
+  box-shadow: inset 0 -1px 0 var(--hairline);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+}
+
+// In the main window (whose macOS titlebar is hidden) the bar makes room for the traffic lights
+// and is what drags the window.
+:host(.inset) {
+  padding-left: calc(14px + var(--traffic-light-inset));
+  -webkit-app-region: drag;
+
+  button, .tabs { -webkit-app-region: no-drag; }
+}
+
+.tb {
+  @include c.quiet-button;
+
+  &.icon { width: 30px; padding: 0; }
+
+  &.on {
+    color: var(--ink);
+    background: var(--surface-raised);
+    border-color: var(--hairline-strong);
+  }
+}
+
+// The tab strip fills the room between Library and the buttons, its tabs sitting on the bar's
+// bottom edge so the active one joins the viewer.
+.tabs {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  align-items: flex-end;
+  margin-left: 6px;
+}
