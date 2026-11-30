@@ -204,7 +204,7 @@
   // Allow embedded components to fill available space and scroll
   > app-settings-page,
   > app-tabs-tab,
-  > app-queue-tab {
+  > app-queue-page {
     flex: 1;
     min-height: 0;
     display: flex;

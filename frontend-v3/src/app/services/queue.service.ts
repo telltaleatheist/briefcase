@@ -428,6 +428,47 @@ export class QueueService implements OnDestroy {
   }
 
   /**
+   * Retry: put a failed or finished job back in the queue as a new staged job
+   * with the same steps and trim (every step reset), and drop the old row. It
+   * waits for Start like anything staged.
+   */
+  requeueJob(jobId: string): QueueJob | null {
+    const job = this.jobs().find(j => j.id === jobId);
+    if (!job || job.state === 'pending' || job.state === 'processing') return null;
+    const fresh = this.addJob({
+      title: job.title,
+      url: job.url,
+      videoId: job.videoId,
+      videoPath: job.videoPath,
+      duration: job.duration,
+      thumbnail: job.thumbnail,
+      titleResolved: true,
+      trimStartTime: job.trimStartTime,
+      trimEndTime: job.trimEndTime,
+      tasks: job.tasks.map(t => ({ type: t.type, options: { ...t.options }, state: 'pending' as const, progress: 0 })),
+    });
+    this.removeFinishedJobs([jobId]);
+    return fresh;
+  }
+
+  /**
+   * Remove finished or failed jobs, here and on the backend (the queue is
+   * re-read from the backend, so a row removed only here would come back).
+   */
+  removeFinishedJobs(jobIds: readonly string[]): void {
+    const finished = this.jobs().filter(j => jobIds.includes(j.id) && (j.state === 'completed' || j.state === 'failed'));
+    const backendIds = finished.map(j => this.frontendToBackendIdMap.get(j.id) ?? j.backendJobId).filter((id): id is string => !!id);
+    finished.forEach(j => this.removeJob(j.id));
+    if (backendIds.length === 0) return;
+    this.http.post<{ success?: boolean }>(`${this.API_BASE}/queue/jobs/delete`, { jobIds: backendIds }).pipe(
+      catchError(error => {
+        this.errorSurface.surfaceError("Backend didn't confirm the removal — the rows may come back", error);
+        return of(undefined);
+      })
+    ).subscribe();
+  }
+
+  /**
    * Cancel and remove jobs from the queue.
    * Notifies backend to cancel running tasks, then removes from frontend state.
    * Always removes from frontend even if backend cancel fails (job may have already finished).

@@ -1,0 +1,61 @@
+<div class="qi">
+  @if (single(); as job) {
+    <div class="head">
+      <div class="thumb">
+        @if (job.thumbnail) {
+          <img [src]="job.thumbnail" alt="" referrerpolicy="no-referrer" />
+        } @else {
+          <ui-icon name="film" [size]="22" />
+        }
+      </div>
+      <h4 class="title" [title]="job.title">{{ job.title }}</h4>
+      <ui-track [nodes]="track()" [wrap]="true" />
+      <p class="status" [class.err]="failed()">{{ status() }}</p>
+      @if (job.url) {
+        <p class="src" [title]="job.url">{{ job.url }}</p>
+      }
+    </div>
+  } @else {
+    <div class="head">
+      <h4 class="title">{{ jobs().length }} selected</h4>
+      <ul class="mini">
+        @for (job of jobs(); track job.id) {
+          <li [title]="job.title">{{ job.title }}</li>
+        }
+      </ul>
+    </div>
+  }
+
+  @if (editable()) {
+    <div class="recipe">
+      <app-process-config
+        host="queued"
+        [heading]="heading()"
+        [selectionCount]="jobs().length"
+        [initialSteps]="initialSteps()"
+        [persistSticky]="false"
+        [offerAlignWords]="offerAlignWords()"
+        [trimEnabled]="true"
+        [(trimOn)]="trimOn"
+        [(trimStart)]="trimStart"
+        [(trimEnd)]="trimEnd"
+        submitLabel="Save changes"
+        runLabel="Start"
+        (submitSteps)="save($event)"
+        (runSteps)="saveAndStart($event)" />
+    </div>
+    <div class="foot">
+      <ui-button size="sm" (pressed)="removeWaiting()">Remove from Queue</ui-button>
+    </div>
+  } @else if (single()) {
+    <div class="foot acts">
+      @for (action of jobActions(); track action.id) {
+        <ui-button size="sm" [variant]="action.id === 'retry' ? 'primary' : 'secondary'" (pressed)="act(action.id)">
+          @if (action.icon) { <ui-icon [name]="action.icon" [size]="13" /> }{{ action.label }}
+        </ui-button>
+      }
+    </div>
+  } @else {
+    <p class="note">Select one item to see what it is doing, or only items waiting for Start to edit their recipe together.</p>
+  }
+</div>

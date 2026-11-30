@@ -1,0 +1,86 @@
+<section class="queue" aria-label="Queue">
+  <div class="lane-strip">
+    <app-capacity-strip [lanes]="capacity.lanes()" />
+    <span class="grow"></span>
+    @if (groups().done.length > 0) {
+      <ui-button size="sm" (pressed)="clearDone()">Clear done</ui-button>
+    }
+  </div>
+
+  @if (empty()) {
+    <div class="empty">
+      <ui-icon name="queue" [size]="22" />
+      <b>Nothing in the queue</b>
+      <span>Add links or files with ⌘N, or select videos and choose Process. Nothing runs until you press Start.</span>
+    </div>
+  } @else {
+    <div class="groups" role="list">
+      @if (groups().running.length > 0) {
+        <div class="qsec">
+          Running<span class="tc">{{ groups().running.length }}</span>
+          <ui-button size="sm" variant="ghost" title="Stop the running jobs; they go back to wait for Start" (pressed)="stopRunning()">Stop all</ui-button>
+        </div>
+        @for (job of groups().running; track job.id) {
+          <app-queue-row
+            kind="running"
+            [job]="job"
+            [now]="now()"
+            [selected]="isSelected(job)"
+            (picked)="pick(job, $event)"
+            (menu)="openMenu(job, $event)" />
+        }
+      }
+
+      @if (groups().waiting.length > 0) {
+        <div class="qsec">
+          Waiting for Start<span class="tc">{{ groups().waiting.length }}</span>
+          <ui-button size="sm" variant="ghost" (pressed)="removeWaiting()">Remove all</ui-button>
+          <ui-button size="sm" variant="primary" (pressed)="startWaiting()">Start {{ groups().waiting.length }}</ui-button>
+        </div>
+        @for (job of groups().waiting; track job.id) {
+          <app-queue-row
+            kind="waiting"
+            [job]="job"
+            [now]="now()"
+            [selected]="isSelected(job)"
+            (picked)="pick(job, $event)"
+            (menu)="openMenu(job, $event)" />
+        }
+      }
+
+      @if (groups().attention.length > 0) {
+        <div class="qsec bad">
+          Needs attention<span class="tc">{{ groups().attention.length }}</span>
+          @if (groups().attention.length > 1) {
+            <ui-button size="sm" (pressed)="retryAll()">Retry all</ui-button>
+          }
+        </div>
+        @for (job of groups().attention; track job.id) {
+          <app-queue-row
+            kind="attention"
+            [job]="job"
+            [now]="now()"
+            [selected]="isSelected(job)"
+            (picked)="pick(job, $event)"
+            (menu)="openMenu(job, $event)"
+            (retried)="retry([job])" />
+        }
+      }
+
+      @if (groups().done.length > 0) {
+        <div class="qsec">
+          {{ groups().doneLabel }}<span class="tc">{{ groups().done.length }}</span>
+        </div>
+        @for (job of groups().done; track job.id) {
+          <app-queue-row
+            kind="done"
+            [job]="job"
+            [now]="now()"
+            [selected]="isSelected(job)"
+            (picked)="pick(job, $event)"
+            (menu)="openMenu(job, $event)" />
+        }
+      }
+    </div>
+  }
+</section>

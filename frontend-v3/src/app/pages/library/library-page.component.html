@@ -74,35 +74,14 @@
             (emptyAction)="onCascadeEmptyAction($event)"
             (selectionChanged)="onSelectionChanged($event)"
             (videoAction)="onVideoAction($event)"
-            (configureItem)="onConfigureItem($event)"
             (previewRequested)="onPreviewRequested($event)"
             (contextMenuRequested)="openSelectionMenu($event)"
             (menuShortcut)="onMenuShortcut($event)"
           />
         }
 
-        <!-- Queue Tab: Staging, Processing, and Completed queues -->
-        <!-- Queue data now comes directly from QueueService -->
-        <app-queue-tab
-          *ngIf="activeTab() === 'queue'"
-          [progressMapper]="queueProgressMapper"
-          [childrenConfig]="processingChildrenConfig"
-          [aiProcessingVideoId]="aiProcessingQueueItemId()"
-          (processAll)="onQueueProcessAll()"
-          (processSelected)="onQueueProcessSelected($event)"
-          (configureSelected)="onQueueConfigureSelected($event)"
-          (removeSelected)="onQueueRemoveSelected($event)"
-          (cancelProcessing)="onCancelProcessing($event)"
-          (stopRecording)="onStopRecording($event)"
-          (viewInLibrary)="onViewInLibrary($event)"
-          (configureItem)="onConfigureItem($event)"
-          (previewRequested)="onPreviewRequested($event)"
-          (viewAnalysis)="onViewAnalysis($event)"
-          (addToTab)="onQueueAddToTab($event)"
-          (addToNewTab)="onQueueAddToNewTab($event)"
-          (clearCompleted)="onClearCompleted()"
-          (trimOpenerRequested)="onTrimOpenerRequested($event)"
-        />
+        <!-- Queue: running, waiting for Start, needs attention, done -->
+        <app-queue-page *ngIf="activeTab() === 'queue'" />
 
         <!-- Collections: user-created working sets (scoped to one on /collections/:id) -->
         <app-tabs-tab
@@ -124,19 +103,6 @@
     </div>
   </div>
 </div>
-
-<!-- Config Modal -->
-<app-queue-item-config-modal
-  [isOpen]="configModalOpen()"
-  [itemSource]="configItemSource()"
-  [bulkMode]="configBulkMode()"
-  [existingTasks]="configExistingTasks()"
-  [itemCount]="configItemIds().length"
-  [hasTranscript]="configHasTranscript()"
-  (close)="closeConfigModal()"
-  (save)="onConfigSave($event)"
-  (bulkSave)="onConfigSave($event)"
-/>
 
 <!-- Library Manager Modal -->
 <app-library-manager-modal
@@ -163,19 +129,6 @@
   [show]="newTabDialogOpen()"
   (created)="onNewTabCreated($event)"
   (closed)="onNewTabDialogClosed()"
-/>
-
-<!-- Download Dialog -->
-<!-- Trim Opener Modal -->
-<app-trim-opener-modal
-  [show]="trimModalOpen()"
-  [videoTitle]="trimModalVideoTitle()"
-  [initialTime]="trimModalInitialTime()"
-  [initialEndTime]="trimModalInitialEndTime()"
-  [isEditing]="trimModalInitialTime() > 0 || trimModalInitialEndTime() > 0"
-  (saved)="onTrimSaved($event)"
-  (cleared)="onTrimCleared()"
-  (closed)="onTrimModalClosed()"
 />
 
 <!-- Export Indicator (fixed position in corner) -->

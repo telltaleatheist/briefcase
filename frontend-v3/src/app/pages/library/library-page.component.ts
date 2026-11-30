@@ -1,4 +1,4 @@
-import { Component, OnInit, OnDestroy, signal, inject, ChangeDetectionStrategy, ChangeDetectorRef, computed, ViewChild, effect, HostListener } from '@angular/core';
+import { Component, OnInit, OnDestroy, signal, inject, ChangeDetectionStrategy, ChangeDetectorRef, computed, ViewChild, effect } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { ActivatedRoute, Router } from '@angular/router';
@@ -9,18 +9,16 @@ import { LibrarySearchFiltersComponent, LibraryFilters, LibraryPanelFilters } fr
 import { CascadeComponent, CascadeEmptyAction, CascadeEmptyState, CascadeMoments } from '../../components/cascade/cascade.component';
 import { LibrarySearchResponse, SearchHit, orderSearchHits } from '../../models/library-search.model';
 import { LibraryManagerModalComponent } from '../../components/library-manager-modal/library-manager-modal.component';
-import { QueueItemConfigModalComponent } from '../../components/queue-item-config-modal/queue-item-config-modal.component';
 import { VideoPreviewModalComponent, PreviewItem } from '../../components/video-preview-modal/video-preview-modal.component';
 import { TabsTabComponent } from '../../components/tabs-tab/tabs-tab.component';
 import { NewTabDialogComponent } from '../../components/new-tab-dialog/new-tab-dialog.component';
-import { QueueTabComponent } from '../../components/queue-tab/queue-tab.component';
+import { QueuePageComponent } from '../queue/queue-page.component';
 import { ArchivesTabComponent } from '../../components/archives-tab/archives-tab.component';
-import { VideoWeek, VideoItem, ChildrenConfig, VideoChild, ItemProgress } from '../../models/video.model';
+import { VideoWeek, VideoItem } from '../../models/video.model';
 import { Library, NewLibrary, OpenLibrary } from '../../models/library.model';
-import { QueueItemTask } from '../../models/queue.model';
-import { TaskType, ALIGN_WORDS_NEEDS_TRANSCRIPT, taskTypeLabel } from '../../models/task.model';
+import { TaskType, ALIGN_WORDS_NEEDS_TRANSCRIPT } from '../../models/task.model';
 import { LibraryService } from '../../services/library.service';
-import { WebsocketService, TaskStarted, TaskCompleted, TaskProgress, TaskFailed, AnalysisCompleted } from '../../services/websocket.service';
+import { WebsocketService, TaskCompleted, TaskFailed } from '../../services/websocket.service';
 import { CrucibleReadinessService, taskNeedsCrucible } from '../../services/crucible-readiness.service';
 import { NotificationService } from '../../services/notification.service';
 import { TabsService } from '../../services/tabs.service';
@@ -31,16 +29,15 @@ import { TourService } from '../../services/tour.service';
 import { QueueService } from '../../services/queue.service';
 import { LibraryFilterService, ColumnSort, ResultsColumn, DEFAULT_RESULTS_SORT, columnComparator, nextColumnSort } from '../../services/library-filter.service';
 import { WebArchiveService } from '../../services/web-archive.service';
-import { QueueJob, QueueTask, createQueueJob, createQueueTask } from '../../models/queue-job.model';
+import { QueueJob, QueueTask, createQueueTask } from '../../models/queue-job.model';
 import { ExportIndicatorComponent } from '../../components/export-indicator/export-indicator.component';
-import { TrimOpenerModalComponent } from '../../components/trim-opener-modal/trim-opener-modal.component';
 import { getApiBase } from '../../core/runtime-url';
 import { formatHms } from '../../core/format';
 import { ErrorSurface, describeError } from '../../core/error-surface.service';
 import { WorkspaceActionsService, AddDownloadsPayload } from '../../core/stores/workspace-actions.service';
 import { QueueSelectionStore } from '../../core/stores/queue-selection.store';
 import { QueueRunService } from '../../core/stores/queue-run.service';
-import { PIPELINE_STEPS, PipelinePresetsService, PipelineStep, PipelineStepType } from '../../core/stores/pipeline-presets.service';
+import { PipelinePresetsService, PipelineStep, PipelineStepType } from '../../core/stores/pipeline-presets.service';
 import { NavigationStore } from '../../core/stores/navigation.store';
 import { InspectorStore } from '../../core/stores/inspector.store';
 import { LibraryItemsStore } from '../../core/stores/library-items.store';
@@ -88,14 +85,12 @@ export interface ProcessingTask {
     UiIconComponent,
     CascadeComponent,
     LibraryManagerModalComponent,
-    QueueItemConfigModalComponent,
     VideoPreviewModalComponent,
     TabsTabComponent,
     NewTabDialogComponent,
-    QueueTabComponent,
+    QueuePageComponent,
     ArchivesTabComponent,
     ExportIndicatorComponent,
-    TrimOpenerModalComponent,
     UiSegmentedControlComponent
   ],
   templateUrl: './library-page.component.html',
@@ -138,9 +133,6 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
   @ViewChild(TabsTabComponent) private tabsTabComponent?: TabsTabComponent;
   @ViewChild(LibrarySearchFiltersComponent) private searchFilters?: LibrarySearchFiltersComponent;
 
-  // File input for import button
-  private fileInput?: HTMLInputElement;
-
   // Track videos with pending renames to avoid race conditions
   private pendingRenames = new Set<string>();
 
@@ -173,63 +165,8 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
    */
   libraryLoadError = signal<string | null>(null);
 
-  // Queue state - writable signals synced from QueueService (source of truth)
-  // These are writable for backward compatibility, synced via effect in constructor
-  stagingQueue = signal<ProcessingQueueItem[]>([]);  // Pending jobs not yet submitted
+  // The started jobs, mirrored from QueueService for the library load below.
   processingQueue = signal<ProcessingQueueItem[]>([]); // Jobs actively being processed
-  completedQueue = signal<ProcessingQueueItem[]>([]); // Jobs that have finished
-
-  // Queue UI state
-  queueExpanded = signal(true);
-  expandedQueueItems = signal<Set<string>>(new Set());
-  selectedQueueItems = signal<Set<string>>(new Set());
-
-  // Track video currently processing AI (transcribe or ai-analyze)
-  aiProcessingVideoId = computed(() => {
-    const queue = this.processingQueue();
-    console.log('[AI-GREEN-DOT] Processing queue:', queue.map(q => ({
-      id: q.id,
-      videoId: q.videoId,
-      status: q.status,
-      tasks: q.tasks.map(t => ({ type: t.type, status: t.status }))
-    })));
-
-    const processingItem = queue.find(item => {
-      if (item.status !== 'processing') return false;
-
-      // Check if any AI-related task is currently running
-      const hasRunningAI = item.tasks.some(task =>
-        (task.type === 'transcribe' || task.type === 'ai-analyze') &&
-        task.status === 'running'
-      );
-
-      if (hasRunningAI) {
-        console.log(`[AI-GREEN-DOT] Found item with running AI task: videoId=${item.videoId}, tasks=`, item.tasks);
-      }
-
-      return hasRunningAI;
-    });
-
-    const resultVideoId = processingItem?.videoId || null;
-    console.log(`[AI-GREEN-DOT] Result aiProcessingVideoId: ${resultVideoId}`);
-    return resultVideoId;
-  });
-
-  // Queue-specific AI processing ID (uses queue item ID with processing- prefix)
-  aiProcessingQueueItemId = computed(() => {
-    const queue = this.processingQueue();
-    const processingItem = queue.find(item => {
-      if (item.status !== 'processing') return false;
-
-      // Check if any AI-related task is currently running
-      return item.tasks.some(task =>
-        (task.type === 'transcribe' || task.type === 'ai-analyze') &&
-        task.status === 'running'
-      );
-    });
-
-    return processingItem ? `processing-${processingItem.id}` : null;
-  });
 
   // Library tab now shows ONLY library videos (no queue items - they're on Queue tab)
   /**
@@ -518,108 +455,6 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
     return { line: parts.join(' · '), notes };
   });
 
-  // Total video count for library toolbar
-  totalVideoCount = computed(() => {
-    return this.filteredWeeks().reduce((sum, week) => sum + week.videos.length, 0);
-  });
-
-  // Children config for processing items (task accordions)
-  processingChildrenConfig: ChildrenConfig = {
-    enabled: true,
-    expandable: true,
-    defaultExpanded: false,
-    showMasterProgress: true,
-    showStatus: true,
-    clickable: false,
-    generator: (video: VideoItem) => this.generateTaskChildren(video),
-    masterProgressCalculator: (video: VideoItem) => this.calculateMasterProgress(video)
-  };
-
-  // Progress mapper for queue items
-  // Reads directly from QueueService to avoid effect timing issues
-  queueProgressMapper = (video: VideoItem): ItemProgress | null => {
-    // Handle staging, queue, and processing tags
-    const queueTag = video.tags?.find(t => t.startsWith('queue:') || t.startsWith('processing:') || t.startsWith('staging:'));
-    if (!queueTag) return null;
-
-    const queueId = queueTag.replace(/^(queue:|processing:|staging:)/, '');
-
-    // Look directly in QueueService for most up-to-date data
-    let job = this.queueService.processingJobs().find(j => j.id === queueId);
-    if (!job) {
-      job = this.queueService.pendingJobs().find(j => j.id === queueId);
-    }
-    if (!job) return null;
-
-    // Calculate overall progress
-    if (job.tasks.length === 0) return null;
-
-    const totalProgress = job.tasks.reduce((sum, task) => sum + task.progress, 0);
-    const overallProgress = Math.round(totalProgress / job.tasks.length);
-
-    // Only show progress bar when processing
-    if (job.state === 'pending') {
-      return null;
-    }
-
-    // Find the currently running task for ETA and label
-    const runningTask = job.tasks.find(t => t.state === 'running');
-
-    // A live recording has no end to measure: say how much it has recorded.
-    if (runningTask?.recording) {
-      return {
-        value: 0,
-        color: 'var(--primary-orange)',
-        indeterminate: true,
-        taskLabel: runningTask.taskLabel,
-        recording: true
-      };
-    }
-    const taskLabel = runningTask?.taskLabel;
-    const etaLabel = runningTask?.eta !== undefined ? this.formatEta(runningTask.eta) : undefined;
-
-    // Determine color based on status
-    let color = 'var(--primary-orange)';
-    if (job.state === 'completed') {
-      color = 'var(--status-complete)';
-    } else if (job.state === 'failed') {
-      color = 'var(--status-error)';
-    }
-
-    return {
-      value: overallProgress,
-      color,
-      indeterminate: false,
-      taskLabel,
-      etaLabel
-    };
-  };
-
-  /**
-   * Format ETA seconds into human-readable string
-   */
-  private formatEta(seconds: number): string {
-    if (seconds <= 0 || !isFinite(seconds)) return '';
-    if (seconds < 60) return `~${Math.round(seconds)}s remaining`;
-    const mins = Math.floor(seconds / 60);
-    const secs = Math.round(seconds % 60);
-    if (mins < 60) return `~${mins}:${secs.toString().padStart(2, '0')} remaining`;
-    const hours = Math.floor(mins / 60);
-    const remainingMins = mins % 60;
-    return `~${hours}h ${remainingMins}m remaining`;
-  }
-
-  // Config modal state
-  configModalOpen = signal(false);
-  configItemIds = signal<string[]>([]);
-  configBulkMode = signal(false);
-  configItemSource = signal<'url' | 'library'>('url');
-  configExistingTasks = signal<QueueItemTask[]>([]);
-  configHasTranscript = signal(false); // Whether the video(s) already have transcript
-
-  // Pending videos waiting for config (not yet added to queue)
-  pendingConfigVideos = signal<VideoItem[]>([]);
-
   // Library manager state
   libraryManagerOpen = signal(false);
   libraries = signal<Library[]>([]);
@@ -641,13 +476,6 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
 
   // Download Dialog
 
-  // Trim Opener Modal state
-  trimModalOpen = signal(false);
-  trimModalVideoTitle = signal('');
-  trimModalInitialTime = signal(0);
-  trimModalInitialEndTime = signal(0);
-  trimModalJobId = signal<string | null>(null);
-
   // Filters
   private searchStore = inject(LibrarySearchStore);
   /** The Filters panel's last choices (the search comes from LibrarySearchStore). */
@@ -658,15 +486,6 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
 
   // Tab State — set by the route.data subscription (URL is the source of truth)
   activeTab = signal<'library' | 'queue' | 'tabs' | 'archives'>('library');
-
-  // Default task settings (loaded from localStorage)
-  private defaultTaskSettings: QueueItemTask[] = [];
-
-  // Counter for generating unique queue item IDs
-  private queueIdCounter = 0;
-
-  // Flag to prevent saving during initial load
-  private isLoadingQueue = true;
 
   constructor() {
     // The titlebar's search field: run the search as it is typed (debounced),
@@ -691,18 +510,8 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
     // Sync queue signals from QueueService (source of truth)
     // This allows existing code to work while we gradually migrate to using QueueService directly
     effect(() => {
-      const pending = this.queueService.pendingJobs();
-      this.stagingQueue.set(pending.map(job => this.convertQueueJobToProcessingItem(job)));
-    }, { allowSignalWrites: true });
-
-    effect(() => {
       const processing = this.queueService.processingJobs();
       this.processingQueue.set(processing.map(job => this.convertQueueJobToProcessingItem(job)));
-    }, { allowSignalWrites: true });
-
-    effect(() => {
-      const completed = this.queueService.completedJobs();
-      this.completedQueue.set(completed.map(job => this.convertQueueJobToProcessingItem(job)));
     }, { allowSignalWrites: true });
 
     // Sync tabbed video IDs from TabsService → local signal → cascade @Input
@@ -774,14 +583,6 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
         case 'processSelection':
           this.processSelection(action.steps, { start: action.start });
           break;
-        case 'updatePendingJobs':
-          this.updatePendingJobs(
-            action.jobIds,
-            action.steps,
-            action.trimStartSeconds,
-            action.trimEndSeconds
-          );
-          break;
         case 'addSelectionToTab':
           this.addVideosToTab(action.tabId, this.getSelectedLibraryVideos().map(v => v.id));
           break;
@@ -799,10 +600,7 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
   }
 
   async ngOnInit() {
-    // Note: Queue state is managed by QueueService (single source of truth)
-    // No need to load from localStorage here - QueueService handles persistence
-
-    this.loadDefaultTaskSettings();
+    // Queue state is managed by QueueService (single source of truth).
 
     // Subscribe to websocket events (for library refresh only - queue updates handled by QueueService)
     this.websocketService.connect();
@@ -970,220 +768,6 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
     this.tourService.startTour(tourId);
   }
 
-  // Load default task settings from localStorage
-  private loadDefaultTaskSettings() {
-    const saved = localStorage.getItem('briefcase-task-defaults');
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        const tasks = parsed.tasks || [];
-        // Only use saved settings if they were explicitly configured
-        // Otherwise use defaults (download-import only for new URLs)
-        if (tasks.length > 0) {
-          this.defaultTaskSettings = tasks;
-        } else {
-          this.defaultTaskSettings = this.getDefaultTasks();
-        }
-      } catch (e) {
-        console.error('Failed to load task defaults:', e);
-        this.defaultTaskSettings = this.getDefaultTasks();
-      }
-    } else {
-      this.defaultTaskSettings = this.getDefaultTasks();
-    }
-
-    // Clear old defaults that included extra tasks - force reset to download-only
-    // Remove this after users have updated
-    if (this.defaultTaskSettings.length > 1) {
-      localStorage.removeItem('briefcase-task-defaults');
-      this.defaultTaskSettings = this.getDefaultTasks();
-    }
-  }
-
-  // Get default tasks when none are saved
-  private getDefaultTasks(): QueueItemTask[] {
-    return [
-      { type: 'download-import', status: 'pending', progress: 0, config: {} }
-    ];
-  }
-
-  // Save task settings to localStorage
-  private saveDefaultTaskSettings(tasks: QueueItemTask[]) {
-    localStorage.setItem('briefcase-task-defaults', JSON.stringify({
-      tasks,
-      savedAt: new Date().toISOString()
-    }));
-    this.defaultTaskSettings = tasks;
-  }
-
-  // Save processing queue to localStorage
-  private saveProcessingQueueToStorage(queue: ProcessingQueueItem[]) {
-    try {
-      localStorage.setItem('briefcase-processing-queue', JSON.stringify(queue));
-
-      // Also save the processing flags (video IDs that are in queue)
-      const processingVideoIds = queue
-        .filter(item => item.videoId)
-        .map(item => item.videoId!);
-      localStorage.setItem('briefcase-processing-flags', JSON.stringify(processingVideoIds));
-
-      // Save the backend-to-frontend job ID mapping for items that have started processing
-      const jobIdMapping: Record<string, string> = {};
-      queue.forEach(item => {
-        if (item.jobId && item.backendJobId) {
-          jobIdMapping[item.backendJobId] = item.jobId;
-        }
-      });
-      localStorage.setItem('briefcase-job-id-mapping', JSON.stringify(jobIdMapping));
-    } catch (e) {
-      console.error('Failed to save processing queue:', e);
-    }
-  }
-
-  // Check if a video is in the processing queue
-  isVideoInProcessingQueue(videoId: string): boolean {
-    return this.processingQueue().some(item => item.videoId === videoId);
-  }
-
-  // Get all video IDs currently in processing queue (from localStorage)
-  static getProcessingVideoIds(): string[] {
-    try {
-      const saved = localStorage.getItem('briefcase-processing-flags');
-      if (saved) {
-        return JSON.parse(saved);
-      }
-    } catch (e) {
-      console.error('Failed to load processing flags:', e);
-    }
-    return [];
-  }
-
-  // Load processing queue from localStorage
-  private loadProcessingQueueFromStorage() {
-    try {
-      const saved = localStorage.getItem('briefcase-processing-queue');
-      if (saved) {
-        const queue: ProcessingQueueItem[] = JSON.parse(saved);
-        if (Array.isArray(queue) && queue.length > 0) {
-          this.processingQueue.set(queue);
-
-          // Update the counter to avoid ID collisions
-          const maxId = queue.reduce((max, item) => {
-            const match = item.id.match(/\d+$/);
-            if (match) {
-              return Math.max(max, parseInt(match[0], 10));
-            }
-            return max;
-          }, 0);
-          this.queueIdCounter = maxId;
-
-          console.log(`Restored ${queue.length} items from processing queue`);
-        }
-      }
-    } catch (e) {
-      console.error('Failed to load processing queue:', e);
-      localStorage.removeItem('briefcase-processing-queue');
-    }
-  }
-
-  // Save completed queue to sessionStorage (temporary, clears when app restarts)
-  private saveCompletedQueueToStorage(queue: ProcessingQueueItem[]) {
-    try {
-      sessionStorage.setItem('briefcase-completed-queue', JSON.stringify(queue));
-    } catch (e) {
-      console.error('Failed to save completed queue:', e);
-    }
-  }
-
-  // Load completed queue from sessionStorage (for navigation within session)
-  private loadCompletedQueueFromStorage() {
-    try {
-      const saved = sessionStorage.getItem('briefcase-completed-queue');
-      if (saved) {
-        const queue: ProcessingQueueItem[] = JSON.parse(saved);
-        if (Array.isArray(queue) && queue.length > 0) {
-          this.completedQueue.set(queue);
-          console.log(`Restored ${queue.length} items from completed queue`);
-        }
-      }
-    } catch (e) {
-      console.error('Failed to load completed queue:', e);
-      sessionStorage.removeItem('briefcase-completed-queue');
-    }
-  }
-
-  // Generate task children for a queue item
-  private generateTaskChildren(video: VideoItem): VideoChild[] {
-    // Check if this is a staging, queue, or processing item
-    const queueTag = video.tags?.find(t => t.startsWith('queue:') || t.startsWith('processing:') || t.startsWith('staging:'));
-    if (!queueTag) return [];
-
-    const queueId = queueTag.replace(/^(queue:|processing:|staging:)/, '');
-
-    // Look in both staging and processing queues
-    let queueItem = this.processingQueue().find(q => q.id === queueId);
-    if (!queueItem) {
-      queueItem = this.stagingQueue().find(q => q.id === queueId);
-    }
-    if (!queueItem) return [];
-
-    return queueItem.tasks.map(task => {
-      // Use "Download" instead of "Download and Import" for cleaner display
-      const label = task.type === 'download-import' ? 'Download' : taskTypeLabel(task.type);
-      return {
-        id: `${queueId}-${task.type}`,
-        parentId: video.id,
-        label,
-        icon: this.getTaskStatusIcon(task.status),
-        status: this.mapTaskStatus(task.status),
-        progress: task.status === 'running' ? {
-          value: task.progress,
-          color: 'var(--primary-orange)'
-        } : undefined,
-        metadata: task.status === 'running' ? `${task.progress}%` : undefined
-      };
-    });
-  }
-
-  // Calculate master progress for a queue item
-  private calculateMasterProgress(video: VideoItem): number {
-    const queueTag = video.tags?.find(t => t.startsWith('queue:') || t.startsWith('processing:') || t.startsWith('staging:'));
-    if (!queueTag) return 0;
-
-    const queueId = queueTag.replace(/^(queue:|processing:|staging:)/, '');
-
-    // Look in both staging and processing queues
-    let queueItem = this.processingQueue().find(q => q.id === queueId);
-    if (!queueItem) {
-      queueItem = this.stagingQueue().find(q => q.id === queueId);
-    }
-    if (!queueItem || queueItem.tasks.length === 0) return 0;
-
-    const totalProgress = queueItem.tasks.reduce((sum, task) => sum + task.progress, 0);
-    return Math.round(totalProgress / queueItem.tasks.length);
-  }
-
-  // Map task status to child status
-  private mapTaskStatus(status: string): 'pending' | 'active' | 'completed' | 'failed' {
-    switch (status) {
-      case 'running': return 'active';
-      case 'completed': return 'completed';
-      case 'failed': return 'failed';
-      default: return 'pending';
-    }
-  }
-
-  // Get status icon for task
-  private getTaskStatusIcon(status: string): string {
-    switch (status) {
-      case 'completed': return '✓';
-      case 'running': return '⟳';
-      case 'failed': return '✗';
-      case 'pending': return '⏳';
-      default: return '○';
-    }
-  }
-
   // Update video name and upload date in the library when renamed via WebSocket
   private updateVideoName(videoId: string, newFilename: string, uploadDate?: string | null, newPath?: string) {
     const weeks = this.videoWeeks();
@@ -1329,211 +913,6 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
     }
   }
 
-  // Update queue task progress only (don't change status if already completed)
-  private updateQueueTaskProgress(jobId: string, taskType: string, progress: number) {
-    const queue = this.processingQueue();
-
-    // Find the queue item
-    let itemIndex = queue.findIndex(q => q.jobId === jobId);
-    if (itemIndex === -1) {
-      itemIndex = queue.findIndex(q => q.backendJobId === jobId);
-    }
-    if (itemIndex === -1) {
-      try {
-        const mapping = localStorage.getItem('briefcase-job-id-mapping');
-        if (mapping) {
-          const jobIdMap: Record<string, string> = JSON.parse(mapping);
-          const frontendJobId = jobIdMap[jobId];
-          if (frontendJobId) {
-            itemIndex = queue.findIndex(q => q.jobId === frontendJobId);
-          }
-        }
-      } catch (e) {
-        console.error('Failed to load job ID mapping:', e);
-      }
-    }
-    if (itemIndex === -1) return;
-
-    const item = queue[itemIndex];
-
-    // Handle process-video task which updates both fix-aspect-ratio and normalize-audio
-    if (taskType === 'process-video') {
-      const updatedTasks = [...item.tasks];
-      const aspectIndex = updatedTasks.findIndex(t => t.type === 'fix-aspect-ratio');
-      const audioIndex = updatedTasks.findIndex(t => t.type === 'normalize-audio');
-
-      let anyUpdated = false;
-      if (aspectIndex !== -1 && updatedTasks[aspectIndex].status !== 'completed' && updatedTasks[aspectIndex].status !== 'failed') {
-        updatedTasks[aspectIndex] = { ...updatedTasks[aspectIndex], status: 'running', progress };
-        anyUpdated = true;
-      }
-      if (audioIndex !== -1 && updatedTasks[audioIndex].status !== 'completed' && updatedTasks[audioIndex].status !== 'failed') {
-        updatedTasks[audioIndex] = { ...updatedTasks[audioIndex], status: 'running', progress };
-        anyUpdated = true;
-      }
-
-      if (anyUpdated) {
-        const updatedItem: ProcessingQueueItem = {
-          ...item,
-          tasks: updatedTasks,
-          status: 'processing'
-        };
-        const newQueue = [...queue];
-        newQueue[itemIndex] = updatedItem;
-        this.processingQueue.set(newQueue);
-      }
-      return;
-    }
-
-    const mappedType = this.mapBackendTaskType(taskType);
-    const taskIndex = item.tasks.findIndex(t => t.type === mappedType);
-    if (taskIndex === -1) return;
-
-    const currentTask = item.tasks[taskIndex];
-
-    // Don't update if task is already completed or failed
-    if (currentTask.status === 'completed' || currentTask.status === 'failed') {
-      return;
-    }
-
-    // Update progress and set to running if not already
-    const updatedTask = {
-      ...currentTask,
-      status: 'running' as const,
-      progress
-    };
-    const updatedTasks = [...item.tasks];
-    updatedTasks[taskIndex] = updatedTask;
-
-    const updatedItem: ProcessingQueueItem = {
-      ...item,
-      tasks: updatedTasks,
-      status: 'processing'
-    };
-
-    const newQueue = [...queue];
-    newQueue[itemIndex] = updatedItem;
-    this.processingQueue.set(newQueue);
-  }
-
-  // DEPRECATED: Queue task progress updates are now handled by QueueService via WebSocket
-  private updateQueueTaskProgressOnly(jobId: string, taskType: string, progress: number) {
-    // No-op: QueueService handles all queue state updates
-    console.log('[DEPRECATED] updateQueueTaskProgressOnly called - QueueService handles this');
-  }
-
-  // Track which backend sub-tasks have completed for combined frontend tasks
-  private completedSubTasks = new Map<string, Set<string>>();
-
-  // DEPRECATED: Queue task status updates are now handled by QueueService via WebSocket
-  private updateQueueTaskStatus(jobId: string, taskType: string, status: 'pending' | 'running' | 'completed' | 'failed', progress: number, errorMessage?: string) {
-    // No-op: QueueService handles all queue state updates via WebSocket events
-    console.log('[DEPRECATED] updateQueueTaskStatus called - QueueService handles this');
-  }
-
-  // Map backend task types to frontend types
-  private mapBackendTaskType(type: string): TaskType {
-    const mapping: Record<string, TaskType> = {
-      'get-info': 'download-import',
-      'download': 'download-import',
-      'import': 'download-import',
-      'transcribe': 'transcribe',
-      'align-words': 'align-words',
-      'analyze': 'ai-analyze',
-      'fix-aspect-ratio': 'fix-aspect-ratio',
-      'normalize-audio': 'normalize-audio',
-      'process-video': 'fix-aspect-ratio'  // Combined task - maps to first visible task
-    };
-    return mapping[type] || 'download-import';
-  }
-
-  /**
-   * Map VideoTask types to QueueItemTask types
-   */
-  private mapVideoTaskTypeToQueueTaskType(type: string): TaskType {
-    const mapping: Record<string, TaskType> = {
-      'download': 'download-import',
-      'import': 'download-import',
-      'aspect-ratio': 'fix-aspect-ratio',
-      'normalize-audio': 'normalize-audio',
-      'transcribe': 'transcribe',
-      'ai-analysis': 'ai-analyze'
-    };
-    return mapping[type] || 'download-import';
-  }
-
-  /**
-   * Combine backend job tasks into frontend ProcessingTask format
-   * Combines download + import + get-info into a single "Download" task
-   * Note: QueueService already combines these into a single 'download-import' task,
-   * so we also need to check for that case
-   */
-  private combineJobTasks(tasks: any[]): ProcessingTask[] {
-    const result: ProcessingTask[] = [];
-
-    // Find download-related tasks
-    const downloadTask = tasks.find(t => t.type === 'download');
-    const importTask = tasks.find(t => t.type === 'import');
-    const getInfoTask = tasks.find(t => t.type === 'get-info');
-
-    // Combine download/import/get-info into single "Download" task
-    if (downloadTask || importTask || getInfoTask) {
-      // Determine combined status and progress
-      let status: 'pending' | 'running' | 'completed' | 'failed' = 'pending';
-      let progress = 0;
-      let errorMessage: string | undefined;
-
-      // Check for failures first
-      if (downloadTask?.status === 'failed' || importTask?.status === 'failed') {
-        status = 'failed';
-        errorMessage = downloadTask?.error || importTask?.error;
-      } else if (importTask?.status === 'completed') {
-        // Backend has separate import task that's completed
-        status = 'completed';
-        progress = 100;
-      } else if (downloadTask?.status === 'completed' && !importTask) {
-        // QueueService combines download+import into single 'download-import' task
-        // If it's completed and there's no separate import task, the whole download is done
-        status = 'completed';
-        progress = 100;
-      } else if (importTask?.status === 'in-progress' || downloadTask?.status === 'completed') {
-        status = 'running';
-        progress = 100; // Download done, import is quick
-      } else if (downloadTask?.status === 'in-progress') {
-        status = 'running';
-        progress = downloadTask.progress || 0;
-      } else if (getInfoTask?.status === 'in-progress') {
-        status = 'running';
-        progress = 0;
-      }
-
-      result.push({
-        type: 'download-import',
-        options: {},
-        status,
-        progress,
-        errorMessage
-      });
-    }
-
-    // Add other tasks (skip download/import/get-info)
-    for (const task of tasks) {
-      if (task.type === 'download' || task.type === 'import' || task.type === 'get-info') continue;
-
-      result.push({
-        type: this.mapVideoTaskTypeToQueueTaskType(task.type),
-        options: {},
-        status: task.status === 'pending' ? 'pending' as const :
-                task.status === 'in-progress' ? 'running' as const :
-                task.status === 'completed' ? 'completed' as const : 'failed' as const,
-        progress: task.progress || 0,
-        errorMessage: task.error
-      });
-    }
-
-    return result;
-  }
-
   /**
    * Convert QueueJob (from QueueService) to ProcessingQueueItem (for queue-tab)
    */
@@ -1563,189 +942,6 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
       backendJobId: job.backendJobId,
       titleResolved: job.titleResolved,
       warnings: job.warnings
-    };
-  }
-
-  // Store videoId in queue item when download/import completes
-  private storeVideoIdInQueueItem(frontendJobId: string, backendJobId: string, videoId: string): void {
-    const queue = this.processingQueue();
-
-    // Find item by frontend job ID
-    let itemIndex = queue.findIndex(q => q.jobId === frontendJobId);
-
-    // If not found, try backend job ID
-    if (itemIndex === -1) {
-      itemIndex = queue.findIndex(q => q.backendJobId === backendJobId);
-    }
-
-    // If still not found, try localStorage mapping
-    if (itemIndex === -1) {
-      try {
-        const mapping = localStorage.getItem('briefcase-job-id-mapping');
-        if (mapping) {
-          const jobIdMap: Record<string, string> = JSON.parse(mapping);
-          const mappedFrontendId = jobIdMap[backendJobId];
-          if (mappedFrontendId) {
-            itemIndex = queue.findIndex(q => q.jobId === mappedFrontendId);
-          }
-        }
-      } catch (e) {
-        console.error('Failed to load job ID mapping:', e);
-      }
-    }
-
-    if (itemIndex !== -1) {
-      const newQueue = [...queue];
-      newQueue[itemIndex] = { ...newQueue[itemIndex], videoId };
-      this.processingQueue.set(newQueue);
-      console.log('Stored videoId in queue item:', videoId, 'for job:', frontendJobId);
-    }
-  }
-
-  // Rename video file after download completes and title is fetched
-  private renameDownloadedVideo(videoId: string, newTitle: string): void {
-    // Extract filename from title (remove extension if present, add .mp4)
-    const cleanTitle = newTitle.replace(/\.(mp4|mov|avi|mkv|webm)$/i, '');
-    const filename = `${cleanTitle}.mp4`;
-
-    // Track this rename to prevent race conditions with library refresh
-    this.pendingRenames.add(videoId);
-    console.log('Starting rename for videoId:', videoId, 'to:', filename);
-
-    this.libraryService.renameVideoFile(videoId, filename).subscribe({
-      next: (response) => {
-        if (response.success) {
-          console.log('Video renamed successfully:', filename);
-          // Remove from pending renames
-          this.pendingRenames.delete(videoId);
-          // Don't reload library - WebSocket event will update the video in place
-          // and re-apply filters to remove it if it no longer matches
-        } else {
-          console.error('Failed to rename video:', response.error);
-          this.pendingRenames.delete(videoId);
-        }
-      },
-      error: (error) => {
-        console.error('Error renaming video:', error);
-        this.pendingRenames.delete(videoId);
-      }
-    });
-  }
-
-  // Open config modal for selected items
-  openConfigModal(itemIds: string[]) {
-    if (itemIds.length === 0) return;
-
-    const queueItems = this.processingQueue().filter(q =>
-      itemIds.some(id => id === `queue-${q.id}` || id.endsWith(`|queue-${q.id}`))
-    );
-
-    if (queueItems.length === 0) return;
-
-    // Get existing tasks from first item
-    const firstItem = queueItems[0];
-    const existingTasks: QueueItemTask[] = firstItem.tasks.map(t => ({
-      type: t.type,
-      status: 'pending',
-      progress: 0,
-      config: t.options
-    }));
-
-    // Check if items have transcripts (for library items)
-    // URL items don't have transcripts yet
-    // For library items, look up the video data
-    let hasTranscript = false;
-    if (!firstItem.url && firstItem.videoId) {
-      const allVideos = this.videoWeeks().flatMap(week => week.videos);
-      const videosInQueue = queueItems
-        .filter(q => q.videoId)
-        .map(q => allVideos.find(v => v.id === q.videoId))
-        .filter((v): v is VideoItem => v !== undefined);
-
-      // Only true if ALL videos have transcripts
-      hasTranscript = videosInQueue.length > 0 && videosInQueue.every(v => v.hasTranscript === true);
-    }
-
-    this.configItemIds.set(queueItems.map(q => q.id));
-    this.configBulkMode.set(queueItems.length > 1);
-    this.configItemSource.set(firstItem.url ? 'url' : 'library');
-    this.configExistingTasks.set(existingTasks);
-    this.configHasTranscript.set(hasTranscript);
-    this.configModalOpen.set(true);
-  }
-
-  // Close config modal
-  closeConfigModal() {
-    this.configModalOpen.set(false);
-    this.configItemIds.set([]);
-    // Clear any pending videos (user cancelled)
-    this.pendingConfigVideos.set([]);
-  }
-
-  // Handle config save - uses QueueService as single source of truth
-  onConfigSave(tasks: QueueItemTask[]) {
-    const pendingVideos = this.pendingConfigVideos();
-    const itemIds = this.configItemIds();
-
-    if (pendingVideos.length > 0) {
-      // Adding new videos from analyzeVideos - add via QueueService
-      for (const video of pendingVideos) {
-        const queueTasks: QueueTask[] = tasks.map(t =>
-          createQueueTask(t.type, t.config || {})
-        );
-
-        this.queueService.addJob({
-          videoId: video.id,
-          title: video.name,
-          duration: video.duration,
-          thumbnail: video.thumbnailUrl,
-          tasks: queueTasks,
-          titleResolved: true // Library videos already have resolved titles
-        });
-      }
-
-      // Clear pending videos
-      this.pendingConfigVideos.set([]);
-
-      // Switch to Queue tab to show staging items
-      this.setActiveTab('queue');
-    } else {
-      // Updating existing jobs - update via QueueService
-      itemIds.forEach(itemId => {
-        const queueTasks: QueueTask[] = tasks.map(t =>
-          createQueueTask(t.type, t.config || {})
-        );
-        this.queueService.updateJobTasks(itemId, queueTasks);
-      });
-    }
-
-    // Save as defaults
-    this.saveDefaultTaskSettings(tasks);
-
-    this.closeConfigModal();
-
-    // Scroll to the processing queue section (at the top)
-    setTimeout(() => {
-      if (this.cascadeComponent) {
-        this.cascadeComponent.scrollToTop();
-      }
-    }, 100);
-  }
-
-  // Check if there are items in staging (ready to be processed)
-  get hasStagingItems(): boolean {
-    return this.stagingQueue().length > 0;
-  }
-
-  // Get queue stats (combines both staging and processing)
-  get queueStats() {
-    const staging = this.stagingQueue();
-    const processing = this.processingQueue();
-    return {
-      total: staging.length + processing.length,
-      staging: staging.length,
-      processing: processing.filter(q => q.status === 'processing').length,
-      pending: processing.filter(q => q.status === 'pending').length
     };
   }
 
@@ -2545,49 +1741,6 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Queue-page inspector Save: rewrite the pipeline steps + trim of already-
-   * staged (pending) jobs in place. Non-pipeline tasks (download-import,
-   * export-clip, …) are preserved in their original order; only the four
-   * pipeline steps are replaced by the edited ones. Reports what actually
-   * applied — a job that left the pending set in the meantime is skipped, not
-   * faked as updated.
-   */
-  private updatePendingJobs(
-    jobIds: string[],
-    steps: PipelineStep[],
-    trimStartSeconds: number | null,
-    trimEndSeconds: number | null
-  ) {
-    const pipelineTypes = new Set<string>(PIPELINE_STEPS.map(s => s.type));
-    let updated = 0;
-    for (const jobId of jobIds) {
-      const job = this.queueService.allJobs().find(j => j.id === jobId && j.state === 'pending');
-      if (!job) continue;
-      const preserved = job.tasks.filter(t => !pipelineTypes.has(t.type));
-      const pipelineTasks = steps.map(s => createQueueTask(s.type, { ...s.config }));
-      this.queueService.updateJobTasks(jobId, [...preserved, ...pipelineTasks]);
-      this.queueService.updateJobTrim(
-        jobId,
-        trimStartSeconds && trimStartSeconds > 0 ? trimStartSeconds : undefined,
-        trimEndSeconds && trimEndSeconds > 0 ? trimEndSeconds : undefined
-      );
-      updated++;
-    }
-
-    if (updated > 0) {
-      this.notificationService.success(
-        'Queue Updated',
-        `Updated ${updated} pending item${updated === 1 ? '' : 's'}`
-      );
-    } else {
-      this.notificationService.info(
-        'Nothing Updated',
-        'Those items are no longer pending in the queue'
-      );
-    }
-  }
-
-  /**
    * Build a single pipeline step seeded from the user's sticky Process
    * options (last-used), falling back to the step's defaults.
    */
@@ -2730,31 +1883,6 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
     void this.processSelection([this.stepFromStickyOptions('ai-analyze')]);
   }
 
-  // Configure selected queue items
-  onConfigureSelected() {
-    const selectedIds = Array.from(this.selectedVideoIds());
-    const queueItemIds = selectedIds.filter(id =>
-      id.includes('queue-') || id.endsWith('|queue-')
-    );
-
-    if (queueItemIds.length > 0) {
-      this.openConfigModal(queueItemIds);
-    }
-  }
-
-  // Check if selection includes queue items
-  get hasQueueItemsSelected(): boolean {
-    return Array.from(this.selectedVideoIds()).some(id =>
-      id.includes('queue-')
-    );
-  }
-
-  // Handle configure button click from cascade
-  onConfigureItem(video: VideoItem) {
-    // Open config modal for this single queue item
-    this.openConfigModal([video.id]);
-  }
-
   // ========================================
   // Video Preview Modal Methods
   // ========================================
@@ -2850,6 +1978,14 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
    * re-rendered — mirroring onViewInLibrary's post-filter scroll sequencing.
    */
   private locateVideo(videoId: string): void {
+    // From the queue (Show in Library): go to the library first, then find it.
+    if (this.activeTab() !== 'library') {
+      this.setActiveTab('library');
+      setTimeout(() => {
+        if (this.activeTab() === 'library') this.locateVideo(videoId);
+      }, 150);
+      return;
+    }
     const cascade = this.cascadeComponent;
     if (!cascade) return;
 
@@ -2875,89 +2011,6 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
   // ========================================
   // Processing Queue UI Methods
   // ========================================
-
-  toggleQueueExpanded() {
-    this.queueExpanded.update(v => !v);
-  }
-
-  isQueueItemSelected(id: string): boolean {
-    return this.selectedQueueItems().has(id);
-  }
-
-  selectQueueItem(id: string, event: MouseEvent) {
-    event.stopPropagation();
-
-    if (event.ctrlKey || event.metaKey) {
-      const selected = new Set(this.selectedQueueItems());
-      if (selected.has(id)) {
-        selected.delete(id);
-      } else {
-        selected.add(id);
-      }
-      this.selectedQueueItems.set(selected);
-    } else {
-      this.selectedQueueItems.set(new Set([id]));
-    }
-  }
-
-  onQueueContextMenu(item: ProcessingQueueItem, event: MouseEvent) {
-    event.preventDefault();
-    event.stopPropagation();
-    // For now, just select the item
-    this.selectedQueueItems.set(new Set([item.id]));
-  }
-
-  toggleQueueItemExpanded(id: string, event: Event) {
-    event.stopPropagation();
-    const expanded = new Set(this.expandedQueueItems());
-    if (expanded.has(id)) {
-      expanded.delete(id);
-    } else {
-      expanded.add(id);
-    }
-    this.expandedQueueItems.set(expanded);
-  }
-
-  isQueueItemExpanded(id: string): boolean {
-    return this.expandedQueueItems().has(id);
-  }
-
-  getQueueItemStatus(item: ProcessingQueueItem): string {
-    switch (item.status) {
-      case 'loading': return 'Loading...';
-      case 'pending': return 'Not yet downloaded';
-      case 'processing':
-        const runningTask = item.tasks.find(t => t.status === 'running');
-        return runningTask ? `Processing: ${this.getTaskLabel(runningTask.type)}` : 'Processing...';
-      case 'completed': return 'Completed';
-      case 'failed': return 'Failed';
-      default: return 'Pending';
-    }
-  }
-
-  onConfigureQueueItem(item: ProcessingQueueItem, event: Event) {
-    event.stopPropagation();
-    this.openConfigModal([item.id]);
-  }
-
-  getQueueItemProgress(item: ProcessingQueueItem): number {
-    if (item.tasks.length === 0) return 0;
-    const totalProgress = item.tasks.reduce((sum, task) => sum + task.progress, 0);
-    return Math.round(totalProgress / item.tasks.length);
-  }
-
-  getTaskIcon(status: string): string {
-    switch (status) {
-      case 'completed': return '✓';
-      case 'running': return '⟳';
-      case 'failed': return '✗';
-      default: return '○';
-    }
-  }
-
-  getTaskLabel(type: TaskType): string {
-    return taskTypeLabel(type);
-  }
 
   // ========================================
   // File Import Methods
@@ -3180,8 +2233,6 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
       // are visible immediately, even if they were submitted from a popout window
       this.queueService.refreshFromBackend();
       console.log('[LibraryPage] Switching to Queue tab');
-      console.log('[LibraryPage] Staging queue:', this.stagingQueue());
-      console.log('[LibraryPage] Processing queue:', this.processingQueue());
     } else {
       // Leaving the queue: drop the queue selection so the inspector reverts to
       // the library branch (the queue-tab also clears on destroy, belt-and-braces).
@@ -3200,244 +2251,13 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
   // Queue Tab Action Handlers
   // ========================================
 
-  /**
-   * Process all staging items - move to processing queue and send to backend
-   */
-  onQueueProcessAll() {
-    const staging = this.stagingQueue();
-    if (staging.length === 0) return;
-
-    this.processStagingItems(staging.map(item => item.id));
-  }
-
-  /**
-   * Process selected staging items
-   */
-  onQueueProcessSelected(itemIds: string[]) {
-    if (itemIds.length === 0) return;
-    this.processStagingItems(itemIds);
-  }
-
-  /** Start staged jobs: the one Start (QueueRunService), which waits for links' titles first. */
-  private processStagingItems(itemIds: string[]) {
-    void this.queueRun.start(itemIds);
-  }
-
-  /**
-   * Configure selected staging (pending) items. The pending-item config now
-   * lives in the queue-page inspector, not the modal — so just make the
-   * requested items the queue selection and the inspector shows their per-job
-   * config. (The modal is retained only for PROCESSING/in-flight items via
-   * openConfigModal / onConfigureQueueItem.)
-   */
-  onQueueConfigureSelected(itemIds: string[]) {
-    if (itemIds.length === 0) return;
-    const pendingIds = new Set(this.queueService.pendingJobs().map(j => j.id));
-    const ids = itemIds.filter(id => pendingIds.has(id));
-    if (ids.length === 0) return;
-    this.queueSelection.set(ids);
-  }
-
-  /**
-   * Remove selected staging items
-   */
-  onQueueRemoveSelected(itemIds: string[]) {
-    // Only report what actually got removed — non-staging selections (completed
-    // rows, stale ids) match no job, so never fake a "Removed N" success toast.
-    const existingIds = new Set(this.queueService.allJobs().map(job => job.id));
-    const removedIds = itemIds.filter(id => existingIds.has(id));
-    removedIds.forEach(id => this.queueService.removeJob(id));
-
-    if (removedIds.length === 0) {
-      this.notificationService.info(
-        'Nothing Removed',
-        'No staging items were selected to remove'
-      );
-      return;
-    }
-
-    this.notificationService.success(
-      'Items Removed',
-      `Removed ${removedIds.length} ${removedIds.length === 1 ? 'item' : 'items'} from staging queue`
-    );
-  }
-
-  /**
-   * Cancel processing items
-   */
-  onCancelProcessing(itemIds: string[]) {
-    if (itemIds.length === 0) return;
-
-    // Use QueueService to properly cancel jobs (handles ID translation and cleanup)
-    this.queueService.cancelJobs(itemIds);
-
-    this.notificationService.success(
-      'Processing Cancelled',
-      `Cancelled ${itemIds.length} ${itemIds.length === 1 ? 'item' : 'items'}`
-    );
-  }
-
-  /** End live recordings and keep them; each job then imports as usual. */
-  onStopRecording(itemIds: string[]) {
-    for (const id of itemIds) {
-      this.queueService.stopRecording(id);
-    }
-  }
-
-  /**
-   * View item in library
-   */
-  onViewInLibrary(itemId: string) {
-    // Find the processing item
-    const processingItem = this.processingQueue().find(item => item.id === itemId);
-    if (!processingItem?.videoId) {
-      this.notificationService.warning(
-        'Not Available',
-        'This item has not been added to the library yet'
-      );
-      return;
-    }
-
-    // Switch to library tab
-    this.setActiveTab('library');
-
-    // Scroll to and highlight the video in the library
-    // Wait for tab switch and cascade to render
-    setTimeout(() => {
-      if (this.cascadeComponent) {
-        this.cascadeComponent.highlightAndScrollToVideoId(processingItem.videoId!);
-      }
-    }, 100);
-  }
-
-  /**
-   * Open the video editor (Scout) to view analysis for a completed item
-   */
-  onViewAnalysis(itemId: string) {
-    // Find the item in the completed queue
-    const completedItem = this.completedQueue().find(item => item.id === itemId);
-    if (!completedItem?.videoId) {
-      this.notificationService.warning(
-        'Not Available',
-        'This item does not have an associated video'
-      );
-      return;
-    }
-
-    // Find the video in the library to get full details
-    const allVideos = this.videoWeeks().flatMap(w => w.videos);
-    const video = allVideos.find(v => v.id === completedItem.videoId);
-
-    if (!video) {
-      // Try to open with just the videoId - the editor can load data by ID
-      if (this.electronService.isElectron) {
-        this.electronService.openEditorWindow({
-          videoId: completedItem.videoId,
-          videoPath: undefined,
-          videoTitle: completedItem.title
-        });
-      } else {
-        this.router.navigate(['/editor'], {
-          state: {
-            videoEditorData: {
-              videoId: completedItem.videoId,
-              videoPath: undefined,
-              videoTitle: completedItem.title
-            }
-          }
-        });
-      }
-      return;
-    }
-
-    // Open editor with full video details
-    if (this.electronService.isElectron) {
-      this.electronService.openEditorWindow({
-        videoId: video.id,
-        videoPath: video.filePath,
-        videoTitle: video.name
-      });
-    } else {
-      this.router.navigate(['/editor'], {
-        state: {
-          videoEditorData: {
-            videoId: video.id,
-            videoPath: video.filePath,
-            videoTitle: video.name
-          }
-        }
-      });
-    }
-  }
-
-  /**
-   * Clear all items from the completed queue
-   */
-  onClearCompleted() {
-    this.queueService.clearCompleted();
-  }
-
   // ========================================
   // Trim Opener Modal Methods
   // ========================================
 
-  onTrimOpenerRequested(video: VideoItem) {
-    // Extract job ID from staging-{id} format
-    const jobId = video.id.replace('staging-', '');
-    const job = this.queueService.allJobs().find(j => j.id === jobId);
-    if (!job) return;
-
-    this.trimModalJobId.set(jobId);
-    this.trimModalVideoTitle.set(job.title);
-    this.trimModalInitialTime.set(job.trimStartTime || 0);
-    this.trimModalInitialEndTime.set(job.trimEndTime || 0);
-    this.trimModalOpen.set(true);
-  }
-
-  onTrimSaved(value: { start: number; end: number }) {
-    const jobId = this.trimModalJobId();
-    if (jobId) {
-      this.queueService.updateJobTrim(
-        jobId,
-        value.start > 0 ? value.start : undefined,
-        value.end > 0 ? value.end : undefined
-      );
-    }
-    this.trimModalOpen.set(false);
-    this.trimModalJobId.set(null);
-  }
-
-  onTrimCleared() {
-    const jobId = this.trimModalJobId();
-    if (jobId) {
-      this.queueService.updateJobTrim(jobId, undefined, undefined);
-    }
-    this.trimModalOpen.set(false);
-    this.trimModalJobId.set(null);
-  }
-
-  onTrimModalClosed() {
-    this.trimModalOpen.set(false);
-    this.trimModalJobId.set(null);
-  }
-
   // ========================================
   // Queue Tab -> Tab Integration Methods
   // ========================================
-
-  /**
-   * Handle adding completed queue items to an existing tab
-   */
-  onQueueAddToTab(event: { tabId: string; videoIds: string[] }) {
-    this.addVideosToTab(event.tabId, event.videoIds);
-  }
-
-  /**
-   * Handle adding completed queue items to a new tab
-   */
-  onQueueAddToNewTab(videoIds: string[]) {
-    this.openNewTabDialog(videoIds);
-  }
 
   // ========================================
   // New Tab Dialog Methods

@@ -1,48 +1,7 @@
 <aside class="inspector" aria-label="Inspector">
   @if (queueSelection.hasSelection()) {
-    <!-- ── Queue page: per-job config for the selected pending jobs ──────── -->
-    <div class="sections">
-      <section class="section">
-        <button
-          type="button"
-          class="section-header"
-          [attr.aria-expanded]="pendingOpen()"
-          (click)="togglePending()">
-          <span class="section-title">Pending — {{ queueSelection.count() }} selected</span>
-          <ui-icon class="chevron-icon" [class.open]="pendingOpen()" name="chevron-down" [size]="12" />
-        </button>
-        <div class="section-body" [class.hidden]="!pendingOpen()">
-          <!-- Trim block: seconds removed from each end (rides the Save action) -->
-          <div class="trim-block">
-            <div class="trim-field">
-              <span class="trim-label">Remove from start</span>
-              <ui-timecode-input
-                label="Remove from start"
-                [seconds]="queueTrimStart()"
-                (secondsChange)="queueTrimStart.set($event)"
-                (invalid)="setTrimStartInvalid($event)" />
-            </div>
-            <div class="trim-field">
-              <span class="trim-label">Remove from end</span>
-              <ui-timecode-input
-                label="Remove from end"
-                [seconds]="queueTrimEnd()"
-                (secondsChange)="queueTrimEnd.set($event)"
-                (invalid)="setTrimEndInvalid($event)" />
-              <span class="trim-hint">Duration cut off the end — not a timestamp.</span>
-            </div>
-          </div>
-
-          <app-process-config
-            [selectionCount]="queueSelection.count()"
-            [initialSteps]="pendingInitialSteps()"
-            [persistSticky]="false"
-            [submitLabel]="'Save to ' + queueSelection.count() + ' pending'"
-            [submitBlockedReason]="queueTrimInvalid() ? 'Fix the invalid trim time' : null"
-            (submitSteps)="onSavePendingSteps($event)" />
-        </div>
-      </section>
-    </div>
+    <!-- ── Queue page: the selected jobs (a waiting one's recipe is edited here) ── -->
+    <app-queue-inspector />
 
   } @else if (selection.count() === 0) {
     <div class="empty">

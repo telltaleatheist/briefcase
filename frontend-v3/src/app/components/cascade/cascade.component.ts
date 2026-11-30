@@ -238,7 +238,6 @@ export class CascadeComponent implements OnDestroy {
   @Output() videoAction = new EventEmitter<{ action: string; videos: VideoItem[] }>();
   @Output() childClicked = new EventEmitter<{ parent: VideoItem; child: VideoChild }>();
   @Output() itemsReordered = new EventEmitter<{ weekLabel: string; videos: VideoItem[] }>();
-  @Output() configureItem = new EventEmitter<VideoItem>();
   @Output() previewRequested = new EventEmitter<VideoItem>();
   @Output() headerAction = new EventEmitter<{ action: string; weekLabel: string }>();
   @Output() videoMovedToTab = new EventEmitter<{ videoIds: string[]; sourceTabName: string; targetTabName: string }>();
@@ -1511,14 +1510,6 @@ export class CascadeComponent implements OnDestroy {
 
     // Queue item - only allow preview if it has a videoId (meaning the video file exists)
     return !!video.videoId;
-  }
-
-  /**
-   * Handle configure button click for queue items
-   */
-  onConfigureClick(video: VideoItem, event: Event) {
-    event.stopPropagation();
-    this.configureItem.emit(video);
   }
 
   /**

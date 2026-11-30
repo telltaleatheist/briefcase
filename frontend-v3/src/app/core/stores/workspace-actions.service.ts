@@ -56,15 +56,6 @@ export type WorkspaceAction =
   // Queue the chosen pipeline steps, in order, for every selected video;
   // `start` also starts those jobs (Run now), else they wait for Start.
   | { type: 'processSelection'; steps: PipelineStep[]; start?: boolean }
-  // Rewrite the pipeline steps + trim of already-staged (pending) jobs, in
-  // place — the queue-page inspector's per-job config Save (no submit).
-  | {
-      type: 'updatePendingJobs';
-      jobIds: string[];
-      steps: PipelineStep[];
-      trimStartSeconds: number | null;
-      trimEndSeconds: number | null;
-    }
   // Inspector: add the current selection to a collection ("tab")
   | { type: 'addSelectionToTab'; tabId: string }
   | { type: 'createTabWithSelection' };

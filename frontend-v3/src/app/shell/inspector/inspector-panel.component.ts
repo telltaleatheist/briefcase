@@ -5,16 +5,15 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { timer } from 'rxjs';
 import { ConnectionsStore } from '../../core/stores/connections.store';
 import { InspectorStore } from '../../core/stores/inspector.store';
-import { PIPELINE_STEPS, PipelinePresetsService, PipelineStep, PipelineStepType } from '../../core/stores/pipeline-presets.service';
+import { PipelinePresetsService, PipelineStep, PipelineStepType } from '../../core/stores/pipeline-presets.service';
 import { QueueSelectionStore } from '../../core/stores/queue-selection.store';
 import { SelectionStore } from '../../core/stores/selection.store';
 import { WorkspaceAction, WorkspaceActionsService } from '../../core/stores/workspace-actions.service';
 import { formatBytes, formatDate, formatHms } from '../../core/format';
-import { QueueJob } from '../../models/queue-job.model';
 import { CrucibleReadinessService } from '../../services/crucible-readiness.service';
 import { QueueService } from '../../services/queue.service';
 import { VideoTab } from '../../services/tabs.service';
-import { UiButtonComponent, UiIconComponent, UiTimecodeInputComponent, UiTrackComponent } from '../../ui';
+import { UiButtonComponent, UiIconComponent, UiTrackComponent } from '../../ui';
 import { trackSummary, videoTrack } from '../../core/track';
 import { ProcessHistoryStore } from '../../core/stores/process-history.store';
 import { InspectorHighlightsStore } from '../../core/stores/inspector-highlights.store';
@@ -25,14 +24,11 @@ import { siteOf } from '../../components/cascade/library-row/library-row.compone
 import { getApiBase } from '../../core/runtime-url';
 import { InspectorPreviewComponent } from './inspector-preview.component';
 import { ProcessConfigComponent } from './process-config/process-config.component';
-
-/** Task types the per-job Process panel owns (everything else is preserved). */
-const PIPELINE_TASK_TYPES = new Set<PipelineStepType>(PIPELINE_STEPS.map(s => s.type));
+import { QueueInspectorComponent } from './queue-inspector/queue-inspector.component';
 
 /** Per-section disclosure state, persisted like the shell's other UI flags. */
 const PROCESS_OPEN_KEY = 'briefcase-inspector-process-open';
 const INFO_OPEN_KEY = 'briefcase-inspector-info-open';
-const PENDING_OPEN_KEY = 'briefcase-inspector-pending-open';
 /** The other disclosures' open state (Highlights, Connected, Transcript). */
 const DISCLOSURES_KEY = 'briefcase-inspector-disclosures';
 
@@ -62,9 +58,9 @@ function readDisclosures(): Record<string, boolean> {
     OverlayModule,
     UiButtonComponent,
     UiIconComponent,
-    UiTimecodeInputComponent,
     UiTrackComponent,
     ProcessConfigComponent,
+    QueueInspectorComponent,
     InspectorPreviewComponent,
   ],
   templateUrl: './inspector-panel.component.html',
@@ -107,58 +103,11 @@ export class InspectorPanelComponent {
    */
   processOpen = signal(localStorage.getItem(PROCESS_OPEN_KEY) !== 'false');
   infoOpen = signal(localStorage.getItem(INFO_OPEN_KEY) !== 'false');
-  pendingOpen = signal(localStorage.getItem(PENDING_OPEN_KEY) !== 'false');
 
   /** The Process section wrapper — scrolled into view on a ⚡ Process reveal. */
   private processSection = viewChild<ElementRef<HTMLElement>>('processSection');
 
-  // ── Queue-page per-job config (pending jobs selected in the queue cascade) ──
-
-  /** The selected pending jobs, resolved live from the queue. */
-  selectedPendingJobs = computed<QueueJob[]>(() => {
-    const ids = this.queueSelection.selectedJobIds();
-    if (ids.size === 0) return [];
-    return this.queueService.pendingJobs().filter(j => ids.has(j.id));
-  });
-
-  /** Multi-select seeds from the first selected job (identity-stable). */
-  private firstPendingJob = computed<QueueJob | null>(() => this.selectedPendingJobs()[0] ?? null);
-
-  /**
-   * The first job's pipeline as PipelineSteps (config = a copy of task.options),
-   * skipping non-pipeline task types (download-import, export-clip, …) — those
-   * are preserved separately by the save handler. Feeds process-config's
-   * per-job mode. Empty array (not null) so process-config seeds "all off"
-   * rather than falling back to compose mode.
-   */
-  pendingInitialSteps = computed<PipelineStep[]>(() => {
-    const job = this.firstPendingJob();
-    if (!job) return [];
-    return job.tasks
-      .filter(t => PIPELINE_TASK_TYPES.has(t.type as PipelineStepType))
-      .map(t => ({ type: t.type as PipelineStepType, config: { ...t.options } }));
-  });
-
-  /** Trim block state (seconds cut from each end), seeded from the first job. */
-  queueTrimStart = signal<number | null>(null);
-  queueTrimEnd = signal<number | null>(null);
-  private queueTrimStartInvalid = signal(false);
-  private queueTrimEndInvalid = signal(false);
-  queueTrimInvalid = computed(() => this.queueTrimStartInvalid() || this.queueTrimEndInvalid());
-
   constructor() {
-    // Seed the trim block from the first selected pending job. Re-runs only when
-    // that job's identity changes (selection move, or that job was saved), so it
-    // never clobbers an in-progress trim edit of the currently-selected job. The
-    // written signals aren't read here, so there's no self-retrigger.
-    effect(() => {
-      const job = this.firstPendingJob();
-      this.queueTrimStart.set(job?.trimStartTime ?? null);
-      this.queueTrimEnd.set(job?.trimEndTime ?? null);
-      this.queueTrimStartInvalid.set(false);
-      this.queueTrimEndInvalid.set(false);
-    }, { allowSignalWrites: true });
-
     // The toolbar's ⚡ Process button bumps a counter; expand the Process
     // section (if collapsed), scroll it to the top of the column, and flash
     // its config ring. Setting a signal here doesn't subscribe the effect, so
@@ -196,50 +145,6 @@ export class InspectorPanelComponent {
   toggleInfo(): void {
     this.infoOpen.update(v => !v);
     localStorage.setItem(INFO_OPEN_KEY, String(this.infoOpen()));
-  }
-
-  /** Toggle the Pending (queue per-job config) section (persisted). */
-  togglePending(): void {
-    this.pendingOpen.update(v => !v);
-    localStorage.setItem(PENDING_OPEN_KEY, String(this.pendingOpen()));
-  }
-
-  setTrimStartInvalid(invalid: boolean): void {
-    this.queueTrimStartInvalid.set(invalid);
-  }
-
-  setTrimEndInvalid(invalid: boolean): void {
-    this.queueTrimEndInvalid.set(invalid);
-  }
-
-  /**
-   * Save the edited pipeline + trim onto every selected pending job (no submit).
-   * The workspace host rewrites each job's tasks (preserving non-pipeline tasks)
-   * and applies the trim, then reports how many actually updated.
-   */
-  onSavePendingSteps(steps: PipelineStep[]): void {
-    const jobIds = [...this.queueSelection.selectedJobIds()];
-    if (jobIds.length === 0) return;
-    this.dispatch({
-      type: 'updatePendingJobs',
-      jobIds,
-      steps,
-      trimStartSeconds: this.queueTrimStart(),
-      trimEndSeconds: this.queueTrimEnd(),
-    });
-  }
-
-  /**
-   * Normalize a stored duration string ("m:ss" / "h:mm:ss") to HH:MM:SS with
-   * leading zeros (project convention). Returns "—" when absent.
-   */
-  formatDuration(raw: string | undefined): string {
-    if (!raw) return '—';
-    const parts = raw.split(':').map(p => p.trim());
-    if (parts.some(p => p === '' || Number.isNaN(Number(p)))) return raw;
-    while (parts.length < 3) parts.unshift('0');
-    const [h, m, s] = parts.slice(-3);
-    return `${h.padStart(2, '0')}:${m.padStart(2, '0')}:${s.padStart(2, '0')}`;
   }
 
   item = this.store.singleItem;

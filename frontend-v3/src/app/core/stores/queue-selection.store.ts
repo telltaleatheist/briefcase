@@ -1,21 +1,16 @@
 import { Injectable, computed, signal } from '@angular/core';
 
 /**
- * Selection state for the queue page's staging (pending) rows.
+ * The jobs selected on the queue page, by job id (any state). The inspector
+ * shows them: a waiting job's recipe and trim to edit, any other job's track
+ * and what can be done with it. The library's SelectionStore stays untouched.
  *
- * Mirrors SelectionStore, but scoped to the queue: it holds the RAW pending
- * job ids (prefixes already stripped) of the jobs the user has selected in the
- * queue cascade. The inspector reads this to host per-job config for pending
- * jobs, while the library SelectionStore stays untouched (InspectorStore
- * deliberately filters staging-/queue- ids out of the library selection).
- *
- * The queue-tab is the sole writer; it prunes ids whose job has left the
- * pending set (started or removed) so the inspector never points at a job that
- * no longer exists.
+ * The queue page is the writer; it drops ids whose job has left the queue and
+ * clears the selection when it closes.
  */
 @Injectable({ providedIn: 'root' })
 export class QueueSelectionStore {
-  /** Raw pending job ids (no `staging-`/week prefix). */
+  /** Selected job ids. */
   selectedJobIds = signal<Set<string>>(new Set());
 
   count = computed(() => this.selectedJobIds().size);
