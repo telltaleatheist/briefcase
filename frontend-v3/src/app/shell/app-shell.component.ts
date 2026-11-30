@@ -3,6 +3,7 @@ import { Router, RouterOutlet } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NavigationStore, ShellSection } from '../core/stores/navigation.store';
 import { SelectionStore } from '../core/stores/selection.store';
+import { LibraryItemsStore } from '../core/stores/library-items.store';
 import { WorkspaceActionsService, WorkspaceAction, AddDownloadsPayload } from '../core/stores/workspace-actions.service';
 import { SystemEventsService } from '../core/stores/system-events.service';
 import { LibraryService } from '../services/library.service';
@@ -12,6 +13,7 @@ import { ThemeService } from '../services/theme.service';
 import { TourService } from '../services/tour.service';
 import { LoggerService } from '../services/logger.service';
 import { SidebarComponent } from './sidebar/sidebar.component';
+import { libraryVolume } from './sidebar/library-switcher.component';
 import { ToolbarComponent } from './toolbar/toolbar.component';
 import { ToolbarActionsComponent } from './toolbar/toolbar-actions.component';
 import { InspectorPanelComponent } from './inspector/inspector-panel.component';
@@ -57,6 +59,7 @@ export class AppShellComponent {
   private tourService = inject(TourService);
   private loggerService = inject(LoggerService);
   private workspaceActions = inject(WorkspaceActionsService);
+  private libraryItems = inject(LibraryItemsStore);
 
   /** Sections hosted by the persistent workspace (LibraryPageComponent). */
   private static readonly WORKSPACE_SECTIONS: ShellSection[] = [
@@ -81,6 +84,13 @@ export class AppShellComponent {
 
   // ── Read-only projections of the real service state (never library-page copies)
   currentLibraryName = computed(() => this.libraryService.currentLibrary()?.name ?? '');
+  libraryVolume = computed(() => libraryVolume(this.libraryService.currentLibrary()?.path ?? ''));
+  /** The open library's items once the workspace has loaded them, else the library's own count. */
+  private itemsLoaded = computed(() => this.libraryItems.items().length > 0);
+  libraryCount = computed<number | null>(() =>
+    this.itemsLoaded() ? this.libraryItems.counts().all : (this.libraryService.currentLibrary()?.videoCount ?? null)
+  );
+  archiveCount = computed<number | null>(() => (this.itemsLoaded() ? this.libraryItems.counts().web : null));
   queueCount = computed(
     () => this.queueService.pendingJobs().length + this.queueService.processingJobs().length
   );

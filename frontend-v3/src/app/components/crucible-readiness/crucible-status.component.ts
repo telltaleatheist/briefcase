@@ -21,17 +21,16 @@ import { CrucibleReadinessService } from '../../services/crucible-readiness.serv
     :host { display: block; }
     .crucible-status {
       display: flex; align-items: center; gap: 8px;
-      width: 100%; padding: 6px 10px;
-      border: 0; border-radius: 7px; background: transparent;
-      color: var(--text-tertiary); font: inherit; font-size: 11.5px; text-align: left; cursor: pointer;
-      &:hover { background: var(--bg-input); color: var(--text-secondary); }
-      &:focus-visible { outline: 2px solid var(--primary-orange); outline-offset: -2px; }
+      width: 100%; padding: 6px 8px;
+      border: 0; border-radius: var(--radius-md); background: transparent;
+      color: var(--ink-dim); font: inherit; font-size: var(--text-sm); text-align: left; cursor: default;
+      &:hover { background: var(--surface-hover); color: var(--ink); }
+      &:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
     }
     .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--text-tertiary); }
-    .dot.ok { background: var(--success); }
-    .dot.busy { background: var(--warning); }
-    .dot.off { background: var(--text-tertiary); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--ink-faint); }
+    .dot.ok { background: var(--status-good); box-shadow: 0 0 0 3px var(--status-good-soft); }
+    .dot.busy { background: var(--status-warn); }
   `],
 })
 export class CrucibleStatusComponent {

@@ -41,6 +41,7 @@
               [options]="typeFilterOptions()"
               [value]="typeFilter()"
               (valueChange)="onTypeFilterChange($event)" />
+            <span class="grow"></span>
             <button
               type="button"
               class="bar-btn"
@@ -52,8 +53,7 @@
                 <span class="bar-count">{{ activeFilterCount() }}</span>
               }
             </button>
-            <span class="grow"></span>
-            <span class="sort-note">{{ searchQuery() ? searchSummary().line : 'Newest download first · grouped by week' }}</span>
+            <span class="sort-note">{{ searchQuery() ? searchSummary().line : 'Newest downloads first' }}</span>
           </div>
           <app-library-search-filters
             [hidden]="!filtersOpen()"
