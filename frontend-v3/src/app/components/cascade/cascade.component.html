@@ -5,7 +5,7 @@
       <div class="empty-state">
         @switch (emptyState().kind) {
           @case ('error') {
-            <div class="empty-icon">⚠️</div>
+            <ui-icon class="empty-icon" name="warning" [size]="28" />
             <h3>{{ emptyState().title || "Couldn't load the library" }}</h3>
             <p>{{ emptyState().detail || 'Something went wrong while loading.' }}</p>
             <button type="button" class="empty-action" (click)="emptyAction.emit('retry')">Retry</button>
@@ -14,13 +14,13 @@
             <h3>Searching…</h3>
           }
           @case ('filtered') {
-            <div class="empty-icon">🔍</div>
+            <ui-icon class="empty-icon" name="search" [size]="28" />
             <h3>Nothing matches</h3>
             <p>{{ emptyState().hiddenCount }} item{{ emptyState().hiddenCount === 1 ? '' : 's' }} hidden by search or filters</p>
             <button type="button" class="empty-action" (click)="emptyAction.emit('clear-filters')">Clear filters</button>
           }
           @default {
-            <div class="empty-icon">🎬</div>
+            <ui-icon class="empty-icon" name="film" [size]="28" />
             <h3>No videos yet</h3>
             <p>Your video library will appear here</p>
           }
@@ -28,33 +28,67 @@
       </div>
     </div>
   } @else {
-    @if (columnSort(); as sort) {
-      <!-- Column headers (search results): click one to sort by it, again to flip -->
-      <div class="column-headers" role="row" (click)="$event.stopPropagation()" (mousedown)="$event.stopPropagation()">
-        @for (col of resultColumns; track col.column) {
-          <button
-            type="button"
-            role="columnheader"
-            class="column-header"
-            [ngClass]="'col-' + col.column"
-            [class.active]="sort.column === col.column"
-            [attr.aria-sort]="sort.column === col.column ? (sort.order === 'asc' ? 'ascending' : 'descending') : 'none'"
-            [title]="'Sort by ' + col.label.toLowerCase()"
-            (click)="sortClicked(col.column, $event)">
-            <span class="column-label">{{ col.label }}</span>
-            @if (sort.column === col.column) {
-              <svg class="sort-arrow" [class.asc]="sort.order === 'asc'" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            }
-          </button>
+    @if (layout() === 'library') {
+      <!-- The list view's columns; in search results all but Status sort (click again to flip) -->
+      <div class="lib-columns" role="row" (click)="$event.stopPropagation()" (mousedown)="$event.stopPropagation()">
+        <span></span>
+        @for (col of libraryColumns(); track col.label) {
+          @if (col.column && columnSort(); as sort) {
+            <button
+              type="button"
+              role="columnheader"
+              class="lib-col sortable"
+              [class.right]="col.right"
+              [class.active]="sort.column === col.column"
+              [attr.aria-sort]="sort.column === col.column ? (sort.order === 'asc' ? 'ascending' : 'descending') : 'none'"
+              [title]="'Sort by ' + col.label.toLowerCase()"
+              (click)="sortClicked(col.column!, $event)">
+              {{ col.label }}
+              @if (sort.column === col.column) {
+                <ui-icon class="sort-arrow" [class.asc]="sort.order === 'asc'" name="chevron-down" [size]="10" />
+              }
+            </button>
+          } @else {
+            <span role="columnheader" class="lib-col" [class.right]="col.right">{{ col.label }}</span>
+          }
         }
       </div>
+    } @else {
+      @if (columnSort(); as sort) {
+        <!-- Column headers (search results): click one to sort by it, again to flip -->
+        <div class="column-headers" role="row" (click)="$event.stopPropagation()" (mousedown)="$event.stopPropagation()">
+          @for (col of resultColumns; track col.column) {
+            <button
+              type="button"
+              role="columnheader"
+              class="column-header"
+              [ngClass]="'col-' + col.column"
+              [class.active]="sort.column === col.column"
+              [attr.aria-sort]="sort.column === col.column ? (sort.order === 'asc' ? 'ascending' : 'descending') : 'none'"
+              [title]="'Sort by ' + col.label.toLowerCase()"
+              (click)="sortClicked(col.column, $event)">
+              <span class="column-label">{{ col.label }}</span>
+              @if (sort.column === col.column) {
+                <svg class="sort-arrow" [class.asc]="sort.order === 'asc'" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              }
+            </button>
+          }
+        </div>
+      }
     }
     <!-- Virtual Scroll Video List -->
+    @if (pinnedWeek(); as week) {
+      <!-- The week at the top of the list, pinned while its rows scroll under it -->
+      <div class="pinned-week" aria-hidden="true">
+        <span class="week-name">{{ week.weekLabel }}</span>
+        <span class="week-n">{{ week.videos.length }}</span>
+      </div>
+    }
     <cdk-virtual-scroll-viewport
-      itemSize="56"
+      [appRowSizes]="rowSizes()"
       class="library-content"
-      minBufferPx="400"
-      maxBufferPx="800"
+      [class.library-layout]="layout() === 'library'"
+      (scrolledIndexChange)="topIndex.set($event)"
     >
       <ng-container *cdkVirtualFor="let item of virtualItems(); let i = index; trackBy: trackItem">
         <!-- Week Header (skip empty labels) -->
@@ -69,11 +103,16 @@
             (dragleave)="onTabDragLeave(item.week.weekLabel)"
             (drop)="onDropToTab($event, item.week.weekLabel)"
           >
-            <button class="week-toggle" (click)="toggleWeek(item.week, $event)">
-              <span class="toggle-icon" [class.expanded]="item.week.expanded">▶</span>
+            <button class="week-toggle" (click)="toggleWeek(item.week, $event)" [attr.aria-expanded]="item.week.expanded" aria-label="Show or hide this week">
+              <ui-icon class="toggle-icon" [class.expanded]="item.week.expanded" name="chevron-right" [size]="12" />
             </button>
-            <span class="week-label">{{ item.week.weekLabel.toUpperCase() }}</span>
-            <span class="week-count">({{ item.week.videos.length }})</span>
+            @if (layout() === 'library') {
+              <span class="week-name">{{ item.week.weekLabel }}</span>
+              <span class="week-n">{{ item.week.videos.length }}</span>
+            } @else {
+              <span class="week-label">{{ item.week.weekLabel.toUpperCase() }}</span>
+              <span class="week-count">({{ item.week.videos.length }})</span>
+            }
           </div>
         }
 
@@ -122,6 +161,14 @@
               (click)="handleVideoClick(item.itemId, item.video, $event)"
               (contextmenu)="onContextMenu(item.itemId, item.video, $event)"
             >
+              @if (layout() === 'library') {
+                <app-library-row
+                  [video]="item.video"
+                  [title]="getDisplayTitle(item.video.name) || item.video.name"
+                  [uploaded]="getDateBadge(item.video.name) || ''"
+                  [tags]="statusTags(item.video)"
+                  [lastCell]="columnSort() ? 'downloaded' : 'size'" />
+              } @else {
               <!-- Processing Status Indicator -->
               @if (showStatusIndicator) {
                 <div class="selection-indicator" [ngClass]="getProcessingStatus(item.video)"></div>
@@ -145,7 +192,7 @@
                   (error)="item.video.mediaType === 'webpage' ? $any($event.target).classList.add('favicon-error') : $any($event.target).classList.add('thumbnail-error')" />
               }
               @if (showThumbnails && !item.video.thumbnailUrl && item.video.mediaType === 'webpage') {
-                <span class="favicon-placeholder">🌐</span>
+                <ui-icon class="favicon-placeholder" name="archive" [size]="18" />
               }
 
             <!-- Video Content -->
@@ -162,7 +209,7 @@
                 }
                 <span class="title-text">{{ getDisplayTitle(item.video.name) || item.video.name }}</span>
                 @if (item.video.hasConnections) {
-                  <span class="connection-indicator" title="Has connections" aria-label="Has connections">🔗</span>
+                  <ui-icon class="connection-indicator" name="link" [size]="12" title="Has connections" aria-label="Has connections" />
                 }
               </div>
 
@@ -355,6 +402,7 @@
                      [style.width.%]="getMasterProgress(item.video)"></div>
               </div>
             }
+              }
           </div>
 
             <!-- Task children (processing sub-rows) -->
@@ -447,7 +495,7 @@
     <div class="delete-modal-backdrop" (click)="closeDeleteModal()">
       <div class="delete-modal" (click)="$event.stopPropagation()">
         <div class="delete-modal-header">
-          <span class="delete-modal-icon">🗑️</span>
+          <ui-icon class="delete-modal-icon" name="trash" [size]="18" />
           <h3 class="delete-modal-title">
             Delete {{ deletingVideos().length }} {{ deletingVideos().length === 1 ? 'Item' : 'Items' }}
           </h3>
@@ -458,7 +506,7 @@
             class="delete-option"
             [class.selected]="selectedDeleteMode() === 'database-only'"
             (click)="selectDeleteMode('database-only')">
-            <span class="option-icon">📋</span>
+            <ui-icon class="option-icon" name="library" />
             <div class="option-content">
               <span class="option-label">Remove from Library</span>
               <span class="option-description">Delete database entry but keep file on disk</span>
@@ -468,7 +516,7 @@
             class="delete-option"
             [class.selected]="selectedDeleteMode() === 'file-only'"
             (click)="selectDeleteMode('file-only')">
-            <span class="option-icon">📁</span>
+            <ui-icon class="option-icon" name="folder" />
             <div class="option-content">
               <span class="option-label">Delete File Only</span>
               <span class="option-description">Delete file from disk but keep database entry</span>
@@ -478,7 +526,7 @@
             class="delete-option delete-option-danger"
             [class.selected]="selectedDeleteMode() === 'everything'"
             (click)="selectDeleteMode('everything')">
-            <span class="option-icon">⚠️</span>
+            <ui-icon class="option-icon" name="warning" />
             <div class="option-content">
               <span class="option-label">Delete Everything</span>
               <span class="option-description">Delete both file and database entry permanently</span>

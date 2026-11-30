@@ -45,8 +45,12 @@ import { NavigationStore } from '../../core/stores/navigation.store';
 import { InspectorStore } from '../../core/stores/inspector.store';
 import { LibraryItemsStore } from '../../core/stores/library-items.store';
 import { classifyItemKind } from '../../core/item-kind';
+import { rowJobsFromQueue } from '../../core/library-status';
+import { extractTitleFromFilename } from '@shared/filename-utils';
+import { buildSelectionMenu } from '../../core/selection-menu';
+import { ConnectionsStore } from '../../core/stores/connections.store';
 import { SelectionStore } from '../../core/stores/selection.store';
-import { UiIconComponent, UiSegmentedControlComponent } from '../../ui';
+import { MenuOverlayService, UiIconComponent, UiSegmentedControlComponent } from '../../ui';
 import { LibrarySearchStore } from '../../core/stores/library-search.store';
 
 // Local queue item for the processing section
@@ -244,6 +248,115 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
       { value: 'web', label: 'Web Archives', count: counts.web },
     ];
   });
+
+  private menuOverlay = inject(MenuOverlayService);
+  private connectionsStore = inject(ConnectionsStore);
+
+  /**
+   * The Library's right-click menu for the selection (the cascade has already
+   * made a right-clicked row the selection, as on a Mac).
+   */
+  openSelectionMenu(event: { x: number; y: number; videos: VideoItem[] }): void {
+    const { videos } = event;
+    const entries = buildSelectionMenu({
+      items: videos,
+      presets: this.pipelinePresets.presets(),
+      collections: this.tabsService.recentTabs().map(t => ({ id: t.id, name: t.name })),
+      aiBlocked: this.readiness.ready() ? null : this.readiness.reason(),
+      desktop: this.electronService.isElectron,
+    });
+    this.menuOverlay.open({ x: event.x, y: event.y }, entries, id => this.runMenuItem(id, videos));
+  }
+
+  /** A menu item's shortcut in the list (⌘P, ⇧⌘C, ⇧⌘R): run it as the menu would. */
+  onMenuShortcut(event: { id: string; videos: VideoItem[] }): void {
+    if (event.id === 'show-in-finder' && event.videos.length !== 1) return; // Finder shows one file
+    this.runMenuItem(event.id, event.videos);
+  }
+
+  /** Run a selection-menu item, through the actions the library already has. */
+  private runMenuItem(id: string, videos: VideoItem[]): void {
+    const cascade = this.cascadeComponent;
+    if (id.startsWith('process:step:')) {
+      const type = id.slice('process:step:'.length);
+      if (type === 'align-words') this.alignWordsVideos(videos);
+      else void this.processSelection([this.stepFromStickyOptions(type as PipelineStepType)]);
+      return;
+    }
+    if (id.startsWith('process:preset:')) {
+      const preset = this.pipelinePresets.presets().find(p => p.id === id.slice('process:preset:'.length));
+      if (preset) void this.processSelection(preset.steps);
+      return;
+    }
+    if (id.startsWith('collection:')) {
+      const tabId = id.slice('collection:'.length);
+      if (tabId === 'new') this.openNewTabDialog(videos.map(v => v.id));
+      else this.addVideosToTab(tabId, videos.map(v => v.id));
+      return;
+    }
+    switch (id) {
+      case 'open-scout':
+        this.openInEditor(videos.filter(v => classifyItemKind(v) === 'video'));
+        break;
+      case 'open-browser':
+        for (const web of videos.filter(v => classifyItemKind(v) === 'web')) {
+          if (web.filePath) this.electronService.openInBrowser(web.filePath);
+        }
+        break;
+      case 'process-reveal':
+        this.pipelinePresets.enableSteps([]);
+        this.workspaceActions.revealProcessConfig();
+        break;
+      case 'generate-title':
+        this.analyzeWebpages(videos);
+        break;
+      case 'connect':
+        this.connectionsStore.connectAll(videos);
+        break;
+      case 'show-in-finder':
+        if (videos[0]?.filePath) this.electronService.showInFolder(videos[0].filePath);
+        break;
+      case 'copy-titles':
+        this.copyTitles(videos);
+        break;
+      case 'info':
+        cascade?.runVideoAction('viewMore', videos);
+        break;
+      case 'transcript':
+        this.onVideoAction({ action: 'viewTranscript', videos });
+        break;
+      case 'media-player':
+        cascade?.runVideoAction('openInMediaPlayer', videos);
+        break;
+      case 'rename':
+        cascade?.runVideoAction('rename', videos);
+        break;
+      case 'suggested-title':
+        cascade?.runVideoAction('editSuggestedTitle', videos);
+        break;
+      case 'discard-suggestions':
+        cascade?.runVideoAction('discardSuggestions', videos);
+        break;
+      case 'refresh-thumbnail':
+        this.refreshThumbnails(videos);
+        break;
+      case 'remove':
+        cascade?.runVideoAction('delete', videos);
+        break;
+    }
+  }
+
+  /** Copy the selection's titles, one per line, in list order. */
+  private copyTitles(videos: VideoItem[]): void {
+    const titles = videos.map(v => extractTitleFromFilename(v.name) || v.name).join('\n');
+    navigator.clipboard.writeText(titles).then(
+      () => this.notificationService.success(videos.length === 1 ? 'Title copied' : `${videos.length} titles copied`, '', true),
+      error => this.errorSurface.surfaceError("Couldn't copy the titles", error),
+    );
+  }
+
+  /** Each library video's job in the queue, for its row's status tags. */
+  readonly rowJobs = computed(() => rowJobsFromQueue(this.queueService.pendingJobs(), this.queueService.processingJobs()));
 
   /** The Filters panel under the browser bar (kept while hidden, so its choices stay). */
   readonly filtersOpen = signal(false);
@@ -638,6 +751,11 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
         case 'locateVideo':
           this.locateVideo(action.videoId);
           break;
+        case 'revealSelection': {
+          const selected = this.getSelectedLibraryVideos();
+          if (selected.length === 1) this.onVideoAction({ action: 'reveal', videos: selected });
+          break;
+        }
         case 'viewInfo':
           this.viewMore();
           break;
@@ -1940,12 +2058,6 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
     const videosToProcess = videos;
 
     switch (action) {
-      case 'viewDetails':
-        // TODO: Open video details/metadata editor modal
-        console.log('View details for:', videosToProcess[0]?.name);
-        this.notificationService.info('Coming Soon', 'This feature will show video metadata, transcript, and analysis.');
-        break;
-
       case 'addToNewTab':
         // Open new tab dialog directly in library page
         this.openNewTabDialog(videosToProcess.map(v => v.id));
@@ -1975,12 +2087,6 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
 
       case 'analyzeWebpage':
         this.analyzeWebpages(videosToProcess);
-        break;
-
-      case 'moveToLibrary':
-        // TODO: Open library selector dialog
-        console.log('Move to library:', videosToProcess.map(v => v.name));
-        this.notificationService.info('Coming Soon', 'This feature will open a dialog to select a target library.');
         break;
 
       case 'delete':

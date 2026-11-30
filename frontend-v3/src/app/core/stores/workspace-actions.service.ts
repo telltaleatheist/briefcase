@@ -43,6 +43,8 @@ export type WorkspaceAction =
   // Reveal a specific item in the library cascade (scroll + highlight).
   | { type: 'locateVideo'; videoId: string }
   | { type: 'viewInfo' }
+  // Show the single selected item's file in Finder
+  | { type: 'revealSelection' }
   | { type: 'transcribeSelection' }
   // Align the words of the selection's transcripts (Crucible's aligner)
   | { type: 'alignWordsSelection' }

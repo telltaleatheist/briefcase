@@ -67,13 +67,6 @@
 
   <app-crucible-prompt />
 
-  <app-context-menu
-    [visible]="collectionMenuVisible()"
-    [position]="collectionMenuPosition()"
-    [actions]="collectionMenuActions"
-    (actionSelected)="onCollectionMenuAction($event)"
-    (closed)="collectionMenuVisible.set(false)" />
-
   <app-new-tab-dialog
     [show]="newCollectionDialogOpen()"
     mode="create"

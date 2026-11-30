@@ -3,6 +3,9 @@
 
 // Host element must participate in flex layout
 :host {
+  // The library list view's columns: thumbnail, uploaded, title, status, length, size
+  --library-columns: 72px 86px minmax(0, 1fr) 128px 70px 72px;
+
   display: flex;
   flex-direction: column;
   flex: 1 1 0;
@@ -868,9 +871,9 @@ cdk-virtual-scroll-viewport.library-content {
 }
 
 .empty-icon {
-  font-size: 5rem;
-  margin-bottom: $spacing-lg;
-  opacity: 0.5;
+  display: inline-flex;
+  margin-bottom: $spacing-md;
+  color: var(--ink-faint);
 }
 
 .empty-state h3 {
@@ -1673,4 +1676,127 @@ cdk-virtual-scroll-viewport.library-content {
   pointer-events: none;
   z-index: 1000;
   border-radius: $radius-sm;
+}
+
+// ── Library list view (layout="library") ───────────────────────────────────
+// Final Cut's browser in list mode: column headers, thin week headers (the
+// current week pinned), 52 px rows, selection a warm fill with an orange hairline.
+
+.lib-columns {
+  flex: none;
+  display: grid;
+  grid-template-columns: var(--library-columns);
+  align-items: center;
+  gap: 12px;
+  height: var(--column-header-height);
+  padding: 0 14px;
+  background: var(--surface-pane);
+  border-bottom: 1px solid var(--pane-edge);
+  color: var(--ink-faint);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.lib-col {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+
+  &.right { justify-content: flex-end; }
+  &.sortable { cursor: default; &:hover { color: var(--ink); } }
+  &.active { color: var(--ink); }
+  .sort-arrow.asc { transform: rotate(180deg); }
+}
+
+.pinned-week,
+.library-layout .week-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--week-header-height);
+  padding: 0 14px 0 8px;
+  box-sizing: border-box;
+  background: var(--surface-pane);
+  border-bottom: 1px solid var(--hairline);
+  color: var(--ink-dim);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.pinned-week {
+  position: absolute;
+  left: 0;
+  right: 0;
+  // Under the column headers
+  top: var(--column-header-height);
+  z-index: 3;
+  padding-left: 34px;
+  pointer-events: none;
+}
+
+.week-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.week-n {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ink-faint);
+}
+
+.library-layout {
+  background: var(--surface-pane-2);
+
+  .week-header {
+    &:hover { background: var(--surface-hover); }
+    .week-toggle { color: var(--ink-faint); }
+  }
+
+  .toggle-icon { transition: transform 120ms ease; }
+
+  .video-item {
+    display: block;
+    height: var(--library-row-height);
+    padding: 6px 14px;
+    background: transparent;
+    border-bottom: 1px solid var(--hairline);
+    cursor: default;
+    transition: none;
+
+    &:hover { background: var(--row-hover); }
+    // The classic rows' collection stripe: the sidebar's counts say it here.
+    &.in-tab { border-left: 0; padding-left: 14px; }
+
+    // (Listed with the edge classes to outrank the classic rows' edge shadows.)
+    &.selected,
+    &.selected.selection-edge-top,
+    &.selected.selection-edge-bottom,
+    &.selected.selection-edge-top.selection-edge-bottom {
+      background: var(--selection-fill);
+      box-shadow: inset 0 0 0 1px var(--selection-ring);
+    }
+
+    &.highlighted:not(.selected),
+    &.highlighted.selection-edge-top:not(.selected),
+    &.highlighted.selection-edge-bottom:not(.selected),
+    &.highlighted.selection-edge-top.selection-edge-bottom:not(.selected) {
+      background: transparent;
+      box-shadow: inset 0 0 0 1px var(--hairline-strong);
+    }
+  }
+
+  .moment-row {
+    height: 30px;
+    padding-left: calc(14px + 72px + 12px + 86px + 12px);
+    background: transparent;
+    border-bottom: 1px solid var(--hairline);
+    font-size: var(--text-sm);
+  }
 }

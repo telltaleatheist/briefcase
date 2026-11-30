@@ -18,10 +18,9 @@ import { ToolbarComponent } from './toolbar/toolbar.component';
 import { ToolbarActionsComponent } from './toolbar/toolbar-actions.component';
 import { InspectorPanelComponent } from './inspector/inspector-panel.component';
 import { InspectorResizeDirective } from './inspector/inspector-resize.directive';
-import { ContextMenuComponent } from '../components/context-menu/context-menu.component';
 import { CruciblePromptComponent } from '../components/crucible-readiness/crucible-prompt.component';
 import { NewTabDialogComponent } from '../components/new-tab-dialog/new-tab-dialog.component';
-import { ContextMenuAction, ContextMenuPosition } from '../models/file.model';
+import { MenuEntry, MenuOverlayService } from '../ui';
 
 const SECTION_TITLES: Record<ShellSection, string> = {
   library: 'Library',
@@ -43,7 +42,7 @@ const SECTION_TITLES: Record<ShellSection, string> = {
 @Component({
   selector: 'app-shell',
   standalone: true,
-  imports: [RouterOutlet, SidebarComponent, ToolbarComponent, ToolbarActionsComponent, InspectorPanelComponent, InspectorResizeDirective, ContextMenuComponent, NewTabDialogComponent, CruciblePromptComponent],
+  imports: [RouterOutlet, SidebarComponent, ToolbarComponent, ToolbarActionsComponent, InspectorPanelComponent, InspectorResizeDirective, NewTabDialogComponent, CruciblePromptComponent],
   templateUrl: './app-shell.component.html',
   styleUrls: ['./app-shell.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush
@@ -124,25 +123,16 @@ export class AppShellComponent {
   }
 
   // ── Collection right-click menu ───────────────────────────────────────
-  collectionMenuVisible = signal(false);
-  collectionMenuPosition = signal<ContextMenuPosition>({ x: 0, y: 0 });
-  private collectionMenuTarget = signal<VideoTab | null>(null);
-  collectionMenuActions: ContextMenuAction[] = [
-    { label: 'Delete Collection', icon: '🗑️', action: 'delete' }
-  ];
+  private menuOverlay = inject(MenuOverlayService);
 
   onCollectionContextMenu(payload: { collection: VideoTab; x: number; y: number }): void {
-    this.collectionMenuTarget.set(payload.collection);
-    this.collectionMenuPosition.set({ x: payload.x, y: payload.y });
-    this.collectionMenuVisible.set(true);
-  }
-
-  onCollectionMenuAction(action: string): void {
-    const target = this.collectionMenuTarget();
-    this.collectionMenuVisible.set(false);
-    if (action === 'delete' && target) {
-      this.deleteCollection(target);
-    }
+    const entries: MenuEntry[] = [
+      { kind: 'header', label: payload.collection.name },
+      { kind: 'item', id: 'delete', label: 'Delete Collection…', icon: 'trash', danger: true },
+    ];
+    this.menuOverlay.open({ x: payload.x, y: payload.y }, entries, id => {
+      if (id === 'delete') this.deleteCollection(payload.collection);
+    });
   }
 
   private deleteCollection(collection: VideoTab): void {

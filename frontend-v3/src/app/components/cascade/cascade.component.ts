@@ -8,6 +8,11 @@ import { VideoWeek, VideoItem, VideoContextMenuAction, ItemProgress, VideoChild,
 import { ALIGN_WORDS_LABEL, ALIGN_WORDS_NEEDS_TRANSCRIPT } from '../../models/task.model';
 import { highlightPieces, TranscriptMoment } from '../../models/library-search.model';
 import { ContextMenuComponent } from '../context-menu/context-menu.component';
+import { RowSizesDirective } from './variable-size-scroll';
+import { indexAtOffset, rowOffsets, totalHeight } from './row-offsets';
+import { LibraryRowComponent } from './library-row/library-row.component';
+import { RowJob, StatusTag, rowStatusTags } from '../../core/library-status';
+import { UiIconComponent } from '../../ui';
 import { ContextMenuPosition } from '../../models/file.model';
 import { FilenameModalComponent } from '../filename-modal/filename-modal.component';
 import { ElectronService } from '../../services/electron.service';
@@ -61,7 +66,7 @@ export type VirtualListItem =
 @Component({
   selector: 'app-cascade',
   standalone: true,
-  imports: [CommonModule, ScrollingModule, DragDropModule, ContextMenuComponent, FilenameModalComponent],
+  imports: [CommonModule, ScrollingModule, DragDropModule, ContextMenuComponent, FilenameModalComponent, RowSizesDirective, LibraryRowComponent, UiIconComponent],
   templateUrl: './cascade.component.html',
   styleUrls: ['./cascade.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -114,6 +119,14 @@ export class CascadeComponent implements OnDestroy {
     { column: 'download', label: 'Downloaded' },
     { column: 'length', label: 'Length' },
   ];
+  /** The library layout's columns; `column` where search results sort by it. */
+  readonly libraryColumns = computed<ReadonlyArray<{ label: string; column?: ResultsColumn; right?: boolean }>>(() => [
+    { label: 'Uploaded', column: 'upload' },
+    { label: 'Title', column: 'name' },
+    { label: 'Status' },
+    { label: 'Length', column: 'length', right: true },
+    this.columnSort() ? { label: 'Downloaded', column: 'download', right: true } : { label: 'Size', right: true },
+  ]);
   /** A length as HH:MM:SS; blank when there is none. */
   formatLength(duration: string | undefined): string {
     const seconds = parseDurationToSeconds(duration);
@@ -126,6 +139,53 @@ export class CascadeComponent implements OnDestroy {
   sortClicked(column: ResultsColumn, event: MouseEvent) {
     event.stopPropagation();
     this.columnSortClicked.emit(column);
+  }
+
+  /**
+   * 'library': the Library's list view, Final Cut style: column headers, thin
+   * week headers (the current one pinned at the top), 52 px rows with status
+   * tags, and right-click asks the host for its menu (contextMenuRequested).
+   * 'classic': the 56 px rows the queue and collections use.
+   */
+  readonly layout = input<'classic' | 'library'>('classic');
+  /** Library layout: each video's job in the queue, for its status tags. */
+  readonly rowJobs = input<ReadonlyMap<string, RowJob> | null>(null);
+  /**
+   * Library layout: a row was right-clicked (after it was selected, as on a
+   * Mac: an unselected row becomes the selection). The host opens its menu
+   * for the selection at x, y.
+   */
+  readonly contextMenuRequested = output<{ x: number; y: number; videos: VideoItem[] }>();
+  /** Library layout: a menu item's shortcut was pressed for the selection (the host runs the item). */
+  readonly menuShortcut = output<{ id: string; videos: VideoItem[] }>();
+
+  /** Each list item's height: thin week headers and search moments in the library layout. */
+  readonly rowSizes = computed<number[]>(() => {
+    const library = this.layout() === 'library';
+    return this.virtualItems().map(item => {
+      if (item.type === 'header') return item.week.weekLabel ? (library ? 28 : 56) : 0;
+      if (item.type === 'video') return library ? 52 : 56;
+      return library ? 30 : 56;
+    });
+  });
+  private readonly rowOffsetsC = computed(() => rowOffsets(this.rowSizes()));
+
+  /** The first item at the top of the list as it scrolls (the strategy reports it). */
+  readonly topIndex = signal(0);
+  /** Library layout: the week whose rows are at the top, pinned over the list. */
+  readonly pinnedWeek = computed<VideoWeek | null>(() => {
+    if (this.layout() !== 'library') return null;
+    const items = this.virtualItems();
+    for (let i = Math.min(this.topIndex(), items.length - 1); i >= 0; i--) {
+      const item = items[i];
+      if (item.type === 'header') return item.week.weekLabel ? item.week : null;
+    }
+    return null;
+  });
+
+  /** A library row's status tags. */
+  statusTags(video: VideoItem): StatusTag[] {
+    return rowStatusTags(video, this.rowJobs()?.get(video.id));
   }
 
   @Input() set weeks(value: VideoWeek[]) {
@@ -743,7 +803,6 @@ export class CascadeComponent implements OnDestroy {
       ? { label: `${ALIGN_WORDS_LABEL}${countSuffix}`, icon: '', action: 'alignWords' }
       : { label: `${ALIGN_WORDS_LABEL}${countSuffix}`, icon: '', action: 'alignWords', disabled: true, title: ALIGN_WORDS_NEEDS_TRANSCRIPT };
     actions.push(...this.aiActions({ label: `Run Analysis${countSuffix}`, icon: '', action: 'analyze' }, alignWords));
-    actions.push({ label: `Move to...${countSuffix}`, icon: '📦', action: 'moveToLibrary' });
 
     // Final divider and delete/remove
     actions.push({ label: '', icon: '', action: '', divider: true });
@@ -860,6 +919,13 @@ export class CascadeComponent implements OnDestroy {
       this.highlightedItemId.set(itemId);
     }
 
+    // The Library's menu belongs to its host (the selection menu).
+    if (this.layout() === 'library') {
+      const selected = this.getSelectedVideos();
+      this.contextMenuRequested.emit({ x: event.clientX, y: event.clientY, videos: selected.length ? selected : [video] });
+      return;
+    }
+
     this.contextMenuVideo.set(video);
     this.contextMenuHeader.set(null); // Clear header context
     this.contextMenuPosition.set({ x: event.clientX, y: event.clientY });
@@ -891,6 +957,18 @@ export class CascadeComponent implements OnDestroy {
     // Get all selected videos for multi-select actions
     const selectedVideos = this.getSelectedVideos();
     const videos = selectedVideos.length > 0 ? selectedVideos : [video];
+    this.runVideoAction(action, videos);
+  }
+
+  /**
+   * Do a menu action on these videos (the first is the one a single-item
+   * action acts on): the actions the cascade owns (rename, the delete options,
+   * Show in Finder, …) here, the rest emitted as videoAction. The Library's
+   * selection menu, which its host draws, runs its items through this too.
+   */
+  runVideoAction(action: string, videos: VideoItem[]): void {
+    const video = videos[0];
+    if (!video) return;
 
     switch (action) {
       case 'open':
@@ -993,10 +1071,6 @@ export class CascadeComponent implements OnDestroy {
 
       case 'processing':
         this.videoAction.emit({ action: 'processing', videos });
-        break;
-
-      case 'moveToLibrary':
-        this.videoAction.emit({ action: 'moveToLibrary', videos });
         break;
 
       case 'delete':
@@ -1470,6 +1544,21 @@ export class CascadeComponent implements OnDestroy {
       return;
     }
 
+    // The Library's menu shortcuts: ⌘P Process, ⇧⌘C Copy Titles, ⇧⌘R Show in Finder.
+    if (this.layout() === 'library' && (event.metaKey || event.ctrlKey) && !event.altKey) {
+      const key = event.key.toLowerCase();
+      const id = !event.shiftKey && key === 'p' ? 'process-reveal'
+        : event.shiftKey && key === 'c' ? 'copy-titles'
+        : event.shiftKey && key === 'r' ? 'show-in-finder'
+        : null;
+      const videos = this.getSelectedVideos();
+      if (id && videos.length > 0) {
+        event.preventDefault();
+        this.menuShortcut.emit({ id, videos });
+        return;
+      }
+    }
+
     // Arrow key navigation
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
@@ -1615,8 +1704,7 @@ export class CascadeComponent implements OnDestroy {
     if (!this.viewport) return null;
 
     const scrollOffset = this.viewport.measureScrollOffset('top');
-    const itemSize = 56;
-    const topIndex = Math.floor(scrollOffset / itemSize);
+    const topIndex = indexAtOffset(this.rowOffsetsC(), scrollOffset);
 
     const allItems = this.virtualItems();
     if (topIndex >= allItems.length) return null;
@@ -1704,12 +1792,13 @@ export class CascadeComponent implements OnDestroy {
     );
     if (targetIndex < 0 || !this.viewport) return;
 
-    const itemSize = 56; // itemSize from template
+    const rows = this.rowOffsetsC();
+    const itemSize = this.rowSizes()[targetIndex];
     const viewportHeight = this.viewport.getViewportSize();
     const currentScroll = this.viewport.measureScrollOffset('top');
 
     // Calculate where the item currently is
-    const itemTop = targetIndex * itemSize;
+    const itemTop = rows.offsets[targetIndex];
     const itemBottom = itemTop + itemSize;
 
     // Check if item is already visible (with some margin)
@@ -1728,7 +1817,7 @@ export class CascadeComponent implements OnDestroy {
     const targetOffset = itemTop - (viewportHeight / 2) + (itemSize / 2);
 
     // Clamp to valid range (can't scroll negative or past content)
-    const totalContentHeight = allItems.length * itemSize;
+    const totalContentHeight = totalHeight(rows);
     const maxScroll = Math.max(0, totalContentHeight - viewportHeight);
     const scrollOffset = Math.max(0, Math.min(targetOffset, maxScroll));
 

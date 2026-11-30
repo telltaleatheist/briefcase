@@ -56,12 +56,14 @@
             <span class="sort-note">{{ searchQuery() ? searchSummary().line : 'Newest downloads first' }}</span>
           </div>
           <app-library-search-filters
-            [hidden]="!filtersOpen()"
+            [style.display]="filtersOpen() ? null : 'none'"
             (filtersChanged)="onPanelFiltersChanged($event)" />
           @for (note of searchSummary().notes; track note) {
             <p class="search-note">{{ note }}</p>
           }
           <app-cascade
+            layout="library"
+            [rowJobs]="rowJobs()"
             [weeks]="displayedWeeks()"
             [tabbedVideoIds]="tabbedVideoIds()"
             [emptyState]="cascadeEmptyState()"
@@ -74,6 +76,8 @@
             (videoAction)="onVideoAction($event)"
             (configureItem)="onConfigureItem($event)"
             (previewRequested)="onPreviewRequested($event)"
+            (contextMenuRequested)="openSelectionMenu($event)"
+            (menuShortcut)="onMenuShortcut($event)"
           />
         }
 

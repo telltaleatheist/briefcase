@@ -1,0 +1,52 @@
+<div class="thumb" [attr.data-kind]="kind()">
+  @if (video().thumbnailUrl && !thumbFailed) {
+    <img [src]="video().thumbnailUrl" alt="" loading="lazy" (error)="onThumbError()" />
+  } @else {
+    <ui-icon [name]="kind() === 'web' ? 'archive' : kind() === 'doc' ? 'doc' : 'film'" [size]="18" />
+  }
+  @if (badge()) {
+    <span class="badge">{{ badge() }}</span>
+  }
+</div>
+
+<span class="date mono">{{ uploaded() }}</span>
+
+<div class="title-cell">
+  <div class="title">
+    @if (video().titleLoading) {
+      <span class="spinner" aria-label="Fetching the title"></span>
+    }
+    <span class="title-text">{{ title() }}</span>
+    @if (video().hasConnections) {
+      <ui-icon class="linked" name="link" [size]="12" title="Has connections" />
+    }
+  </div>
+  <div class="sub" [class.error]="subline().tone === 'error'" [class.warn]="subline().tone === 'warn'" [title]="subline().text">
+    {{ subline().text }}
+  </div>
+</div>
+
+<div class="tags">
+  @for (tag of tags(); track tag.kind) {
+    @switch (tag.kind) {
+      @case ('transcript') {
+        <span class="tag" [class.done]="tag.done" [title]="tag.done ? 'Transcribed' : 'Not transcribed'">T</span>
+      }
+      @case ('highlights') {
+        <span class="tag hl" [title]="tag.count + (tag.count === 1 ? ' highlight' : ' highlights')">{{ tag.count }}</span>
+      }
+      @case ('running') {
+        <span class="tag run" [title]="tag.label + (tag.progress !== null ? ' · ' + (tag.progress * 100).toFixed(0) + '%' : '')">
+          {{ tag.label }}
+          <span class="mini"><i [class.indeterminate]="tag.progress === null" [style.width.%]="tag.progress === null ? 40 : tag.progress * 100"></i></span>
+        </span>
+      }
+      @case ('queued') {
+        <span class="tag" title="In the queue, waiting for Start">queued</span>
+      }
+    }
+  }
+</div>
+
+<span class="len mono">{{ length() }}</span>
+<span class="size mono">{{ last() }}</span>
