@@ -28,7 +28,6 @@ export interface TabMoveData {
   editorState: any;
   sections: any[];
   chapters: any[];
-  waveformData: any;
   transcript: any[];
   analysisData: any;
   highlightSelection: any;

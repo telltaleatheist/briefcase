@@ -2,7 +2,6 @@ import {
   AfterViewInit, ChangeDetectorRef, Component, ElementRef, EventEmitter, Input, NgZone, OnChanges, OnDestroy, Output, ViewChild, inject,
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { WaveformData } from '../../../models/video-editor.model';
 import { formatHms } from '../../../core/format';
 import {
   CutRoomState, EMPTY_CUT_ROOM, JOIN_LABEL, PlacedClip, TimelineLayout, layoutTimeline, moveClip, nextJoin,
@@ -10,7 +9,7 @@ import {
 } from '../cut-room-model';
 import { TimelineRenderer } from './timeline-renderer';
 import { SceneRibbon, TimelineScene } from './timeline-scene';
-import { WaveformCache } from '../../fcp-look/waveform-cache';
+import { VideoWaveform } from '../../fcp-look/video-waveform';
 import { RULER_H, RIBBON_H, LANE_PAD_TOP, CLIP_TRACK_H, EDGE_GRAB_PX, JOIN_W, JOIN_H, ZOOM_MAX } from './timeline-metrics';
 import { CLIP_INSET_Y, CLIP_LABEL_H } from '../../fcp-look/fcp-look';
 import { isMultiPick } from './editor-math';
@@ -64,7 +63,7 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
   @Input() state: CutRoomState = EMPTY_CUT_ROOM;
   /** The source video's length: trims stop there. */
   @Input() duration = 0;
-  @Input() waveformData: WaveformData | null = null;
+  @Input() waveform: VideoWaveform | null = null;
   /** A clip's category colour. */
   @Input() colorOf: (clipId: string, category: string) => string = () => '#6c757d';
   @Input() selectedIds: ReadonlySet<string> = new Set();
@@ -99,8 +98,10 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
   private layout: TimelineLayout = layoutTimeline(EMPTY_CUT_ROOM);
   /** The ribbon's blocks, rebuilt with the layout. */
   private ribbon: Array<Omit<SceneRibbon, 'focused'>> = [];
-  private readonly waveform = new WaveformCache();
-  private readonly renderer = new TimelineRenderer((span, w) => this.waveform.getOrBuild(span, w));
+  private readonly renderer = new TimelineRenderer(() => this.waveform);
+  /** The waveform this timeline is drawn with, and the stop for its redraws. */
+  private watched: VideoWaveform | null = null;
+  private unwatch: (() => void) | null = null;
   private renderScheduled = false;
   private resizeObserver?: ResizeObserver;
   private gesture: Gesture | null = null;
@@ -135,16 +136,25 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
   ngOnChanges(): void {
     this.layout = layoutTimeline(this.state);
     this.ribbon = this.buildRibbon();
-    this.waveform.setData(this.waveformData);
+    this.watchWaveform();
     this.fitIfReady();
     if (this.playing) this.followPlayhead();
     this.requestRender();
   }
 
   ngOnDestroy(): void {
+    this.unwatch?.();
     this.resizeObserver?.disconnect();
     this.detachWindow();
     cancelAnimationFrame(this.autoScrollRaf);
+  }
+
+  /** Redraw as the waveform arrives (and as deep zoom's detail does). */
+  private watchWaveform(): void {
+    if (this.waveform === this.watched) return;
+    this.unwatch?.();
+    this.watched = this.waveform;
+    this.unwatch = this.waveform?.onChange(() => this.requestRender()) ?? null;
   }
 
   /** Zoom to fit the first time there is something to fit. */

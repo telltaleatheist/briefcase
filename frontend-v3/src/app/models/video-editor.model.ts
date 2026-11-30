@@ -140,13 +140,6 @@ export interface VideoClip {
   trimEnd?: number; // trim from end
   track: number; // which track it's on
   volume: number;
-  waveformData?: WaveformData;
-}
-
-export interface WaveformData {
-  samples: number[]; // amplitude values 0-1
-  sampleRate: number;
-  duration: number;
 }
 
 export interface TimelineMarker {
@@ -226,7 +219,6 @@ export interface EditorTab {
   chapters: TimelineChapter[];
   customMarkers: CustomMarker[];
   muteSections: MuteSection[];
-  waveformData: WaveformData;
   transcript: TranscriptionSegment[];
   analysisData: AnalysisData | null;
 
@@ -269,11 +261,6 @@ export function createEditorTab(
     chapters: [],
     customMarkers: [],
     muteSections: [],
-    waveformData: {
-      samples: [],
-      sampleRate: 44100,
-      duration: 0
-    },
     transcript: [],
     analysisData: null,
     highlightSelection: null,

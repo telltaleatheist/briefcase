@@ -18,7 +18,6 @@ import {
   CategoryFilter,
   ZoomState,
   AnalysisData,
-  WaveformData,
   TimelineSelection,
   CustomMarker,
   MuteSection,
@@ -61,6 +60,7 @@ import { leafChapters, storyStarts } from './analysis-panel/chapter-outline';
 import { inSidePanelOrder } from './analysis-panel/side-panel-order';
 import { CutRoomComponent } from '../cut-room/cut-room.component';
 import { FCP_AUDIO_GREEN } from '../fcp-look/fcp-look';
+import { VideoWaveform } from '../fcp-look/video-waveform';
 import { CutRoomService } from '../cut-room/cut-room.service';
 import { CutRoomEdit } from '../cut-room/timeline/cut-timeline.component';
 import { CutRoomState, appendClip, clipFromSection, isKept, keptSpans, returnToBin, syncWithSections, withExportsOf } from '../cut-room/cut-room-model';
@@ -224,7 +224,6 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   private pendingSeekTime: number | null = null; // Time to seek to after video loads
   private restoreTabTimeout?: ReturnType<typeof setTimeout>; // Fallback to clear isRestoringTab if the video never reports a duration (e.g. media error)
   private lastErrorReloadAt = 0; // onVideoError reloads a video that died mid-playback at most once a minute
-  private waveformPollInterval?: ReturnType<typeof setInterval>; // Server waveform progress poller, cleared on destroy
 
   // Computed active tab - derives current state from tabs array
   activeTab = computed(() => {
@@ -952,12 +951,8 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   // Analysis data
   analysisData = signal<AnalysisData | undefined>(undefined);
 
-  // Waveform data
-  waveformData = signal<WaveformData>({
-    samples: [],
-    sampleRate: 44100,
-    duration: 0
-  });
+  /** The video's waveform (Scout's timeline and the Cut Room draw the same one). */
+  waveform = signal<VideoWaveform | null>(null);
 
   // Video metadata
   metadata = signal<VideoMetadata>({
@@ -1806,11 +1801,8 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
 
     this.clearFullscreenTimeout();
 
-    // Stop any in-flight waveform progress poller
-    if (this.waveformPollInterval) {
-      clearInterval(this.waveformPollInterval);
-      this.waveformPollInterval = undefined;
-    }
+    // Stop reading the waveform
+    this.waveform()?.dispose();
 
     // Clear the tab-restore fallback timeout
     if (this.restoreTabTimeout) {
@@ -3235,24 +3227,10 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
       }, 50);
     }
 
-    // Phase 1: Show demo waveform immediately for instant feedback
-    this.waveformData.set({
-      samples: this.generateDemoWaveform(duration),
-      sampleRate: 44100,
-      duration
-    });
-
-    // Phase 2: Generate quick low-res waveform from client-side (real audio data)
-    const url = this.videoUrl();
-    if (url) {
-      this.generateQuickClientWaveform(url, duration);
-    }
-
-    // Phase 3: Load high-quality waveform from server in background
+    // The waveform of what is loaded now (a reload after the file was replaced reads it again).
     const videoId = this.videoId();
-    if (videoId) {
-      this.loadWaveformFromServer(videoId, duration);
-    }
+    this.waveform()?.dispose();
+    this.waveform.set(videoId ? new VideoWaveform(`${this.API_BASE}/database/videos/${videoId}/waveform`) : null);
   }
 
   onVideoPlayStateChange(isPlaying: boolean) {
@@ -3327,177 +3305,6 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
     }
 
     return `${size.toFixed(2)} ${units[unitIndex]}`;
-  }
-
-  // Phase 2: Generate quick low-resolution waveform from client-side
-  // Only samples every N seconds to avoid memory issues
-  private async generateQuickClientWaveform(videoUrl: string, duration: number): Promise<void> {
-    // Capture the video this load is for; bail on completion if the tab switched
-    const startVideoId = this.videoId();
-    try {
-      // Skip client-side generation for very large files (>3 hours)
-      if (duration > 10800) { // > 3 hours
-        console.log('Skipping client-side waveform for long video, waiting for server...');
-        return;
-      }
-
-      console.log('Generating quick client-side waveform...');
-
-      // Fetch only the first 3MB of the video to generate initial waveform
-      const response = await fetch(videoUrl, {
-        headers: {
-          'Range': `bytes=0-${3 * 1024 * 1024}` // First 3MB
-        }
-      });
-
-      if (!response.ok || response.status === 416) {
-        console.log('Range requests not supported, skipping client-side waveform');
-        return;
-      }
-
-      const arrayBuffer = await response.arrayBuffer();
-      const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
-
-      try {
-        const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
-        const rawData = audioBuffer.getChannelData(0);
-
-        // Generate initial waveform - much higher resolution than before
-        // Aim for ~10 samples per second for good initial detail
-        const targetSamples = Math.min(Math.floor(duration * 10), 5000); // Up to 5000 samples
-        const blockSize = Math.floor(rawData.length / targetSamples);
-
-        const samples: number[] = [];
-        for (let i = 0; i < targetSamples; i++) {
-          const blockStart = blockSize * i;
-          let sum = 0;
-          const actualBlockSize = Math.min(blockSize, rawData.length - blockStart);
-
-          for (let j = 0; j < actualBlockSize; j++) {
-            sum += Math.abs(rawData[blockStart + j]);
-          }
-          samples.push(sum / actualBlockSize);
-        }
-
-        // Normalize
-        const max = Math.max(...samples, 0.01);
-        const normalizedSamples = samples.map(s => s / max);
-
-        console.log(`✓ Generated ${normalizedSamples.length} client-side samples from partial audio`);
-
-        // Update waveform with real (but low-res) data — only if still on this video
-        if (this.videoId() === startVideoId) {
-          this.waveformData.set({
-            samples: normalizedSamples,
-            sampleRate: 44100,
-            duration
-          });
-        }
-
-        await audioContext.close();
-      } catch (decodeError) {
-        // Expected for formats that don't support partial decoding
-        console.log('Partial decode not supported for this format, waiting for server waveform...');
-        await audioContext.close();
-      }
-    } catch (error) {
-      // Silently fail - server waveform will handle it
-      console.log('Client-side waveform skipped, using server waveform');
-    }
-  }
-
-  // Phase 3: Load high-quality waveform from server with progressive updates
-  private async loadWaveformFromServer(videoId: string, duration: number): Promise<void> {
-    try {
-      console.log(`🎵 Starting progressive waveform generation...`);
-
-      // Start generation with progressive mode - request samples based on duration
-      // Use more samples for longer videos to maintain detail when zoomed
-      // Short videos (<10 min): 3000 samples per minute (~50/sec)
-      // Long videos (10+ min): 6000 samples per minute (~100/sec)
-      const isLongVideo = duration >= 600; // 10 minutes
-      const samplesPerMinute = isLongVideo ? 6000 : 3000;
-      const targetSamples = Math.max(1000, Math.ceil((duration / 60) * samplesPerMinute));
-      console.log(`Requesting ${targetSamples} samples (${samplesPerMinute} per minute for ${duration.toFixed(1)}s ${isLongVideo ? 'long' : 'short'} video)`);
-
-      const generationPromise = firstValueFrom(
-        this.http.get<any>(`${this.API_BASE}/database/videos/${videoId}/waveform?samples=${targetSamples}&progressive=true`)
-      );
-
-      // Poll for progress updates every 1 second
-      const pollInterval = setInterval(async () => {
-        try {
-          const progressResponse = await firstValueFrom(
-            this.http.get<any>(`${this.API_BASE}/database/videos/${videoId}/waveform/progress`)
-          );
-
-          if (progressResponse.success && progressResponse.data) {
-            const { progress, status, partial } = progressResponse.data;
-            console.log(`📊 Waveform progress: ${progress}% - ${status}`);
-
-            // Update with partial waveform if available — but only if this video
-            // is still active (tab may have switched mid-load)
-            if (partial && partial.samples && partial.samples.length > 0 && this.videoId() === videoId) {
-              console.log(`✓ Updating with ${partial.samples.length} samples (${progress}%)`);
-              // Create a completely new object to trigger change detection
-              // Always use the video element duration for accurate alignment
-              this.waveformData.set({
-                samples: [...partial.samples], // Create new array
-                sampleRate: partial.sampleRate || 44100,
-                duration: duration // Use video element duration, not FFprobe duration
-              });
-            }
-
-            // Stop polling when complete
-            if (progress >= 100) {
-              clearInterval(pollInterval);
-              this.waveformPollInterval = undefined;
-            }
-          }
-        } catch (err) {
-          // Progress endpoint might not be ready yet, continue polling
-        }
-      }, 1000);
-      this.waveformPollInterval = pollInterval;
-
-      // Wait for final result
-      const response = await generationPromise;
-      clearInterval(pollInterval);
-      this.waveformPollInterval = undefined;
-
-      console.log('Server waveform response:', response);
-
-      if (response.success && response.data && response.data.samples && response.data.samples.length > 0 && this.videoId() === videoId) {
-        console.log(`✅ Final waveform: ${response.data.samples.length} samples`);
-
-        // Replace with final high-quality waveform
-        // IMPORTANT: Always use the video player's duration to ensure waveform alignment
-        // FFprobe may report a slightly different duration than the video element
-        this.waveformData.set({
-          samples: response.data.samples,
-          sampleRate: response.data.sampleRate || 44100,
-          duration: duration // Use video element duration for accurate alignment
-        });
-      } else {
-        console.warn('Server waveform not available, keeping current version');
-      }
-    } catch (error) {
-      console.warn('Server waveform loading failed, keeping current version:', error);
-    }
-  }
-
-  // Generate demo waveform data (fallback)
-  private generateDemoWaveform(duration: number): number[] {
-    const samples: number[] = [];
-    const sampleCount = Math.max(100, duration * 10);
-
-    for (let i = 0; i < sampleCount; i++) {
-      const baseAmplitude = 0.3 + Math.random() * 0.4;
-      const variation = Math.sin(i / 10) * 0.2;
-      samples.push(Math.max(0, Math.min(1, baseAmplitude + variation)));
-    }
-
-    return samples;
   }
 
   // Get category color
@@ -3776,7 +3583,6 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
         muteSections: this.muteSections(),
         transcript: this.transcript(),
         analysisData: this.analysisData() || null,
-        waveformData: this.waveformData(),
         categoryFilters: this.categoryFilters(),
         highlightSelection: this.highlightSelection(),
         hasAnalysis: this.hasAnalysis(),
@@ -3818,7 +3624,6 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
     this.muteSections.set(tab.muteSections ?? []);
     this.transcript.set(tab.transcript);
     this.analysisData.set(tab.analysisData || undefined);
-    this.waveformData.set(tab.waveformData);
     this.categoryFilters.set(tab.categoryFilters);
     this.highlightSelection.set(tab.highlightSelection);
     this.hasAnalysis.set(tab.hasAnalysis);
@@ -3985,7 +3790,6 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
       sections: tab.sections,
       chapters: tab.chapters,
       muteSections: tab.muteSections,
-      waveformData: tab.waveformData,
       transcript: tab.transcript,
       analysisData: tab.analysisData,
       highlightSelection: tab.highlightSelection,
@@ -4030,7 +3834,6 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
       sections: tabData.sections || [],
       chapters: tabData.chapters || [],
       muteSections: tabData.muteSections || [],
-      waveformData: tabData.waveformData || newTab.waveformData,
       transcript: tabData.transcript || [],
       analysisData: tabData.analysisData,
       highlightSelection: tabData.highlightSelection,
@@ -4080,7 +3883,6 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
           sections: tabData.sections || t.sections,
           chapters: tabData.chapters || t.chapters,
           muteSections: tabData.muteSections || t.muteSections,
-          waveformData: tabData.waveformData || t.waveformData,
           transcript: tabData.transcript || t.transcript,
           analysisData: tabData.analysisData ?? t.analysisData,
           highlightSelection: tabData.highlightSelection ?? t.highlightSelection,

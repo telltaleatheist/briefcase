@@ -326,7 +326,7 @@
                     [selectedSection]="editorState().selectedSection"
                     [selectedChapterId]="selectedChapterId()"
                     [selectedMuteSection]="selectedMuteSection()"
-                    [waveformData]="waveformData()"
+                    [waveform]="waveform()"
                     [waveformColor]="settings().waveformColor"
                     [selection]="highlightSelection()"
                     [keptSpans]="keptOutlineSpans()"
@@ -377,7 +377,7 @@
 
           <div class="fullscreen-waveform-container" (mousedown)="onFullscreenTimelineMouseDown($event)">
             <app-timeline-waveform
-              [waveformData]="waveformData()"
+              [waveform]="waveform()"
               [duration]="editorState().duration"
               [zoomState]="editorState().zoomState"
               [color]="settings().waveformColor">
@@ -499,7 +499,7 @@
           [duration]="editorState().duration"
           [highlights]="cutRoomHighlights()"
           [colorOf]="cutRoomColorOf"
-          [waveformData]="waveformData()"
+          [waveform]="waveform()"
           [volume]="editorState().volume"
           [muteSections]="muteSections()"
           (edit)="onCutRoomEdit($event)"

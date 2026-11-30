@@ -4,7 +4,8 @@ import {
 import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
-import { MuteSection, TimelineSection, WaveformData } from '../../models/video-editor.model';
+import { MuteSection, TimelineSection } from '../../models/video-editor.model';
+import { VideoWaveform } from '../fcp-look/video-waveform';
 import { formatHms } from '../../core/format';
 import { getApiBase } from '../../core/runtime-url';
 import { NotificationService } from '../../services/notification.service';
@@ -70,7 +71,7 @@ export class CutRoomComponent implements OnChanges, OnDestroy {
   /** The highlights, as Scout's side panel lists them (its order and filters). */
   @Input() highlights: TimelineSection[] = [];
   @Input() colorOf: (clipId: string, category: string) => string = () => '#6c757d';
-  @Input() waveformData: WaveformData | null = null;
+  @Input() waveform: VideoWaveform | null = null;
   /** Scout's volume (1 = 100%, up to 10). */
   @Input() volume = 1;
   @Input() muteSections: MuteSection[] = [];

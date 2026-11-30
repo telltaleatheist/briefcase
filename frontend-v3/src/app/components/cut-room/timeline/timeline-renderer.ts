@@ -13,7 +13,7 @@
 //
 // All canvas drawing for the timeline. No Angular, no DOM refs beyond the canvas it is handed,
 // no component state — everything it draws comes from the TimelineScene it is given, and the
-// only outside call it makes is the peaks lookup it was constructed with.
+// only outside call it makes is for the waveform it was constructed with.
 
 import { JoinKind } from '../cut-room-model';
 import { chooseTickStep, formatRulerLabel } from './editor-format';
@@ -23,13 +23,13 @@ import {
   CLIP_INSET_Y, CLIP_RADIUS, CLIP_LABEL_H, MIN_WAVEFORM_PX, FCP_BG, FCP_LANE_BG, FCP_BAND_BG, FCP_LABEL, FCP_LABEL_FONT, FCP_ORANGE as ORANGE,
   clipWave,
 } from '../../fcp-look/fcp-look';
-import { drawWaveEnvelope, ellipsize, fillClipBody, roundRectPath, strokeClipBorder } from '../../fcp-look/fcp-canvas';
-import { Peaks, PeaksSpan } from '../../fcp-look/waveform-cache';
+import { drawWaveEnvelope, drawWaveMessage, ellipsize, fillClipBody, roundRectPath, strokeClipBorder } from '../../fcp-look/fcp-canvas';
+import { VideoWaveform } from '../../fcp-look/video-waveform';
 
 export class TimelineRenderer {
   constructor(
-    /** Peaks for a clip's source span at its on-screen width, or null while there is no waveform. */
-    private peaks: (span: PeaksSpan, onScreenW: number) => Peaks | null,
+    /** The source video's waveform, or null before there is one. */
+    private wave: () => VideoWaveform | null,
   ) {}
 
   private timeToX(scene: TimelineScene, t: number): number {
@@ -82,11 +82,13 @@ export class TimelineRenderer {
       let x0 = this.timeToX(scene, clip.start);
       let x1 = this.timeToX(scene, clip.end);
       if (x1 < 0 || x0 > W) return; // off-screen
+      // Its sound is drawn where its time is, before the gap is taken off the body's sides.
+      const wx0 = x0, wx1 = x1;
       // A gap between pieces; a merged group's clips touch.
       if (clip.startsPiece && i > 0) x0 += FILE_GAP_PX / 2;
       if (next?.startsPiece) x1 -= FILE_GAP_PX / 2;
       if (x1 - x0 < 1) x1 = x0 + 1;
-      this.drawClip(ctx, scene, clip, x0, x1, W);
+      this.drawClip(ctx, scene, clip, x0, x1, wx0, wx1, W);
     });
     scene.clips.forEach((clip, i) => {
       if (clip.joinBefore && i > 0) this.drawJoin(ctx, scene, clip.joinBefore, scene.clips[i - 1].color, clip.color, this.timeToX(scene, clip.start), W);
@@ -111,7 +113,7 @@ export class TimelineRenderer {
    * over footage outside its analysis box; and a 1px border (2px orange when selected).
    */
   private drawClip(ctx: CanvasRenderingContext2D, scene: TimelineScene, clip: SceneClip,
-                   x0: number, x1: number, W: number): void {
+                   x0: number, x1: number, wx0: number, wx1: number, W: number): void {
     const top = scene.laneTop + CLIP_INSET_Y;
     const h = scene.laneHeight - 2 * CLIP_INSET_Y;
     const w = x1 - x0;
@@ -131,7 +133,7 @@ export class TimelineRenderer {
     if (addedOut > 0) this.drawHatch(ctx, Math.max(x0, x1 - addedOut * pps), top, Math.min(w, addedOut * pps), h);
 
     // Waveform inside the clip, under the label band, clipped to its rounded rect.
-    this.drawWaveInside(ctx, clip, x0, x1, top + CLIP_LABEL_H, h - CLIP_LABEL_H, W, clipWave(clip.color));
+    this.drawWaveInside(ctx, clip, x0, x1, wx0, wx1, top + CLIP_LABEL_H, h - CLIP_LABEL_H, W, clipWave(clip.color));
     ctx.restore();
 
     ctx.save();
@@ -190,15 +192,21 @@ export class TimelineRenderer {
 
   /**
    * Draw a clip's waveform inside it as a min/max envelope band, of exactly the source it plays
-   * (so trimming it longer shows more of the wave). Until the video's waveform has loaded a flat
-   * placeholder line is drawn.
+   * (so trimming it longer shows more of the wave), from wx0 to wx1: where its in and out are on
+   * the timeline, so the wave lines up with the ruler and the playhead (the body, x0 to x1, is
+   * inset from that by the gap between files, and clips the wave). Until the video's waveform
+   * has loaded a flat placeholder line is drawn; when it can't be read, why.
    */
-  private drawWaveInside(ctx: CanvasRenderingContext2D, clip: SceneClip,
-                         x0: number, x1: number, top: number, h: number, W: number, color: string): void {
+  private drawWaveInside(ctx: CanvasRenderingContext2D, clip: SceneClip, x0: number, x1: number,
+                         wx0: number, wx1: number, top: number, h: number, W: number, color: string): void {
     // Too narrow for a visible waveform: plain fill only.
     if (x1 - x0 < MIN_WAVEFORM_PX) return;
-    const peaks = this.peaks({ in: clip.in, out: clip.out }, x1 - x0);
-    drawWaveEnvelope(ctx, peaks, x0, x1, top, h, W, color, clip.lifted ? 0.3 : 0.9);
+    const wave = this.wave();
+    if (wave?.state.kind === 'failed') {
+      drawWaveMessage(ctx, `No waveform: ${wave.state.message}`, x0, x1, top, h, W, FCP_LABEL);
+      return;
+    }
+    drawWaveEnvelope(ctx, wave, { in: clip.in, out: clip.out }, wx0, wx1, top, h, W, color, clip.lifted ? 0.3 : 0.9);
   }
 
   /**

@@ -18,7 +18,8 @@ import { FfmpegService } from '../ffmpeg/ffmpeg.service';
 import { MediaEventService } from '../media/media-event.service';
 import { IgnoreService } from './ignore.service';
 import { ThumbnailService } from './thumbnail.service';
-import { WaveformService } from './waveform.service';
+import { WaveformService, WaveformUnavailableError } from './waveform.service';
+import { windowRequestError } from './waveform-peaks';
 import { FilenameDateUtil } from '../common/utils/filename-date.util';
 import { sectionScoringFields } from './analysis-section-copy';
 import { cutRoomStateError } from './cut-room';
@@ -1443,86 +1444,82 @@ export class DatabaseController {
     }
   }
 
+  /** The video's file on disk for a waveform, or the reason there is none (an HTTP error). */
+  private waveformFile(videoId: string): string {
+    const video = this.databaseService.getVideoById(videoId);
+    if (!video) throw new HttpException('Video not found', HttpStatus.NOT_FOUND);
+    const videoPath = video.current_path;
+    if (!videoPath || !fs.existsSync(videoPath)) {
+      throw new HttpException('The video file is not on disk.', HttpStatus.NOT_FOUND);
+    }
+    return videoPath;
+  }
+
+  /** A waveform error as JSON the timeline can show: what went wrong, in words. */
+  private sendWaveformError(res: Response, error: unknown): void {
+    const status = error instanceof WaveformUnavailableError ? error.status
+      : error instanceof HttpException ? error.getStatus()
+      : HttpStatus.INTERNAL_SERVER_ERROR;
+    const message = error instanceof Error ? error.message : String(error);
+    if (status >= 500) this.logger.error(`Waveform failed: ${message}`);
+    res.status(status).json({ success: false, error: message });
+  }
+
   /**
    * GET /api/database/videos/:id/waveform
-   * Generate and return waveform data for a video using server-side processing
-   * This is much more efficient than loading the entire video in the browser
-   *
-   * Query params:
-   * - samples: number of samples to generate (default 1000)
-   * - progressive: if true, uses progressive generation with updates every few seconds
+   * The whole video's waveform (waveform-peaks.ts): a header and min/max Int16 pairs, 100 buckets
+   * a second on an exact sample grid. From the disk cache when it has been read before; otherwise
+   * streamed as it is decoded, so the timeline fills in from the start while the rest is read.
    */
   @Get('videos/:id/waveform')
-  async getVideoWaveform(
-    @Param('id') videoId: string,
-    @Query('samples') samples?: string,
-    @Query('progressive') progressive?: string
-  ) {
+  async getVideoWaveform(@Param('id') videoId: string, @Res() res: Response) {
     try {
-      const video = this.databaseService.getVideoById(videoId);
-
-      if (!video) {
-        throw new HttpException('Video not found', HttpStatus.NOT_FOUND);
+      const source = await this.waveformService.describe(this.waveformFile(videoId));
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Cache-Control', 'no-store');
+      const cached = this.waveformService.cachedOverview(source);
+      if (cached) {
+        createReadStream(cached).on('error', err => res.destroy(err)).pipe(res);
+        return;
       }
-
-      const videoPath = video.current_path;
-
-      if (!videoPath || !fs.existsSync(videoPath)) {
-        throw new HttpException('Video file not found on disk', HttpStatus.NOT_FOUND);
-      }
-
-      const parsedSamples = samples ? parseInt(samples, 10) : 1000;
-      const samplesCount = Number.isFinite(parsedSamples) && parsedSamples > 0
-        ? Math.min(parsedSamples, 100000)
-        : 1000;
-      const useProgressive = progressive === 'true';
-
-      this.logger.log(`Generating waveform for video ${videoId}: ${video.filename} with ${samplesCount} samples (progressive: ${useProgressive})`);
-
-      // Use the new WaveformService for efficient server-side generation with caching
-      const waveformData = await this.waveformService.generateWaveform(
-        videoPath,
-        videoId,
-        { samples: samplesCount, useCache: true, progressive: useProgressive }
-      );
-
-      this.logger.log(`Waveform generated successfully: ${waveformData.samples.length} samples, duration: ${waveformData.duration}s`);
-
-      return {
-        success: true,
-        data: waveformData
-      };
+      const stop = this.waveformService.readOverview(source, {
+        data: bytes => { res.write(bytes); },
+        end: () => res.end(),
+        // Mid-stream there is no status left to set: cut the response, so the reader sees it fail.
+        fail: err => res.destroy(err),
+      });
+      res.on('close', stop);
     } catch (error) {
-      if (error instanceof HttpException) {
-        throw error;
-      }
-      this.logger.error(`Failed to generate waveform: ${(error as Error).message}`);
-      throw new HttpException(
-        `Failed to generate waveform: ${(error as Error).message}`,
-        HttpStatus.INTERNAL_SERVER_ERROR
-      );
+      this.sendWaveformError(res, error);
     }
   }
 
   /**
-   * GET /api/database/videos/:id/waveform/progress
-   * Get the current progress of waveform generation
+   * GET /api/database/videos/:id/waveform/window?start=&samplesPerBucket=&buckets=
+   * A stretch of the waveform for deep zoom, decoded on demand from just that stretch: `buckets`
+   * buckets of `samplesPerBucket` samples (down to one) from sample `start` on the overview's
+   * grid. Same binary form as the overview.
    */
-  @Get('videos/:id/waveform/progress')
-  async getWaveformProgress(@Param('id') videoId: string) {
-    const progress = this.waveformService.getProgress(videoId);
-
-    if (!progress) {
-      return {
-        success: false,
-        message: 'No waveform generation in progress'
-      };
+  @Get('videos/:id/waveform/window')
+  async getVideoWaveformWindow(
+    @Param('id') videoId: string,
+    @Query('start') start: string,
+    @Query('samplesPerBucket') samplesPerBucket: string,
+    @Query('buckets') buckets: string,
+    @Res() res: Response,
+  ) {
+    try {
+      const first = Number(start), spb = Number(samplesPerBucket), n = Number(buckets);
+      const invalid = windowRequestError(first, spb, n);
+      if (invalid) throw new HttpException(invalid, HttpStatus.BAD_REQUEST);
+      const source = await this.waveformService.describe(this.waveformFile(videoId));
+      const bytes = await this.waveformService.window(source, first, spb, n);
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Cache-Control', 'no-store');
+      res.end(bytes);
+    } catch (error) {
+      this.sendWaveformError(res, error);
     }
-
-    return {
-      success: true,
-      data: progress
-    };
   }
 
   /**
