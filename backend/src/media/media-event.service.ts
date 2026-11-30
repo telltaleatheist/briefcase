@@ -18,6 +18,7 @@ export const TASK_LABELS: Record<string, string> = {
   'transcribe': 'Transcribing...',
   'analyze': 'Analyzing...',
   'export-clip': 'Exporting clip...',
+  'export-story': 'Exporting story...',
 };
 
 /**

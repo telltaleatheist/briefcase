@@ -23,6 +23,14 @@ import {
   cleanupTempFiles,
   isFileAccessible,
 } from '../common/utils/temp-file.util';
+import {
+  buildStoryArgs,
+  storyDuration,
+  storyProblem,
+  type StoryJoin,
+  type StoryMute,
+  type StoryPiece,
+} from './story-filtergraph';
 
 /**
  * Default integrated-loudness target, in LUFS. -14 is the level streaming
@@ -1227,5 +1235,72 @@ export class FfmpegService {
       this.logger.error(`Waveform extraction error: ${error}`);
       throw error instanceof Error ? error : new Error(String(error));
     }
+  }
+
+  /**
+   * Render a Cut Room story: its pieces of one source video joined into one
+   * file with the joins chosen between them (story-filtergraph.ts builds the
+   * ffmpeg run). The source is probed first, for whether it has sound and for
+   * its frame rate, which every piece is set to so a crossfade can meet them.
+   *
+   * Here rather than in ClipExtractorService because a story is a full
+   * re-encode that can take minutes: a job cancelled from the queue
+   * (job.cancel-requested) aborts its ffmpeg here, as for the other encodes.
+   *
+   * Reports 0-100 through onProgress. Resolves with the file's length (the
+   * one the Cut Room shows) and size; throws with ffmpeg's reason when the
+   * render fails or is cancelled.
+   */
+  async renderStory(request: {
+    sourcePath: string;
+    outputPath: string;
+    pieces: StoryPiece[];
+    joins: StoryJoin[];
+    muteSections?: StoryMute[];
+    crf: number;
+    jobId?: string;
+    onProgress?: (percent: number) => void;
+  }): Promise<{ duration: number; fileSize: number }> {
+    this.ensureFfmpegReady();
+    const problem = storyProblem(request.pieces, request.joins);
+    if (problem) throw new Error(problem);
+
+    const probe = await this.ffprobe.probe(request.sourcePath);
+    const video = probe.streams.find((s) => s.codec_type === 'video');
+    if (!video) throw new Error(`No picture in ${request.sourcePath}`);
+    const hasAudio = probe.streams.some((s) => s.codec_type === 'audio');
+    const fps = video.r_frame_rate && /^\d+(\/[1-9]\d*)?$/.test(video.r_frame_rate) && !video.r_frame_rate.startsWith('0')
+      ? video.r_frame_rate
+      : undefined;
+
+    const args = buildStoryArgs({
+      sourcePath: request.sourcePath,
+      outputPath: request.outputPath,
+      pieces: request.pieces,
+      joins: request.joins,
+      muteSections: request.muteSections,
+      hasAudio,
+      fps,
+      crf: request.crf,
+    });
+    const duration = storyDuration(request.pieces, request.joins);
+    const processId = `story-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+    const progressHandler = (progress: FfmpegProgress) => {
+      if (progress.processId === processId) request.onProgress?.(progress.percent);
+    };
+    this.ffmpeg.on('progress', progressHandler);
+    if (request.jobId) this.activeJobProcesses.set(request.jobId, processId);
+    try {
+      const result = await this.ffmpeg.run(args, { duration, processId });
+      if (!result.success) throw new Error(result.error || `FFmpeg exited with code ${result.exitCode}`);
+    } finally {
+      this.ffmpeg.off('progress', progressHandler);
+      if (request.jobId && this.activeJobProcesses.get(request.jobId) === processId) {
+        this.activeJobProcesses.delete(request.jobId);
+      }
+    }
+    request.onProgress?.(100);
+    return { duration, fileSize: fs.statSync(request.outputPath).size };
   }
 }

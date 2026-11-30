@@ -8,11 +8,14 @@ import { LibraryManagerService } from '../database/library-manager.service';
 import { DatabaseService } from '../database/database.service';
 import { FileScannerService } from '../database/file-scanner.service';
 import { ClipExtractorService } from '../library/clip-extractor.service';
+import { FfmpegService } from '../ffmpeg/ffmpeg.service';
+import { storyProblem } from '../ffmpeg/story-filtergraph';
 import { LibraryService } from '../library/library.service';
 import {
   QueueJob,
   QueueStatus,
   Task,
+  ExportStoryTask,
   TaskResult,
 } from '../common/interfaces/task.interface';
 import { v4 as uuidv4 } from 'uuid';
@@ -148,6 +151,7 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
     private readonly databaseService: DatabaseService,
     private readonly eventEmitter: EventEmitter2,
     private readonly clipExtractor: ClipExtractorService,
+    private readonly ffmpegService: FfmpegService,
     private readonly fileScannerService: FileScannerService,
     private readonly libraryService: LibraryService,
     /** P4: where every AI task runs. Nothing on the main pool's path reads it. */
@@ -1839,6 +1843,10 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
         result = await this.executeExportClip(job, task, taskId);
         break;
 
+      case 'export-story':
+        result = await this.executeExportStory(job, task, taskId);
+        break;
+
       default:
         return { success: false, error: `Unknown task type: ${(task as any).type}` };
     }
@@ -2061,39 +2069,7 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
     // Regular export mode
     this.logger.log(`[EXPORT-CLIP] Using regular export mode`);
     try {
-      // Find parent video for linking
-      let parentVideoId: string | undefined;
-      try {
-        // Known by id (the editor's exports): no need to match it by path.
-        const source = sourceVideo ?? (() => {
-          const allVideos = this.databaseService.getAllVideos({ includeChildren: true });
-          const clipsRoot = this.libraryService.getLibraryPaths().clipsDir;
-          const normalizedVideoPath = path.normalize(opts.videoPath);
-          return allVideos.find((v: any) => {
-            if (!v.current_path) return false;
-            const dbAbsolutePath = this.databaseService.toAbsolutePath(String(v.current_path), clipsRoot);
-            return path.normalize(dbAbsolutePath) === normalizedVideoPath;
-          });
-        })();
-
-        if (source && source.id) {
-          if (source.parent_id) {
-            // Source is already a child clip — don't create nested children
-            this.logger.log(`[EXPORT-CLIP] Source video is a child clip — skipping parent linking`);
-          } else {
-            parentVideoId = String(source.id);
-            this.logger.log(`[EXPORT-CLIP] Source video found — will link as child of: ${parentVideoId}`);
-          }
-        } else {
-          this.logger.log(`[EXPORT-CLIP] No source video found in library for path`);
-        }
-      } catch (err) {
-        // Non-fatal, but surfaced: the clip will export without its
-        // connection edge to the source video.
-        const warning = `Clip exported without a link to its source video — the source lookup failed (${(err as Error).message}). You can connect them manually from the inspector.`;
-        this.logger.warn(`[EXPORT-CLIP] ${warning}`);
-        exportWarnings.push(warning);
-      }
+      const parentVideoId = this.exportParentId(sourceVideo, opts.videoPath, 'EXPORT-CLIP', exportWarnings);
 
       // Generate clip filename
       const originalFilename = path.basename(opts.videoPath);
@@ -2111,21 +2087,8 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
       );
       this.logger.log(`[EXPORT-CLIP] Generated filename: ${clipFilename}`);
 
-      // Determine output directory
-      let outputDir: string;
-      if (opts.customDirectory) {
-        outputDir = opts.customDirectory.replace(/[\\/]+$/, '');
-        this.logger.log(`[EXPORT-CLIP] Using custom output directory: ${outputDir}`);
-      } else {
-        const activeLibrary = this.libraryManager.getActiveLibrary();
-        if (!activeLibrary) {
-          this.logger.error(`[EXPORT-CLIP] FAILED: No active library`);
-          return { success: false, error: 'No active library' };
-        }
-        const weekFolder = this.getNearestSunday(new Date());
-        outputDir = path.join(activeLibrary.clipsFolderPath, weekFolder);
-        this.logger.log(`[EXPORT-CLIP] Using weekly folder: ${outputDir}`);
-      }
+      const outputDir = this.exportDirectory(opts.customDirectory, 'EXPORT-CLIP');
+      if (!outputDir) return { success: false, error: 'No active library' };
 
       // Ensure output directory exists
       if (!fs.existsSync(outputDir)) {
@@ -2176,36 +2139,8 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
       this.logger.log(`[EXPORT-CLIP] Extraction complete: ${finalOutputPath}`);
       this.logger.log(`[EXPORT-CLIP] Duration: ${extractionResult.duration}s, Size: ${fileSizeMB} MB`);
 
-      // Auto-import the clip into the library. Import failure fails the task:
-      // reporting "Export complete" for a clip that never appears in the app
-      // is a lie (fallback audit #4). The extracted file stays on disk either
-      // way — the error names its path so nothing is lost.
-      try {
-        this.logger.log(`[EXPORT-CLIP] Auto-importing clip to library...`);
-        const importResult = await this.fileScannerService.importVideos(
-          [finalOutputPath],
-          undefined,
-          parentVideoId,
-        );
-
-        if (importResult.imported.length > 0) {
-          const videoId = importResult.imported[0];
-          this.databaseService.updateLastProcessedDate(videoId);
-          this.logger.log(`[EXPORT-CLIP] Imported to library as video ID: ${videoId}${parentVideoId ? ` (child of ${parentVideoId})` : ''}`);
-        } else if (importResult.skipped.length > 0) {
-          // Already in the library (e.g. re-export of an identical clip) — not a failure.
-          this.logger.log(`[EXPORT-CLIP] Clip already present in library (skipped by import)`);
-        } else {
-          const importErrors = importResult.errors.join('; ');
-          throw new Error(importErrors || 'import returned no video ID');
-        }
-      } catch (importError) {
-        const message =
-          `Clip was extracted to ${finalOutputPath} but could not be imported into the library: ` +
-          `${(importError as Error).message}. The file is intact on disk — fix the issue and import it manually.`;
-        this.logger.error(`[EXPORT-CLIP] ${message}`);
-        return { success: false, error: message };
-      }
+      const importError = await this.importExport(finalOutputPath, parentVideoId, 'EXPORT-CLIP');
+      if (importError) return { success: false, error: importError };
 
       this.eventService.emitTaskProgress(taskId, 'export-clip', 100, 'Export complete');
       this.updateTaskProgress(job.id, 100, 'Export complete');
@@ -2222,6 +2157,176 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
       };
     } catch (error) {
       this.logger.error(`[EXPORT-CLIP] Unexpected error: ${(error as Error).message}`);
+      return { success: false, error: (error as Error).message };
+    }
+  }
+
+  /**
+   * The video an export is cut from, to link the new clip under as its child:
+   * its id, or undefined when it is not in the library or is itself a clip
+   * (no nested children). Found by id when the export names it (the editor's
+   * exports), else by path. A failed lookup is not fatal, but is surfaced
+   * as a warning on the job: the clip exports without its connection.
+   */
+  private exportParentId(sourceVideo: any, videoPath: string, tag: string, exportWarnings: string[]): string | undefined {
+    let parentVideoId: string | undefined;
+    try {
+      // Known by id (the editor's exports): no need to match it by path.
+      const source = sourceVideo ?? (() => {
+        const allVideos = this.databaseService.getAllVideos({ includeChildren: true });
+        const clipsRoot = this.libraryService.getLibraryPaths().clipsDir;
+        const normalizedVideoPath = path.normalize(videoPath);
+        return allVideos.find((v: any) => {
+          if (!v.current_path) return false;
+          const dbAbsolutePath = this.databaseService.toAbsolutePath(String(v.current_path), clipsRoot);
+          return path.normalize(dbAbsolutePath) === normalizedVideoPath;
+        });
+      })();
+
+      if (source && source.id) {
+        if (source.parent_id) {
+          // Source is already a child clip — don't create nested children
+          this.logger.log(`[${tag}] Source video is a child clip — skipping parent linking`);
+        } else {
+          parentVideoId = String(source.id);
+          this.logger.log(`[${tag}] Source video found — will link as child of: ${parentVideoId}`);
+        }
+      } else {
+        this.logger.log(`[${tag}] No source video found in library for path`);
+      }
+    } catch (err) {
+      // Non-fatal, but surfaced: the clip will export without its
+      // connection edge to the source video.
+      const warning = `Clip exported without a link to its source video — the source lookup failed (${(err as Error).message}). You can connect them manually from the inspector.`;
+      this.logger.warn(`[${tag}] ${warning}`);
+      exportWarnings.push(warning);
+    }
+    return parentVideoId;
+  }
+
+  /**
+   * Where an export is written: the folder chosen for it, else this week's
+   * folder in the open library's clips folder. Null when no library is open.
+   */
+  private exportDirectory(customDirectory: string | undefined, tag: string): string | null {
+    if (customDirectory) {
+      const outputDir = customDirectory.replace(/[\\/]+$/, '');
+      this.logger.log(`[${tag}] Using custom output directory: ${outputDir}`);
+      return outputDir;
+    }
+    const activeLibrary = this.libraryManager.getActiveLibrary();
+    if (!activeLibrary) {
+      this.logger.error(`[${tag}] FAILED: No active library`);
+      return null;
+    }
+    const outputDir = path.join(activeLibrary.clipsFolderPath, this.getNearestSunday(new Date()));
+    this.logger.log(`[${tag}] Using weekly folder: ${outputDir}`);
+    return outputDir;
+  }
+
+  /**
+   * Import an exported file into the library (as the child of parentVideoId).
+   * Returns why it could not be, or null. Import failure fails the task:
+   * reporting "Export complete" for a clip that never appears in the app is a
+   * lie (fallback audit #4). The file stays on disk either way, and the error
+   * names its path so nothing is lost.
+   */
+  private async importExport(filePath: string, parentVideoId: string | undefined, tag: string): Promise<string | null> {
+    try {
+      this.logger.log(`[${tag}] Auto-importing to library...`);
+      const importResult = await this.fileScannerService.importVideos([filePath], undefined, parentVideoId);
+      if (importResult.imported.length > 0) {
+        const videoId = importResult.imported[0];
+        this.databaseService.updateLastProcessedDate(videoId);
+        this.logger.log(`[${tag}] Imported to library as video ID: ${videoId}${parentVideoId ? ` (child of ${parentVideoId})` : ''}`);
+      } else if (importResult.skipped.length > 0) {
+        // Already in the library (e.g. re-export of an identical clip) — not a failure.
+        this.logger.log(`[${tag}] Already present in library (skipped by import)`);
+      } else {
+        throw new Error(importResult.errors.join('; ') || 'import returned no video ID');
+      }
+      return null;
+    } catch (importError) {
+      const message =
+        `Exported to ${filePath} but could not be imported into the library: ` +
+        `${(importError as Error).message}. The file is intact on disk — fix the issue and import it manually.`;
+      this.logger.error(`[${tag}] ${message}`);
+      return message;
+    }
+  }
+
+  /**
+   * export-story: a Cut Room story as one file, its pieces joined with the
+   * joins chosen between them (FfmpegService.renderStory), imported into the
+   * library as a clip of its video. Named, placed and imported as export-clip
+   * does a clip, with the story's name as the title.
+   */
+  private async executeExportStory(job: QueueJob, task: Task, taskId: string): Promise<TaskResult> {
+    const opts = task.options as ExportStoryTask['options'];
+    const exportWarnings: string[] = [];
+    if (!opts.videoId && job.videoId) opts.videoId = job.videoId;
+    if (!opts.videoPath && job.videoPath) opts.videoPath = job.videoPath;
+
+    const problem = storyProblem(opts.pieces, opts.joins);
+    if (problem) return { success: false, error: problem };
+
+    // The library is the truth for where a video lives (see executeExportClip).
+    const sourceVideo = opts.videoId ? this.databaseService.getVideoById(opts.videoId) : null;
+    if (sourceVideo?.current_path) opts.videoPath = path.normalize(String(sourceVideo.current_path));
+    if (!opts.videoPath) return { success: false, error: 'No videoPath provided for export-story task' };
+    if (!fs.existsSync(opts.videoPath)) return { success: false, error: `Video file not found: ${opts.videoPath}` };
+
+    this.logger.log(`[EXPORT-STORY] "${opts.name}": ${opts.pieces.length} pieces of ${opts.videoPath}, joins ${opts.joins.join(', ')}`);
+    try {
+      const parentVideoId = this.exportParentId(sourceVideo, opts.videoPath, 'EXPORT-STORY', exportWarnings);
+      const parentVideo = parentVideoId ? this.databaseService.getVideoById(parentVideoId) : null;
+      const first = opts.pieces[0];
+      const last = opts.pieces[opts.pieces.length - 1];
+      const filename = this.clipExtractor.generateClipFilename(
+        path.basename(opts.videoPath),
+        first.startTime,
+        last.endTime,
+        opts.category,
+        opts.name,
+        parentVideo?.upload_date ?? undefined,
+      );
+
+      const outputDir = this.exportDirectory(opts.customDirectory, 'EXPORT-STORY');
+      if (!outputDir) return { success: false, error: 'No active library' };
+      fs.mkdirSync(outputDir, { recursive: true });
+      const outputPath = path.join(outputDir, filename);
+
+      this.eventService.emitTaskProgress(taskId, 'export-story', 0, 'Starting export...');
+      this.updateTaskProgress(job.id, 0, 'Starting export...');
+      const crf = { high: 18, medium: 23, low: 28 }[opts.quality ?? 'medium'] ?? 23;
+      const rendered = await this.ffmpegService.renderStory({
+        sourcePath: opts.videoPath,
+        outputPath,
+        pieces: opts.pieces,
+        joins: opts.joins,
+        muteSections: opts.muteSections,
+        crf,
+        jobId: job.id,
+        onProgress: (progress) => {
+          const message = `Exporting story... ${progress}%`;
+          this.eventService.emitTaskProgress(taskId, 'export-story', progress, message);
+          this.updateTaskProgress(job.id, progress, message);
+        },
+      });
+      this.logger.log(`[EXPORT-STORY] Rendered ${outputPath}: ${rendered.duration.toFixed(3)}s, ${(rendered.fileSize / 1024 / 1024).toFixed(2)} MB`);
+
+      const importError = await this.importExport(outputPath, parentVideoId, 'EXPORT-STORY');
+      if (importError) return { success: false, error: importError };
+
+      this.eventService.emitTaskProgress(taskId, 'export-story', 100, 'Export complete');
+      this.updateTaskProgress(job.id, 100, 'Export complete');
+      return {
+        success: true,
+        data: { outputPath, duration: rendered.duration, fileSize: rendered.fileSize },
+        warnings: exportWarnings.length > 0 ? exportWarnings : undefined,
+      };
+    } catch (error) {
+      this.logger.error(`[EXPORT-STORY] Failed: ${(error as Error).message}`);
       return { success: false, error: (error as Error).message };
     }
   }

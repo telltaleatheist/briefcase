@@ -13,7 +13,8 @@ export type TaskType =
   | 'transcribe'
   | 'analyze'
   | 'analyze-webpage'
-  | 'export-clip';
+  | 'export-clip'
+  | 'export-story';
 
 export interface BaseTask {
   type: TaskType;
@@ -132,6 +133,32 @@ export interface ExportClipTask extends BaseTask {
   };
 }
 
+/**
+ * A Cut Room story as one file: its pieces of the video, in play order,
+ * joined (ffmpeg/story-filtergraph.ts). A clip outside a story exports with
+ * export-clip.
+ */
+export interface ExportStoryTask extends BaseTask {
+  type: 'export-story';
+  options: {
+    videoId: string;
+    /** Resolved from the library by videoId when the video is there (where it is now wins). */
+    videoPath?: string;
+    /** The story's name: the file's name, made safe as export-clip makes a clip's title. */
+    name: string;
+    category?: string;
+    /** Source seconds, in play order; at least two. */
+    pieces: Array<{ startTime: number; endTime: number }>;
+    /** joins[i] is between pieces[i] and pieces[i + 1]. */
+    joins: Array<'fade' | 'cut' | 'crossfade'>;
+    /** Source seconds: silenced wherever they fall in a piece. */
+    muteSections?: Array<{ startSeconds: number; endSeconds: number }>;
+    quality?: 'high' | 'medium' | 'low';
+    /** Default: this week's folder in the library's clips folder, as export-clip. */
+    customDirectory?: string;
+  };
+}
+
 export type Task =
   | GetInfoTask
   | DownloadTask
@@ -143,7 +170,8 @@ export type Task =
   | TranscribeTask
   | AnalyzeTask
   | AnalyzeWebpageTask
-  | ExportClipTask;
+  | ExportClipTask
+  | ExportStoryTask;
 
 export interface TaskResult {
   success: boolean;
