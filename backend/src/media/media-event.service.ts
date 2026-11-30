@@ -19,7 +19,7 @@ export const TASK_LABELS: Record<string, string> = {
   'align-words': 'Aligning words...',
   'analyze': 'Analyzing...',
   'export-clip': 'Exporting clip...',
-  'export-story': 'Exporting story...',
+  'export-story': 'Exporting project...',
 };
 
 /**

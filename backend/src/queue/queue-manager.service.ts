@@ -10,7 +10,7 @@ import { DatabaseService } from '../database/database.service';
 import { FileScannerService } from '../database/file-scanner.service';
 import { ClipExtractorService } from '../library/clip-extractor.service';
 import { FfmpegService } from '../ffmpeg/ffmpeg.service';
-import { storyProblem } from '../ffmpeg/story-filtergraph';
+import { storyProblem, type StoryPiece } from '../ffmpeg/story-filtergraph';
 import { LibraryService } from '../library/library.service';
 import {
   QueueJob,
@@ -2279,10 +2279,12 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
   }
 
   /**
-   * export-story: a Cut Room story as one file, its pieces joined with the
-   * joins chosen between them (FfmpegService.renderStory), imported into the
-   * library as a clip of its video. Named, placed and imported as export-clip
-   * does a clip, with the story's name as the title.
+   * export-story: a Cut Room project as one file, its clips (from one or more
+   * videos of the library) joined with the joins chosen between them
+   * (FfmpegService.renderStory), imported into the library as a clip of the
+   * video whose Cut Room it is in. Named, placed and imported as export-clip
+   * does a clip, with the project's name as the title. When it is done the
+   * file is noted on the project (for Show in Finder), in the job's library.
    */
   private async executeExportStory(job: QueueJob, task: Task, taskId: string): Promise<TaskResult> {
     const opts = task.options as ExportStoryTask['options'];
@@ -2297,16 +2299,39 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
     const sourceVideo = opts.videoId ? this.databaseService.getVideoById(opts.videoId) : null;
     if (sourceVideo?.current_path) opts.videoPath = path.normalize(String(sourceVideo.current_path));
     if (!opts.videoPath) return { success: false, error: 'No videoPath provided for export-story task' };
-    if (!fs.existsSync(opts.videoPath)) return { success: false, error: `Video file not found: ${opts.videoPath}` };
 
-    this.logger.log(`[EXPORT-STORY] "${opts.name}": ${opts.pieces.length} pieces of ${opts.videoPath}, joins ${opts.joins.join(', ')}`);
+    // Each piece's video, found in the library by its id (its own, or the project's video).
+    const sourcePaths: string[] = [];
+    const sourceIndex = new Map<string, number>();
+    const pieces: StoryPiece[] = [];
+    for (const [i, piece] of opts.pieces.entries()) {
+      const pieceVideoId = piece.videoId || opts.videoId;
+      let piecePath: string | undefined;
+      if (!pieceVideoId || pieceVideoId === opts.videoId) piecePath = opts.videoPath;
+      else {
+        const video = this.databaseService.getVideoById(pieceVideoId);
+        if (!video?.current_path) {
+          return { success: false, error: `Clip ${i + 1} is from a video that is no longer in the library (${pieceVideoId})` };
+        }
+        piecePath = path.normalize(String(video.current_path));
+      }
+      if (!fs.existsSync(piecePath)) return { success: false, error: `Video file not found: ${piecePath}` };
+      if (!sourceIndex.has(piecePath)) {
+        sourceIndex.set(piecePath, sourcePaths.length);
+        sourcePaths.push(piecePath);
+      }
+      pieces.push({ startTime: piece.startTime, endTime: piece.endTime, source: sourceIndex.get(piecePath), muteSections: piece.muteSections });
+    }
+
+    this.logger.log(`[EXPORT-STORY] "${opts.name}": ${pieces.length} pieces of ${sourcePaths.length} video(s), joins ${opts.joins.join(', ') || 'none'}`);
     try {
       const parentVideoId = this.exportParentId(sourceVideo, opts.videoPath, 'EXPORT-STORY', exportWarnings);
       const parentVideo = parentVideoId ? this.databaseService.getVideoById(parentVideoId) : null;
       const first = opts.pieces[0];
       const last = opts.pieces[opts.pieces.length - 1];
+      // Always an .mp4: the file is H.264 and AAC with +faststart, whatever the sources are in.
       const filename = this.clipExtractor.generateClipFilename(
-        path.basename(opts.videoPath),
+        `${path.parse(opts.videoPath).name}.mp4`,
         first.startTime,
         last.endTime,
         opts.category,
@@ -2323,15 +2348,14 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
       this.updateTaskProgress(job.id, 0, 'Starting export...');
       const crf = { high: 18, medium: 23, low: 28 }[opts.quality ?? 'medium'] ?? 23;
       const rendered = await this.ffmpegService.renderStory({
-        sourcePath: opts.videoPath,
+        sourcePaths,
         outputPath,
-        pieces: opts.pieces,
+        pieces,
         joins: opts.joins,
-        muteSections: opts.muteSections,
         crf,
         jobId: job.id,
         onProgress: (progress) => {
-          const message = `Exporting story... ${progress}%`;
+          const message = `Exporting project... ${progress}%`;
           this.eventService.emitTaskProgress(taskId, 'export-story', progress, message);
           this.updateTaskProgress(job.id, progress, message);
         },
@@ -2340,6 +2364,8 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
 
       const importError = await this.importExport(outputPath, parentVideoId, 'EXPORT-STORY');
       if (importError) return { success: false, error: importError };
+
+      if (opts.projectId) this.noteProjectExport(job, opts.projectId, outputPath, exportWarnings);
 
       this.eventService.emitTaskProgress(taskId, 'export-story', 100, 'Export complete');
       this.updateTaskProgress(job.id, 100, 'Export complete');
@@ -2351,6 +2377,26 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
     } catch (error) {
       this.logger.error(`[EXPORT-STORY] Failed: ${(error as Error).message}`);
       return { success: false, error: (error as Error).message };
+    }
+  }
+
+  /**
+   * Note on its Cut Room project the file an export made, in the job's own
+   * library (whatever is open by now). The file is made either way: a note
+   * that can't be written is a warning on the job, not a failed export.
+   */
+  private noteProjectExport(job: QueueJob, projectId: string, outputPath: string, exportWarnings: string[]): void {
+    const libraryId = job.libraryId ?? this.libraryManager.getActiveLibrary()?.id;
+    const library = this.libraryManager.getAllLibraries().find((lib) => lib.id === libraryId);
+    try {
+      if (!library) throw new Error(`library ${libraryId ?? '(none)'} is not known`);
+      if (!this.databaseService.recordCutRoomExportAt(library.databasePath, projectId, outputPath)) {
+        throw new Error('the project is no longer in the Cut Room');
+      }
+    } catch (error) {
+      const warning = `Exported to ${outputPath}, but the Cut Room could not note it on its project (${(error as Error).message}), so Show in Finder won't find it there.`;
+      this.logger.warn(`[EXPORT-STORY] ${warning}`);
+      exportWarnings.push(warning);
     }
   }
 

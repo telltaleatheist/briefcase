@@ -1,9 +1,9 @@
 /**
- * A Cut Room STORY as one ffmpeg run: the pieces of a story (stretches of one
- * source video, in play order) joined into one file with the joins chosen
+ * A Cut Room PROJECT as one ffmpeg run: its pieces (stretches of one or more
+ * source videos, in play order) joined into one file with the joins chosen
  * between them. Pure: no Nest, no fs, no process. FfmpegService.renderStory
- * runs what this builds; the Cut Room's Files list shows storyDuration's
- * number for the file, so the two must agree.
+ * runs what this builds; the Cut Room shows storyDuration's number for the
+ * project, so the two must agree.
  *
  * Joins (JOIN_SECONDS each):
  *   fade      - fade to black: the piece before fades its picture to black and
@@ -19,6 +19,12 @@
  * Each piece is its own input, seeked on the input side (`-ss start -t length
  * -i source`), so a piece two hours into a stream is reached by a seek, not by
  * decoding the two hours before it (which a trim filter over one input would).
+ *
+ * Pieces from more than one video: every piece is made to look like the first
+ * source (its frame size, letterboxed or pillarboxed to fit, square pixels,
+ * its frame rate) and to sound alike (48 kHz stereo), since the joins need
+ * both sides the same. A piece from a video with no sound gets silence for
+ * its length, so the file still has sound where the other pieces do.
  */
 
 export type StoryJoin = 'fade' | 'cut' | 'crossfade';
@@ -28,37 +34,51 @@ export const STORY_JOINS: readonly StoryJoin[] = ['fade', 'cut', 'crossfade'];
 /** How long a fade or crossfade lasts, in seconds. */
 export const JOIN_SECONDS = 0.5;
 
-export interface StoryPiece {
-  /** Source seconds. */
-  startTime: number;
-  endTime: number;
-}
-
 export interface StoryMute {
   /** Source seconds. */
   startSeconds: number;
   endSeconds: number;
 }
 
+export interface StoryPiece {
+  /** Source seconds. */
+  startTime: number;
+  endTime: number;
+  /** Which of the render's sources it is from (default 0). */
+  source?: number;
+  /** Parts of its source to silence, wherever they fall in it (source seconds). */
+  muteSections?: StoryMute[];
+}
+
+/** A video the pieces are from, as probed. */
+export interface StorySource {
+  path: string;
+  /** False for a source with no audio stream. */
+  hasAudio: boolean;
+  /**
+   * The frame rate as ffprobe gives it ("30000/1001", "30"), when probed. The
+   * first source's is every piece's: xfade needs both sides at the same
+   * constant rate, and a recorded live stream is often variable.
+   */
+  fps?: string;
+  /** The picture's size, when probed: the first source's is the file's. */
+  width?: number;
+  height?: number;
+}
+
 export interface StoryRender {
-  sourcePath: string;
+  /** The videos the pieces are from; the first sets the file's picture. */
+  sources: StorySource[];
   outputPath: string;
   pieces: StoryPiece[];
   /** joins[i] is between pieces[i] and pieces[i + 1]. */
   joins: StoryJoin[];
-  /** Parts of the source to silence, wherever they fall in a piece. */
-  muteSections?: StoryMute[];
-  /** False for a source with no audio stream: the file is picture only. */
-  hasAudio: boolean;
-  /**
-   * The source's frame rate as ffprobe gives it ("30000/1001", "30"), when
-   * probed. Every piece is set to it: xfade needs both sides at the same
-   * constant rate, and a recorded live stream is often variable.
-   */
-  fps?: string;
   /** x264 CRF (18 / 23 / 28 for high / medium / low, as export-clip). */
   crf: number;
 }
+
+/** Sound every piece is set to when the pieces come from more than one video. */
+const MIXED_AUDIO = { rate: 48000, layout: 'stereo' };
 
 const pieceLength = (p: StoryPiece) => p.endTime - p.startTime;
 
@@ -68,11 +88,11 @@ export function storyDuration(pieces: StoryPiece[], joins: StoryJoin[]): number 
   return total - JOIN_SECONDS * joins.filter((j) => j === 'crossfade').length;
 }
 
-/** Why this story can't be rendered, or null when it can. */
+/** Why this project can't be rendered, or null when it can. */
 export function storyProblem(pieces: StoryPiece[], joins: StoryJoin[]): string | null {
-  if (!Array.isArray(pieces) || pieces.length < 2) return 'A story needs at least two pieces';
+  if (!Array.isArray(pieces) || pieces.length < 1) return 'A project needs at least one clip';
   if (!Array.isArray(joins) || joins.length !== pieces.length - 1) {
-    return `A story of ${pieces.length} pieces needs ${pieces.length - 1} joins, not ${Array.isArray(joins) ? joins.length : 'none'}`;
+    return `A project of ${pieces.length} pieces needs ${pieces.length - 1} joins, not ${Array.isArray(joins) ? joins.length : 'none'}`;
   }
   const bad = joins.find((j) => !STORY_JOINS.includes(j));
   if (bad !== undefined) return `Unknown join: ${String(bad)}`;
@@ -104,9 +124,43 @@ export function mutesInPiece(piece: StoryPiece, mutes: StoryMute[] = []): Array<
   return out.sort((x, y) => x[0] - y[0]);
 }
 
+/** The source a piece is from (its index, held to the sources there are). */
+function sourceOf(render: StoryRender, piece: StoryPiece): StorySource {
+  return render.sources[piece.source ?? 0];
+}
+
+/** More than one video: the pieces are made alike before they are joined. */
+function isMixed(render: StoryRender): boolean {
+  return new Set(render.pieces.map((p) => p.source ?? 0)).size > 1;
+}
+
+/** The file has sound when any piece's source does. */
+export function storyHasAudio(render: StoryRender): boolean {
+  return render.pieces.some((p) => sourceOf(render, p)?.hasAudio);
+}
+
+/**
+ * The inputs after the pieces' own: one silence per piece whose source has
+ * no sound, in a file that has sound. Piece index -> its silence's input.
+ */
+function silentInputs(render: StoryRender): Map<number, number> {
+  const out = new Map<number, number>();
+  if (!storyHasAudio(render)) return out;
+  render.pieces.forEach((p, i) => {
+    if (!sourceOf(render, p).hasAudio) out.set(i, render.pieces.length + out.size);
+  });
+  return out;
+}
+
 /** The -filter_complex graph, and the labels of its picture and sound outputs. */
 export function buildStoryFiltergraph(render: StoryRender): { graph: string; video: string; audio: string | null } {
-  const { pieces, joins, hasAudio, fps } = render;
+  const { pieces, joins } = render;
+  const hasAudio = storyHasAudio(render);
+  const mixed = isMixed(render);
+  const first = render.sources[0];
+  const fps = first?.fps;
+  const size = mixed && first?.width && first?.height ? { w: even(first.width), h: even(first.height) } : null;
+  const silences = silentInputs(render);
   const chains: string[] = [];
 
   pieces.forEach((piece, i) => {
@@ -118,10 +172,17 @@ export function buildStoryFiltergraph(render: StoryRender): { graph: string; vid
     // Every piece is held to exactly its length (trim / apad+atrim): the
     // seek's -t is only as exact as the source's frames, the fps filter holds
     // a variable-rate source's last frame past it, and an xfade offset or the
-    // Files list's length is only right when each piece is as long as it says.
+    // Cut Room's length is only right when each piece is as long as it says.
     // settb last, so every link the joins meet has the same timebase (fps
     // leaves 1/fps, concat and xfade refuse to mix them).
     const v = ['setpts=PTS-STARTPTS'];
+    if (size) {
+      v.push(
+        `scale=${size.w}:${size.h}:force_original_aspect_ratio=decrease`,
+        `pad=${size.w}:${size.h}:(ow-iw)/2:(oh-ih)/2`,
+        'setsar=1',
+      );
+    }
     if (fps) v.push(`fps=${fps}`);
     v.push(`trim=duration=${sec(len)}`, 'setpts=PTS-STARTPTS', 'format=yuv420p');
     if (fadeIn) v.push(`fade=t=in:st=0:d=${JOIN_SECONDS}`);
@@ -132,16 +193,23 @@ export function buildStoryFiltergraph(render: StoryRender): { graph: string; vid
     if (hasAudio) {
       // apad first: a piece whose sound runs out before its picture still
       // gives the joins a full length of (silent) sound to line up with.
-      const a = ['asetpts=PTS-STARTPTS', 'aformat=sample_fmts=fltp', 'apad', `atrim=duration=${sec(len)}`, 'asetpts=PTS-STARTPTS'];
-      const mutes = mutesInPiece(piece, render.muteSections);
+      const format = mixed
+        ? `aformat=sample_fmts=fltp:sample_rates=${MIXED_AUDIO.rate}:channel_layouts=${MIXED_AUDIO.layout}`
+        : 'aformat=sample_fmts=fltp';
+      const a = ['asetpts=PTS-STARTPTS', format, 'apad', `atrim=duration=${sec(len)}`, 'asetpts=PTS-STARTPTS'];
+      const mutes = mutesInPiece(piece, piece.muteSections);
       if (mutes.length > 0) {
         a.push(`volume=enable='${mutes.map(([x, y]) => `between(t,${sec(x)},${sec(y)})`).join('+')}':volume=0`);
       }
       if (fadeIn) a.push(`afade=t=in:st=0:d=${JOIN_SECONDS}`);
       if (fadeOut) a.push(`afade=t=out:st=${fadeOutAt}:d=${JOIN_SECONDS}`);
-      chains.push(`[${i}:a]${a.join(',')}[a${i}]`);
+      const input = silences.has(i) ? `${silences.get(i)}:a` : `${i}:a`;
+      chains.push(`[${input}]${a.join(',')}[a${i}]`);
     }
   });
+
+  // One piece: it is the file.
+  if (pieces.length === 1) return { graph: chains.join(';'), video: 'v0', audio: hasAudio ? 'a0' : null };
 
   // Join left to right: what is joined so far (accV/accA, accLength seconds
   // long) with the next piece.
@@ -169,13 +237,24 @@ export function buildStoryFiltergraph(render: StoryRender): { graph: string; vid
   return { graph: chains.join(';'), video: accV, audio: accA };
 }
 
-/** The whole ffmpeg argument list for a story (without the binary). */
+/** A frame size libx264 takes (even). */
+const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
+
+/** The whole ffmpeg argument list for a project (without the binary). */
 export function buildStoryArgs(render: StoryRender): string[] {
   const problem = storyProblem(render.pieces, render.joins);
   if (problem) throw new Error(problem);
+  if (!render.sources.length) throw new Error('A project needs the video its clips are from');
+  render.pieces.forEach((p, i) => {
+    if (!sourceOf(render, p)) throw new Error(`Piece ${i + 1} names no source video`);
+  });
   const args: string[] = ['-y'];
   for (const piece of render.pieces) {
-    args.push('-ss', sec(piece.startTime), '-t', sec(pieceLength(piece)), '-i', render.sourcePath);
+    args.push('-ss', sec(piece.startTime), '-t', sec(pieceLength(piece)), '-i', sourceOf(render, piece).path);
+  }
+  const silences = silentInputs(render);
+  for (const i of silences.keys()) {
+    args.push('-f', 'lavfi', '-t', sec(pieceLength(render.pieces[i])), '-i', `anullsrc=r=${MIXED_AUDIO.rate}:cl=${MIXED_AUDIO.layout}`);
   }
   const { graph, video, audio } = buildStoryFiltergraph(render);
   args.push('-filter_complex', graph, '-map', `[${video}]`);

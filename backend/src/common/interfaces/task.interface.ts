@@ -146,28 +146,35 @@ export interface ExportClipTask extends BaseTask {
 }
 
 /**
- * A Cut Room story as one file: its pieces of the video, in play order,
- * joined (ffmpeg/story-filtergraph.ts). A clip outside a story exports with
- * export-clip.
+ * A Cut Room project as one file: its clips, from one or more videos of the
+ * library, in play order, joined (ffmpeg/story-filtergraph.ts).
  */
 export interface ExportStoryTask extends BaseTask {
   type: 'export-story';
   options: {
+    /** The video whose Cut Room the project is in: the file is imported as its clip. */
     videoId: string;
     /** Resolved from the library by videoId when the video is there (where it is now wins). */
     videoPath?: string;
-    /** The story's name: the file's name, made safe as export-clip makes a clip's title. */
+    /** The project's name: the file's name, made safe as export-clip makes a clip's title. */
     name: string;
     category?: string;
-    /** Source seconds, in play order; at least two. */
-    pieces: Array<{ startTime: number; endTime: number }>;
+    /** In play order; at least one. Each from `videoId` (its own, default the project's video). */
+    pieces: Array<{
+      videoId?: string;
+      /** Source seconds. */
+      startTime: number;
+      endTime: number;
+      /** Its video's mute sections that touch it (source seconds): silenced. */
+      muteSections?: Array<{ startSeconds: number; endSeconds: number }>;
+    }>;
     /** joins[i] is between pieces[i] and pieces[i + 1]. */
     joins: Array<'fade' | 'cut' | 'crossfade'>;
-    /** Source seconds: silenced wherever they fall in a piece. */
-    muteSections?: Array<{ startSeconds: number; endSeconds: number }>;
     quality?: 'high' | 'medium' | 'low';
     /** Default: this week's folder in the library's clips folder, as export-clip. */
     customDirectory?: string;
+    /** The Cut Room project it is: the file it makes is noted there when it is done. */
+    projectId?: string;
   };
 }
 

@@ -29,8 +29,8 @@ import {
   storyDuration,
   storyProblem,
   type StoryJoin,
-  type StoryMute,
   type StoryPiece,
+  type StorySource,
 } from './story-filtergraph';
 
 /**
@@ -1194,12 +1194,14 @@ export class FfmpegService {
   }
 
   /**
-   * Render a Cut Room story: its pieces of one source video joined into one
-   * file with the joins chosen between them (story-filtergraph.ts builds the
-   * ffmpeg run). The source is probed first, for whether it has sound and for
-   * its frame rate, which every piece is set to so a crossfade can meet them.
+   * Render a Cut Room project: its pieces, of one or more source videos,
+   * joined into one file with the joins chosen between them
+   * (story-filtergraph.ts builds the ffmpeg run). Each source is probed
+   * first, for whether it has sound, its frame rate and its picture size: the
+   * first source's rate and size are every piece's, so a crossfade can meet
+   * them.
    *
-   * Here rather than in ClipExtractorService because a story is a full
+   * Here rather than in ClipExtractorService because a project is a full
    * re-encode that can take minutes: a job cancelled from the queue
    * (job.cancel-requested) aborts its ffmpeg here, as for the other encodes.
    *
@@ -1208,11 +1210,11 @@ export class FfmpegService {
    * render fails or is cancelled.
    */
   async renderStory(request: {
-    sourcePath: string;
+    /** The source videos' paths; a piece's `source` is an index into them. */
+    sourcePaths: string[];
     outputPath: string;
     pieces: StoryPiece[];
     joins: StoryJoin[];
-    muteSections?: StoryMute[];
     crf: number;
     jobId?: string;
     onProgress?: (percent: number) => void;
@@ -1221,22 +1223,28 @@ export class FfmpegService {
     const problem = storyProblem(request.pieces, request.joins);
     if (problem) throw new Error(problem);
 
-    const probe = await this.ffprobe.probe(request.sourcePath);
-    const video = probe.streams.find((s) => s.codec_type === 'video');
-    if (!video) throw new Error(`No picture in ${request.sourcePath}`);
-    const hasAudio = probe.streams.some((s) => s.codec_type === 'audio');
-    const fps = video.r_frame_rate && /^\d+(\/[1-9]\d*)?$/.test(video.r_frame_rate) && !video.r_frame_rate.startsWith('0')
-      ? video.r_frame_rate
-      : undefined;
+    const sources: StorySource[] = [];
+    for (const sourcePath of request.sourcePaths) {
+      const probe = await this.ffprobe.probe(sourcePath);
+      const video = probe.streams.find((s) => s.codec_type === 'video');
+      if (!video) throw new Error(`No picture in ${sourcePath}`);
+      const fps = video.r_frame_rate && /^\d+(\/[1-9]\d*)?$/.test(video.r_frame_rate) && !video.r_frame_rate.startsWith('0')
+        ? video.r_frame_rate
+        : undefined;
+      sources.push({
+        path: sourcePath,
+        hasAudio: probe.streams.some((s) => s.codec_type === 'audio'),
+        fps,
+        width: typeof video.width === 'number' ? video.width : undefined,
+        height: typeof video.height === 'number' ? video.height : undefined,
+      });
+    }
 
     const args = buildStoryArgs({
-      sourcePath: request.sourcePath,
+      sources,
       outputPath: request.outputPath,
       pieces: request.pieces,
       joins: request.joins,
-      muteSections: request.muteSections,
-      hasAudio,
-      fps,
       crf: request.crf,
     });
     const duration = storyDuration(request.pieces, request.joins);
