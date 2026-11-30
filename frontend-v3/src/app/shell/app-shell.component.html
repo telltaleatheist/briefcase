@@ -1,27 +1,27 @@
 <div
   class="shell"
   [class.chrome-hidden]="!nav.chromeVisible()"
+  [class.sidebar-collapsed]="nav.sidebarCollapsed()"
   [style.--inspector-live-width.px]="nav.inspectorWidth()">
   @if (nav.chromeVisible()) {
     <app-toolbar
       class="region-toolbar"
-      [title]="sectionTitle()"
+      [title]="onWorkspace() ? '' : sectionTitle()"
       [hasTour]="hasTour()"
       [isDarkTheme]="isDarkTheme()"
-      (toggleDrawer)="nav.toggleDrawer()"
+      [showSearch]="nav.activeSection() === 'library'"
+      (toggleSidebar)="onToggleSidebar()"
       (toggleTheme)="onToggleTheme()"
       (startTour)="onStartTour()"
       (downloadLogs)="onDownloadLogs()">
       @if (onWorkspace()) {
         <app-toolbar-actions
           [hasSelection]="selection.hasSelection()"
-          [singleSelection]="selection.count() === 1"
           [selectionCount]="selection.count()"
           (submitAdd)="onSubmitAdd($event)"
           (importFiles)="dispatchToWorkspace({ type: 'import' })"
           (openAdvanced)="dispatchToWorkspace({ type: 'openDownloadDialog' })"
           (openEditor)="dispatchToWorkspace({ type: 'openEditor' })"
-          (viewInfo)="dispatchToWorkspace({ type: 'viewInfo' })"
           (revealProcess)="onRevealProcess()" />
       }
     </app-toolbar>

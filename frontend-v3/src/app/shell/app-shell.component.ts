@@ -96,6 +96,15 @@ export class AppShellComponent {
     this.workspaceActions.revealProcessConfig();
   }
 
+  /** The titlebar's sidebar button: hide or show it (the drawer, on a phone). */
+  onToggleSidebar(): void {
+    if (window.matchMedia('(max-width: 768px)').matches) {
+      this.nav.toggleDrawer();
+    } else {
+      this.nav.toggleSidebar();
+    }
+  }
+
   onSelectSection(section: Exclude<ShellSection, 'other'>): void {
     this.nav.goTo(section);
   }

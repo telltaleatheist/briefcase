@@ -8,13 +8,23 @@
   grid-template-rows: var(--toolbar-height) 1fr;
   grid-template-columns: var(--sidebar-width) 1fr auto;
   height: 100%;
-  background: var(--bg-primary);
-  color: var(--text-primary);
+  background: var(--surface-window);
+  color: var(--ink);
+  font-size: var(--text-md);
 
   // Resizable inspector: --inspector-live-width is set inline by the shell
   // component (persisted, drag-adjustable); the effective width can be
   // re-clamped per breakpoint below without fighting the inline style.
   --inspector-effective-width: var(--inspector-live-width, var(--inspector-width));
+
+  // The titlebar's sidebar button hides the sidebar (desktop; a phone has the drawer).
+  @media (min-width: 769px) {
+    &.sidebar-collapsed:not(.chrome-hidden) {
+      grid-template-columns: 0 1fr auto;
+
+      .region-sidebar { visibility: hidden; }
+    }
+  }
 
   // Editor full-bleed: only the main region remains.
   &.chrome-hidden {
@@ -54,6 +64,7 @@
   min-height: 0;
   position: relative;
   width: var(--inspector-effective-width);
+  border-left: 1px solid var(--pane-edge);
 }
 
 .inspector-resize-handle {
@@ -69,8 +80,8 @@
     to right,
     transparent 2px,
     transparent 3px,
-    var(--border-color) 3px,
-    var(--border-color) 4px,
+    transparent 3px,
+    transparent 4px,
     transparent 4px
   );
 
@@ -79,14 +90,14 @@
     background: linear-gradient(
       to right,
       transparent 1px,
-      var(--primary-orange) 2px,
-      var(--primary-orange) 5px,
+      var(--accent) 2px,
+      var(--accent) 5px,
       transparent 6px
     );
   }
 
   &:focus-visible {
-    outline: 2px solid var(--primary-orange);
+    outline: 2px solid var(--accent);
   }
 }
 

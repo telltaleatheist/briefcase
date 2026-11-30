@@ -2,15 +2,18 @@
   display: block;
 }
 
-.toolbar {
+.titlebar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: var(--toolbar-height);
-  padding: 0 14px 0 calc(14px + var(--traffic-light-inset));
-  background: var(--bg-secondary);
-  border-bottom: 1px solid var(--border-color);
-  // macOS hiddenInset: the toolbar is the window drag region…
+  gap: 6px;
+  height: var(--titlebar-height);
+  padding: 0 10px 0 calc(10px + var(--traffic-light-inset));
+  background: var(--surface-pane-2);
+  border-bottom: 1px solid var(--pane-edge);
+  box-shadow: inset 0 -1px 0 var(--hairline);
+  color: var(--ink);
+  font-size: var(--text-md);
+  // macOS hiddenInset: the titlebar is the window drag region…
   -webkit-app-region: drag;
   -webkit-user-select: none;
 
@@ -19,6 +22,7 @@
   input,
   select,
   .actions-slot,
+  app-toolbar-search,
   app-notification-bell {
     -webkit-app-region: no-drag;
   }
@@ -26,41 +30,45 @@
 
 .title {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--text-lg);
   font-weight: 600;
-  color: var(--text-primary);
+  color: var(--ink);
   white-space: nowrap;
 }
 
 .actions-slot {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-left: 8px;
+  min-width: 0;
 }
 
-.spacer { flex: 1; }
+.grow { flex: 1; }
 
-.icon-btn {
+.sep {
+  width: 1px;
+  height: 18px;
+  background: var(--hairline-strong);
+  margin: 0 6px;
+  flex: none;
+}
+
+.tb {
+  height: var(--control-height);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
-  border: 0;
-  border-radius: 7px;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
   background: transparent;
-  color: var(--text-primary);
-  font-size: 15px;
-  cursor: pointer;
-  transition: background-color 120ms ease;
+  color: var(--ink-dim);
+  font: inherit;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: default;
 
-  &:hover { background: var(--bg-input); }
-  &:focus-visible { outline: 2px solid var(--primary-orange); outline-offset: 1px; }
-}
-
-.hamburger { display: none; }
-
-@media (max-width: 768px) {
-  .hamburger { display: inline-flex; }
+  &.icon { width: 30px; padding: 0; }
+  &:hover { background: var(--surface-hover); color: var(--ink); }
+  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 }

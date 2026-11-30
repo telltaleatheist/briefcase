@@ -23,8 +23,9 @@
   flex-direction: column;
   overflow: hidden;
   min-width: 0;
-  padding: 24px;
-  gap: 16px;
+  // Flat panes edge to edge: the browser fills the content column.
+  padding: 0;
+  gap: 0;
 }
 
 // Manager Tab Container
@@ -88,17 +89,13 @@
   flex-direction: column;
   min-height: 0;
   min-width: 0; // Allow shrinking
-  background: var(--bg-card);
-  border-radius: 12px;
+  background: var(--surface-pane-2);
   overflow: hidden;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
   position: relative;
-  transition: all 0.2s ease;
 
   &.dragging-over {
-    background: var(--bg-secondary);
-    border: 2px dashed var(--primary-orange);
-    box-shadow: 0 4px 16px rgba(255, 107, 53, 0.2);
+    outline: 2px dashed var(--accent);
+    outline-offset: -2px;
   }
 }
 
@@ -109,8 +106,7 @@
   left: 0;
   right: 0;
   bottom: 0;
-  background: rgba(0, 0, 0, 0.7);
-  backdrop-filter: blur(4px);
+  background: var(--surface-scrim);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -127,15 +123,13 @@
 }
 
 .drop-icon {
-  font-size: 64px;
-  opacity: 0.9;
+  color: var(--accent);
 }
 
 .drop-text {
-  font-size: 24px;
+  font-size: var(--text-lg);
   font-weight: 600;
-  color: var(--text-primary);
-  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+  color: var(--ink);
 }
 
 // Import in progress: doesn't block the page underneath
@@ -263,11 +257,6 @@
 }
 
 
-
-.filters-section {
-  flex-shrink: 0;
-}
-
 .library-section {
   flex: 1;
   display: flex;
@@ -374,10 +363,6 @@
 }
 
 @media (max-width: 900px) {
-  .page-content {
-    padding: 12px;
-    gap: 8px;
-  }
 }
 
 @media (max-width: 768px) {
@@ -393,10 +378,6 @@
 
 
 
-  .page-content {
-    padding: 8px;
-    gap: 8px;
-  }
 
 
   .library-section {
@@ -421,10 +402,6 @@
 }
 
 @media (max-width: 600px) {
-  .page-content {
-    padding: 6px;
-    gap: 6px;
-  }
 
   // Shrink to icon-forward buttons; keep Download readable as the primary action.
 }
@@ -436,47 +413,69 @@
 @media (max-height: 500px) {
 
 
-  .page-content {
-    padding: 8px 12px;
-    gap: 6px;
-  }
 
 
-  // Redundant with the page title; drop it so the list gets the vertical space.
-  // Scoped under .library-page to outrank the later base `.library-toolbar` rule.
-  .library-page .library-toolbar {
-    display: none;
-  }
 }
 
-// Library Toolbar (matching queue-tab styles)
-.library-toolbar {
+// The browser bar: type filter, Filters, and the order the list is in.
+.browser-bar {
+  flex: none;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 16px 24px;
-  background: var(--bg-card);
-  border-bottom: 1px solid var(--border-color);
-  flex-shrink: 0;
+  gap: 8px;
+  height: var(--bar-height);
+  padding: 0 12px;
+  background: var(--surface-pane);
+  border-bottom: 1px solid var(--hairline);
 }
 
-.toolbar-section {
-  .section-title {
-    margin: 0 0 4px 0;
-    font-size: 20px;
-    font-weight: 600;
-    color: var(--text-primary);
-  }
+.bar-btn {
+  height: var(--control-height);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--ink-dim);
+  font: inherit;
+  font-size: var(--text-md);
+  font-weight: 500;
+  cursor: default;
 
-  .section-subtitle {
-    margin: 0;
-    font-size: 14px;
-    color: var(--text-secondary);
-  }
+  &:hover { background: var(--surface-hover); color: var(--ink); }
+  &.on { background: var(--surface-raised); color: var(--ink); }
+  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+}
 
-  .search-note {
-    margin: 2px 0 0;
-    font-size: 12px;
-    color: var(--text-tertiary);
-  }
+.bar-count {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--accent-ink);
+}
+
+.grow { flex: 1; }
+
+.sort-note {
+  font-size: var(--text-sm);
+  color: var(--ink-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.search-note {
+  flex: none;
+  margin: 0;
+  padding: 4px 14px;
+  font-size: var(--text-sm);
+  color: var(--ink-faint);
+  background: var(--surface-pane);
+  border-bottom: 1px solid var(--hairline);
+}
+
+@media (max-width: 900px) {
+  .sort-note { display: none; }
 }

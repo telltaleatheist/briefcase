@@ -1,26 +1,48 @@
-<header class="toolbar">
-  <button type="button" class="icon-btn hamburger" (click)="toggleDrawer.emit()" title="Menu" aria-label="Toggle navigation">
-    ☰
+<header class="titlebar">
+  <button
+    type="button"
+    class="tb icon"
+    (click)="toggleSidebar.emit()"
+    title="Show or hide the sidebar"
+    aria-label="Toggle sidebar">
+    <ui-icon name="sidebar" />
   </button>
 
-  <h1 class="title">{{ title() }}</h1>
+  @if (title()) {
+    <span class="sep" aria-hidden="true"></span>
+    <h1 class="title">{{ title() }}</h1>
+  }
 
-  <!-- Phase 2 slot: contextual actions (+ Add, Trim, Transcribe, Analyze, Scout) -->
+  <!-- Contextual actions for the workspace (Add, Process N, Open N in Scout) -->
   <div class="actions-slot">
     <ng-content />
   </div>
 
-  <div class="spacer"></div>
+  <div class="grow"></div>
+
+  @if (showSearch()) {
+    <app-toolbar-search />
+    <span class="sep" aria-hidden="true"></span>
+  }
 
   <app-notification-bell />
 
   @if (hasTour()) {
-    <button type="button" class="icon-btn" (click)="startTour.emit()" title="Start tutorial" aria-label="Start tutorial">❓</button>
+    <button type="button" class="tb icon" (click)="startTour.emit()" title="Start the tour" aria-label="Start the tour">
+      <ui-icon name="help" />
+    </button>
   }
 
-  <button type="button" class="icon-btn" (click)="downloadLogs.emit()" title="Download logs" aria-label="Download logs">📋</button>
+  <button type="button" class="tb icon" (click)="downloadLogs.emit()" title="Save the logs" aria-label="Save the logs">
+    <ui-icon name="logs" />
+  </button>
 
-  <button type="button" class="icon-btn" (click)="toggleTheme.emit()" [title]="isDarkTheme() ? 'Switch to light mode' : 'Switch to dark mode'" aria-label="Toggle theme">
-    {{ isDarkTheme() ? '☀️' : '🌙' }}
+  <button
+    type="button"
+    class="tb icon"
+    (click)="toggleTheme.emit()"
+    [title]="isDarkTheme() ? 'Switch to light mode' : 'Switch to dark mode'"
+    aria-label="Toggle theme">
+    <ui-icon [name]="isDarkTheme() ? 'moon' : 'sun'" />
   </button>
 </header>

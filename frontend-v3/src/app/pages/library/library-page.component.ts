@@ -2,9 +2,10 @@ import { Component, OnInit, OnDestroy, signal, inject, ChangeDetectionStrategy, 
 import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { ActivatedRoute, Router } from '@angular/router';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { firstValueFrom } from 'rxjs';
-import { LibrarySearchFiltersComponent, LibraryFilters } from '../../components/library-search-filters/library-search-filters.component';
+import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
+import { combineLatest, firstValueFrom } from 'rxjs';
+import { debounceTime, distinctUntilChanged } from 'rxjs/operators';
+import { LibrarySearchFiltersComponent, LibraryFilters, LibraryPanelFilters } from '../../components/library-search-filters/library-search-filters.component';
 import { CascadeComponent, CascadeEmptyAction, CascadeEmptyState, CascadeMoments } from '../../components/cascade/cascade.component';
 import { LibrarySearchResponse, SearchHit, orderSearchHits } from '../../models/library-search.model';
 import { LibraryManagerModalComponent } from '../../components/library-manager-modal/library-manager-modal.component';
@@ -45,7 +46,8 @@ import { InspectorStore } from '../../core/stores/inspector.store';
 import { LibraryItemsStore } from '../../core/stores/library-items.store';
 import { classifyItemKind } from '../../core/item-kind';
 import { SelectionStore } from '../../core/stores/selection.store';
-import { UiSegmentedControlComponent } from '../../ui';
+import { UiIconComponent, UiSegmentedControlComponent } from '../../ui';
+import { LibrarySearchStore } from '../../core/stores/library-search.store';
 
 // Local queue item for the processing section
 export interface ProcessingQueueItem {
@@ -79,6 +81,7 @@ export interface ProcessingTask {
   imports: [
     CommonModule,
     LibrarySearchFiltersComponent,
+    UiIconComponent,
     CascadeComponent,
     LibraryManagerModalComponent,
     QueueItemConfigModalComponent,
@@ -231,12 +234,26 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
    */
   typeFilter = signal<'all' | 'video' | 'doc' | 'web'>('all');
 
-  readonly typeFilterOptions = [
-    { value: 'all', label: 'All' },
-    { value: 'video', label: 'Videos' },
-    { value: 'doc', label: 'Documents' },
-    { value: 'web', label: 'Web Archives' },
-  ];
+  /** The type filter's segments, each with how many items of that type the library holds. */
+  readonly typeFilterOptions = computed(() => {
+    const counts = this.libraryItemsStore.counts();
+    return [
+      { value: 'all', label: 'All', count: counts.all },
+      { value: 'video', label: 'Videos', count: counts.video },
+      { value: 'doc', label: 'Documents', count: counts.doc },
+      { value: 'web', label: 'Web Archives', count: counts.web },
+    ];
+  });
+
+  /** The Filters panel under the browser bar (kept while hidden, so its choices stay). */
+  readonly filtersOpen = signal(false);
+  /** How many of the Filters panel's filters narrow the library (shown on its button). */
+  readonly activeFilterCount = computed(() => {
+    const f = this.currentFiltersSignal();
+    if (!f) return 0;
+    return [f.dateRange !== 'all', f.mediaType !== 'all', f.duration !== 'all', f.hasTranscript !== null, f.hasAnalysis !== null, f.hasSuggestions !== null]
+      .filter(Boolean).length;
+  });
 
   combinedWeeks = computed(() => {
     const weeks = this.filteredWeeks();
@@ -286,9 +303,15 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
     } else {
       // Clear every layer that can hide items: search/filters accordion,
       // the type-filter segments, and any active search query.
-      this.searchFilters?.clearFilters();
-      this.typeFilter.set('all');
+      this.clearSearchAndFilters();
     }
+  }
+
+  /** Clear every layer that can hide items: the search, the Filters panel and the type filter. */
+  private clearSearchAndFilters(): void {
+    this.searchStore.clear();
+    this.searchFilters?.clearFilters();
+    this.typeFilter.set('all');
   }
 
   onTypeFilterChange(value: string): void {
@@ -514,6 +537,9 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
   trimModalJobId = signal<string | null>(null);
 
   // Filters
+  private searchStore = inject(LibrarySearchStore);
+  /** The Filters panel's last choices (the search comes from LibrarySearchStore). */
+  private panelFilters: LibraryPanelFilters | null = null;
   currentFilters: LibraryFilters | null = null;
   /** The same filters as a signal, for the search hits' computed view. */
   private currentFiltersSignal = signal<LibraryFilters | null>(null);
@@ -531,6 +557,17 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
   private isLoadingQueue = true;
 
   constructor() {
+    // The titlebar's search field: run the search as it is typed (debounced),
+    // and again when Deep search is turned on or off, with the Filters on top.
+    combineLatest([
+      toObservable(this.searchStore.query).pipe(debounceTime(250), distinctUntilChanged()),
+      toObservable(this.searchStore.deep),
+    ]).pipe(takeUntilDestroyed()).subscribe(([searchQuery, deepSearch]) => {
+      if (!this.currentFilters && !searchQuery.trim()) return; // nothing to search or narrow yet
+      const panel = this.panelFilters ?? this.filterService.getDefaultFilters();
+      this.onFiltersChanged({ ...panel, searchQuery, deepSearch });
+    });
+
     // Watch for library manager requests from child components
     effect(() => {
       const requestCount = this.libraryService.libraryManagerRequested();
@@ -1766,6 +1803,12 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
     });
   }
 
+  /** The Filters panel changed: layer the titlebar search on top. */
+  onPanelFiltersChanged(panel: LibraryPanelFilters): void {
+    this.panelFilters = panel;
+    this.onFiltersChanged({ ...panel, searchQuery: this.searchStore.query(), deepSearch: this.searchStore.deep() });
+  }
+
   onFiltersChanged(filters: LibraryFilters) {
     this.currentFilters = filters;
     this.currentFiltersSignal.set(filters);
@@ -2702,8 +2745,7 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
     }
 
     // Hidden by search and/or the type filter — relax both, then retry.
-    this.searchFilters?.clearFilters();
-    this.typeFilter.set('all');
+    this.clearSearchAndFilters();
     setTimeout(() => {
       this.cascadeComponent?.highlightAndScrollToVideoId(videoId);
     }, 100);

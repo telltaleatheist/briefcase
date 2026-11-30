@@ -1,29 +1,34 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 import { NotificationBellComponent } from '../../components/notification-bell/notification-bell.component';
+import { UiIconComponent } from '../../ui';
+import { ToolbarSearchComponent } from './toolbar-search.component';
 
 /**
- * Shell toolbar — the unified top bar.
+ * The titlebar: the window's one toolbar, Final Cut style. Sidebar toggle,
+ * the workspace's contextual actions (projected), the library search field,
+ * then notifications, the tour, logs and the theme as icon buttons.
  *
- * Phase 1 contents: mobile hamburger, section title, an <ng-content> slot
- * reserved for Phase 2's contextual actions (+ Add, Trim, Transcribe, …),
- * then bell / tour / logs / theme / inspector toggles on the right.
- * Left padding honors --traffic-light-inset for the Phase 2 hiddenInset move.
+ * On macOS it is the window's drag region and reserves room for the traffic
+ * lights (--traffic-light-inset). Dumb: inputs in, intents out.
  */
 @Component({
   selector: 'app-toolbar',
   standalone: true,
-  imports: [NotificationBellComponent],
+  imports: [NotificationBellComponent, UiIconComponent, ToolbarSearchComponent],
   templateUrl: './toolbar.component.html',
   styleUrls: ['./toolbar.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush
 })
 export class ToolbarComponent {
-  title = input('');
-  hasTour = input(false);
-  isDarkTheme = input(true);
+  /** Shown only outside the workspace (e.g. Settings), where there are no actions. */
+  readonly title = input('');
+  readonly hasTour = input(false);
+  readonly isDarkTheme = input(true);
+  /** The library search field: only where it searches (the Library). */
+  readonly showSearch = input(false);
 
-  toggleDrawer = output<void>();
-  toggleTheme = output<void>();
-  startTour = output<void>();
-  downloadLogs = output<void>();
+  readonly toggleSidebar = output<void>();
+  readonly toggleTheme = output<void>();
+  readonly startTour = output<void>();
+  readonly downloadLogs = output<void>();
 }

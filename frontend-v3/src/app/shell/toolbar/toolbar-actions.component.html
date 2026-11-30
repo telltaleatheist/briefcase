@@ -1,57 +1,47 @@
 <div class="toolbar-actions">
+  <span class="sep" aria-hidden="true"></span>
+
   <button
     type="button"
-    class="action-btn primary"
+    class="tb primary"
     (click)="toggleAdd()"
     [attr.aria-expanded]="addOpen()"
-    title="Add media — paste URLs or import files">
-    <span class="btn-icon">＋</span> Add <span class="chevron">▾</span>
+    title="Add media: paste links or import files">
+    <ui-icon name="plus" [size]="14" />Add
   </button>
 
-  <span class="divider" aria-hidden="true"></span>
-
-  <!-- Process: THE selection action — lights up when items are selected.
-       The pipeline composer now lives in the inspector; this button reveals
-       and highlights it. -->
+  <!-- Process: reveals the inspector's Process section for the selection -->
   <button
     type="button"
-    class="action-btn process"
-    [class.lit]="hasSelection()"
+    class="tb"
     [disabled]="!hasSelection()"
     (click)="revealProcess.emit()"
-    [title]="hasSelection() ? 'Configure and run a pipeline on the selection' : 'Select items to process'">
-    <span class="btn-icon">⚡</span> Process
-    @if (selectionCount() > 0) {
-      <span class="count-badge">{{ selectionCount() }}</span>
-    }
+    [title]="hasSelection() ? 'Choose steps for the selection in the inspector (⌘P)' : 'Select videos to process'">
+    <ui-icon name="bolt" [size]="14" />{{ processLabel() }}
   </button>
 
   <button
     type="button"
-    class="action-btn scout"
-    [class.lit]="hasSelection()"
+    class="tb"
     [disabled]="!hasSelection()"
     (click)="openEditor.emit()"
-    [title]="hasSelection() ? 'Open selected in Scout' : 'Select items to open in Scout'">
-    <span class="btn-icon">▶</span> Scout
-  </button>
-
-  <button
-    type="button"
-    class="action-btn"
-    [disabled]="!singleSelection()"
-    (click)="viewInfo.emit()"
-    [title]="singleSelection() ? 'View details' : 'Select exactly one item'">
-    <span class="btn-icon">ⓘ</span> Info
+    [title]="hasSelection() ? 'Open the selection in Scout, as tabs in order (⌘O)' : 'Select videos to open in Scout'">
+    <ui-icon name="scout" [size]="14" />{{ scoutLabel() }}
   </button>
 </div>
 
 @if (addOpen()) {
-  <div class="add-modal-backdrop" (click)="onAddBackdropClick($event)">
-    <div class="add-modal-container" (click)="$event.stopPropagation()" role="dialog" aria-modal="true" aria-label="Add media">
+  <div
+    class="add-modal-backdrop"
+    tabindex="-1"
+    (click)="onAddBackdropClick($event)"
+    (keydown.escape)="closeAdd()">
+    <div class="add-modal-container" role="dialog" aria-modal="true" aria-label="Add media">
       <div class="add-modal-header">
         <h2>Add media</h2>
-        <button type="button" class="close-btn" (click)="closeAdd()" title="Close">×</button>
+        <button type="button" class="close-btn" (click)="closeAdd()" title="Close" aria-label="Close">
+          <ui-icon name="close" [size]="14" />
+        </button>
       </div>
       <app-add-popover
         (submitAdd)="onSubmitAdd($event)"

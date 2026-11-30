@@ -1,73 +1,45 @@
-import { Component, EventEmitter, Output, signal, inject, OnDestroy } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, inject, output } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Subject } from 'rxjs';
-import { debounceTime } from 'rxjs/operators';
-import { LibraryFilterService, LibraryFilters, rememberDeepSearch } from '../../services/library-filter.service';
+import { LibraryFilterService, LibraryFilters } from '../../services/library-filter.service';
 
 export { LibraryFilters } from '../../services/library-filter.service';
 
+/** The library's filters without the search (the titlebar's search field holds that). */
+export type LibraryPanelFilters = Omit<LibraryFilters, 'searchQuery' | 'deepSearch'>;
+
+/**
+ * The library Filters panel (date, type, duration, transcript, analysis,
+ * suggestions), shown under the browser bar when its Filters button is on.
+ * Emits the whole set on every change; the library page layers the search
+ * (LibrarySearchStore) on top.
+ */
 @Component({
   selector: 'app-library-search-filters',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [FormsModule],
   templateUrl: './library-search-filters.component.html',
-  styleUrls: ['./library-search-filters.component.scss']
+  styleUrls: ['./library-search-filters.component.scss'],
+  changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class LibrarySearchFiltersComponent implements OnDestroy {
+export class LibrarySearchFiltersComponent {
   private filterService = inject(LibraryFilterService);
 
-  @Output() filtersChanged = new EventEmitter<LibraryFilters>();
+  readonly filtersChanged = output<LibraryPanelFilters>();
 
-  expanded = signal(false);
-  isSearching = signal(false);
+  filters: LibraryPanelFilters = this.defaults();
 
-  filters: LibraryFilters = this.filterService.getDefaultFilters();
-
-  // Debounce search input
-  private searchSubject = new Subject<void>();
-  private searchSubscription = this.searchSubject.pipe(
-    debounceTime(300)
-  ).subscribe(() => {
-    this.emitFilters();
-    this.isSearching.set(false);
-  });
-
-  ngOnDestroy() {
-    this.searchSubscription.unsubscribe();
-  }
-
-  toggleAccordion() {
-    this.expanded.set(!this.expanded());
-  }
-
-  onSearchFocus() {
-    // Auto-expand filters when search box is focused
-    this.expanded.set(true);
-  }
-
-  onSearchChange() {
-    this.isSearching.set(true);
-    this.searchSubject.next();
-  }
-
-  onFilterChange() {
-    this.emitFilters();
-  }
-
-  clearFilters() {
-    // Deep search is a preference, not a filter: clearing keeps it.
-    this.filters = { ...this.filterService.getDefaultFilters(), deepSearch: this.filters.deepSearch };
-    this.emitFilters();
-  }
-
-  onDeepSearchChange(on: boolean) {
-    this.filters.deepSearch = on;
-    rememberDeepSearch(on);
-    this.emitFilters();
-  }
-
-  private emitFilters() {
+  onFilterChange(): void {
     this.filtersChanged.emit({ ...this.filters });
+  }
+
+  clearFilters(): void {
+    this.filters = this.defaults();
+    this.filtersChanged.emit({ ...this.filters });
+  }
+
+  private defaults(): LibraryPanelFilters {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { searchQuery, deepSearch, ...rest } = this.filterService.getDefaultFilters();
+    return rest;
   }
 }
