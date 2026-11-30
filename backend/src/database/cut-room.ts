@@ -5,10 +5,12 @@
  *
  * The document belongs to Scout's Cut Room (frontend-v3 components/cut-room),
  * which reads and writes it whole on every change. The backend checks only
- * that it is the shape that code writes (`version` 1, an `items` list, a
- * `clips` map), so a malformed body is refused instead of stored, and never
- * looks inside it: a story's pieces reach the backend again as an
- * `export-story` task, not through this row.
+ * that it is a shape that code writes (an `items` list and a `clips` map: the
+ * timeline; from version 2 also a `files` list: the finalized Files), so a
+ * malformed body is refused instead of stored, and never looks inside it: a
+ * merged file's pieces reach the backend again as an `export-story` task, not
+ * through this row. Version 1 (timeline only) is still accepted: it is what
+ * older saves hold, and an undone delete writes back what was stored.
  *
  * Every function takes the connection to use. The library a write goes to is
  * the caller's choice (the controller picks it by the library id the Cut Room
@@ -17,7 +19,8 @@
  */
 import type { Database } from 'better-sqlite3';
 
-export const CUT_ROOM_VERSION = 1;
+/** The versions the Cut Room has written: 1 (timeline only), 2 (timeline and Files). */
+export const CUT_ROOM_VERSIONS: readonly number[] = [1, 2];
 
 export interface StoredCutRoom {
   state: Record<string, unknown>;
@@ -28,10 +31,11 @@ export interface StoredCutRoom {
 export function cutRoomStateError(state: unknown): string | null {
   if (!state || typeof state !== 'object' || Array.isArray(state)) return 'state must be an object';
   const s = state as Record<string, unknown>;
-  if (s['version'] !== CUT_ROOM_VERSION) return `state.version must be ${CUT_ROOM_VERSION}`;
+  if (!CUT_ROOM_VERSIONS.includes(s['version'] as number)) return `state.version must be ${CUT_ROOM_VERSIONS.join(' or ')}`;
   if (!Array.isArray(s['items'])) return 'state.items must be a list';
   const clips = s['clips'];
   if (!clips || typeof clips !== 'object' || Array.isArray(clips)) return 'state.clips must be an object';
+  if (s['version'] === 2 && !Array.isArray(s['files'])) return 'state.files must be a list';
   return null;
 }
 
@@ -44,9 +48,15 @@ export function readCutRoom(db: Database, videoId: string): StoredCutRoom | null
   return { state: JSON.parse(row.state), updatedAt: row.updated_at };
 }
 
+/** Nothing on the timeline and no files: the same as never opened. */
+function isEmpty(state: Record<string, unknown>): boolean {
+  return (state['items'] as unknown[]).length === 0 && !((state['files'] as unknown[] | undefined)?.length);
+}
+
 /**
- * Store the video's Cut Room. An empty timeline (no items) removes the row: a
- * video whose Cut Room was emptied has none, the same as one never opened.
+ * Store the video's Cut Room. An empty one (nothing on the timeline, no files)
+ * removes the row: a video whose Cut Room was emptied has none, the same as one
+ * never opened.
  * Throws on a state cutRoomStateError refuses, and when the video is not in
  * this library (the foreign key).
  */
@@ -54,7 +64,7 @@ export function writeCutRoom(db: Database, videoId: string, state: unknown, now:
   const error = cutRoomStateError(state);
   if (error) throw new Error(error);
   const updatedAt = now.toISOString();
-  if ((state as { items: unknown[] }).items.length === 0) {
+  if (isEmpty(state as Record<string, unknown>)) {
     db.prepare('DELETE FROM cut_rooms WHERE video_id = ?').run(videoId);
     return updatedAt;
   }

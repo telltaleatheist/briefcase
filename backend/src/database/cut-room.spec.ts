@@ -20,17 +20,32 @@ const STATE = {
   items: [{ kind: 'clip', clipId: 's1' }],
 };
 
-describe('cutRoomStateError: only the shape the Cut Room writes is stored', () => {
+/** Version 2: the timeline emptied by Finalize, the clip now in Files. */
+const FILED = {
+  version: 2,
+  clips: {},
+  items: [],
+  files: [{ id: 'f1', item: { kind: 'clip', clipId: 's1' }, clips: STATE.clips, editing: false }],
+  editing: {},
+  exported: {},
+};
+
+describe('cutRoomStateError: only the shapes the Cut Room writes are stored', () => {
   it('accepts a version 1 document with items and clips', () => {
     expect(cutRoomStateError(STATE)).toBeNull();
     expect(cutRoomStateError({ version: 1, clips: {}, items: [] })).toBeNull();
+  });
+
+  it('accepts a version 2 document, which also lists its files', () => {
+    expect(cutRoomStateError(FILED)).toBeNull();
+    expect(cutRoomStateError({ ...FILED, files: undefined })).toBe('state.files must be a list');
   });
 
   it('refuses anything else, saying what is wrong', () => {
     expect(cutRoomStateError(null)).toBe('state must be an object');
     expect(cutRoomStateError([])).toBe('state must be an object');
     expect(cutRoomStateError('x')).toBe('state must be an object');
-    expect(cutRoomStateError({ ...STATE, version: 2 })).toBe('state.version must be 1');
+    expect(cutRoomStateError({ ...STATE, version: 3 })).toBe('state.version must be 1 or 2');
     expect(cutRoomStateError({ version: 1, clips: {} })).toBe('state.items must be a list');
     expect(cutRoomStateError({ version: 1, items: [], clips: [] })).toBe('state.clips must be an object');
     expect(cutRoomStateError({ version: 1, items: [] })).toBe('state.clips must be an object');
@@ -75,6 +90,14 @@ suite('cut rooms in the library database', () => {
     const { svc, dbPath } = await library();
     svc.saveCutRoomAt(dbPath, 'v1', STATE);
     svc.saveCutRoomAt(dbPath, 'v1', { version: 1, clips: {}, items: [] });
+    expect(svc.getCutRoom('v1')).toBeNull();
+  });
+
+  it('a timeline emptied into Files keeps the row; with no files either, it goes', async () => {
+    const { svc, dbPath } = await library();
+    svc.saveCutRoomAt(dbPath, 'v1', FILED);
+    expect(svc.getCutRoom('v1')?.state).toEqual(FILED);
+    svc.saveCutRoomAt(dbPath, 'v1', { ...FILED, files: [] });
     expect(svc.getCutRoom('v1')).toBeNull();
   });
 
