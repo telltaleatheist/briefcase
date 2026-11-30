@@ -78,8 +78,8 @@ import { UiIconComponent, UiTrackComponent } from '../../ui';
   styles: [`
     :host {
       display: flex; flex-direction: column; width: 360px; max-height: min(520px, calc(100vh - 80px));
-      background: var(--surface-menu); color: var(--ink); font-size: 12.5px; line-height: 1.35;
-      border-radius: var(--radius-lg); box-shadow: var(--shadow-menu); overflow: hidden;
+      background: var(--surface-pane); color: var(--ink); font-size: 12.5px; line-height: 1.35;
+      border-radius: var(--radius-lg); box-shadow: var(--shadow-menu), 0 0 0 1px var(--hairline-strong); overflow: hidden;
     }
     .h, .f, .sub { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; }
     .h { border-bottom: 1px solid var(--hairline); }
