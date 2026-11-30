@@ -236,6 +236,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   @ViewChild(MediaDisplayComponent) videoPlayer?: MediaDisplayComponent;
   @ViewChild('videoPlayerArea', { static: false }) videoPlayerArea?: ElementRef<HTMLDivElement>;
   @ViewChild('analysisSidebar') private analysisSidebar?: ElementRef<HTMLDivElement>;
+  @ViewChild('timelineArea') private timelineArea?: ElementRef<HTMLDivElement>;
   @ViewChild(CutRoomComponent) private cutRoomView?: CutRoomComponent;
 
   // Keyboard shortcuts
@@ -3098,7 +3099,9 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
     document.body.style.cursor = 'ns-resize';
 
     const startY = event.clientY;
-    const startHeight = this.timelineHeight();
+    // From the height it is drawn at, which its lanes may have grown past the one last dragged to,
+    // so the handle moves with the pointer from the first pixel.
+    const startHeight = this.timelineArea?.nativeElement.getBoundingClientRect().height ?? this.timelineHeight();
 
     const onMouseMove = (e: MouseEvent) => {
       e.preventDefault();

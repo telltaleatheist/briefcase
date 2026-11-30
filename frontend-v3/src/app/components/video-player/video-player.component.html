@@ -132,7 +132,7 @@
       <!-- Timeline Area - Normal Mode -->
       @if (!isFullscreen()) {
         <!-- At least the height it is dragged to; taller when its lanes need more, so none is cut off -->
-        <div class="timeline-area" [style.min-height.px]="timelineHeight()">
+        <div #timelineArea class="timeline-area" [style.min-height.px]="timelineHeight()">
           <!-- Timeline Toolbar -->
           <div class="timeline-toolbar">
             <div class="toolbar-left">
