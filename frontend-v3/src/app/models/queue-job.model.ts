@@ -79,6 +79,11 @@ export interface QueueJob {
 
   // Trim ending: seconds to trim from the end of the video after download
   trimEndTime?: number;
+
+  // The trim's own progress once the job runs. The trim is not one of the
+  // job's tasks (it is added as an export-clip cut at submit), so its
+  // backend events land here: the queue's track shows it like any step.
+  trimTask?: Pick<QueueTask, 'state' | 'progress' | 'errorMessage'>;
 }
 
 /**
@@ -114,6 +119,7 @@ export function createQueueJob(partial: Partial<QueueJob> & { title: string }): 
     errorMessage: partial.errorMessage,
     trimStartTime: partial.trimStartTime,
     trimEndTime: partial.trimEndTime,
+    trimTask: partial.trimTask,
     parkedReason: partial.parkedReason,
     lane: partial.lane,
     venue: partial.venue,

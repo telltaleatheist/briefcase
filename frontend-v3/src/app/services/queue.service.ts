@@ -247,7 +247,8 @@ export class QueueService implements OnDestroy {
           startedAt: undefined,
           completedAt: undefined,
           parkedReason: undefined,
-          waitingPhase: undefined
+          waitingPhase: undefined,
+          trimTask: undefined
         };
       })
     );
@@ -1206,10 +1207,32 @@ export class QueueService implements OnDestroy {
     // Update job to processing state
     this.updateJobState(jobId, 'processing');
 
+    if (this.updateTrimTask(jobId, event.type, { state: 'running' })) return;
+
     // Update task state (unless it's a sub-task like get-info or import)
     if (!['get-info', 'import'].includes(event.type)) {
       this.updateTaskState(jobId, taskType, 'running');
     }
+  }
+
+  /**
+   * A trim's events (its export-clip cut, which the job carries as
+   * trimStartTime / trimEndTime rather than as a task) go to job.trimTask.
+   * True when the event was the trim's. A job with its own export-clip task
+   * (a Cut Room export) keeps getting them on that task.
+   */
+  private updateTrimTask(jobId: string, backendType: string, patch: Partial<NonNullable<QueueJob['trimTask']>>): boolean {
+    if (backendType !== 'export-clip') return false;
+    const job = this.jobs().find(j => j.id === jobId);
+    if (!job || job.tasks.some(t => t.type === 'export-clip')) return false;
+    if (!(job.trimStartTime || job.trimEndTime)) return false;
+    this.jobs.update(jobs => jobs.map(j => {
+      if (j.id !== jobId) return j;
+      const current = j.trimTask ?? { state: 'pending' as TaskState, progress: 0 };
+      if (current.state === 'completed' && patch.state !== 'failed') return j;
+      return { ...j, trimTask: { ...current, ...patch } };
+    }));
+    return true;
   }
 
   private handleTaskProgress(event: TaskProgress): void {
@@ -1218,6 +1241,7 @@ export class QueueService implements OnDestroy {
 
     const taskType = this.mapBackendToFrontendTaskType(event.type || '');
     const progress = event.progress === -1 ? 0 : event.progress;
+    if (this.updateTrimTask(jobId, event.type || '', { state: 'running', progress: Math.max(0, Math.min(100, progress)) })) return;
 
     // Handle process-video which combines aspect-ratio and normalize-audio
     if (event.type === 'process-video') {
@@ -1244,7 +1268,9 @@ export class QueueService implements OnDestroy {
     }
 
     // Handle process-video which combines aspect-ratio and normalize-audio
-    if (event.type === 'process-video') {
+    if (this.updateTrimTask(jobId, event.type, { state: 'completed', progress: 100 })) {
+      // The trim is done; the job's own tasks carry on.
+    } else if (event.type === 'process-video') {
       this.updateTaskState(jobId, 'fix-aspect-ratio', 'completed');
       this.updateTaskState(jobId, 'normalize-audio', 'completed');
     } else {
@@ -1272,7 +1298,9 @@ export class QueueService implements OnDestroy {
     console.log(`[QueueService] Task failed: ${taskType} for job ${jobId}: ${errorMessage}`);
 
     // Handle process-video which combines aspect-ratio and normalize-audio
-    if (event.type === 'process-video') {
+    if (this.updateTrimTask(jobId, event.type, { state: 'failed', errorMessage })) {
+      // The trim failed: the job fails with its message, below.
+    } else if (event.type === 'process-video') {
       this.updateTaskState(jobId, 'fix-aspect-ratio', 'failed', errorMessage);
       this.updateTaskState(jobId, 'normalize-audio', 'failed', errorMessage);
     } else {
