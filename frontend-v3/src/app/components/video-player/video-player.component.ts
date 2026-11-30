@@ -60,6 +60,7 @@ import { splitAiModelValue } from '../../models/ai-model-value';
 import { leafChapters, storyStarts } from './analysis-panel/chapter-outline';
 import { inSidePanelOrder } from './analysis-panel/side-panel-order';
 import { CutRoomComponent } from '../cut-room/cut-room.component';
+import { FCP_AUDIO_GREEN } from '../fcp-look/fcp-look';
 import { CutRoomService } from '../cut-room/cut-room.service';
 import { CutRoomEdit } from '../cut-room/timeline/cut-timeline.component';
 import { CutRoomState, appendClip, clipFromSection, isKept, keptSpans, returnToBin, syncWithSections, withExportsOf } from '../cut-room/cut-room-model';
@@ -975,7 +976,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
     snapToGrid: true,
     gridSize: 1,
     autoSave: true,
-    waveformColor: '#ff6b35',
+    waveformColor: FCP_AUDIO_GREEN,
     timelineHeight: 150,
     showThumbnails: true,
     audioMonitoring: false
@@ -1059,7 +1060,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   private sidebarWindow: SidebarWindow | null = null;
 
   // Timeline resizing
-  timelineHeight = signal(150); // Compact default to match the slimmer waveform track
+  timelineHeight = signal(150); // The timeline's least height; its lanes grow it when they need more
   isResizing = signal(false);
 
   // Fullscreen mode

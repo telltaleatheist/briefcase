@@ -4,13 +4,14 @@
 :host {
   display: block;
   width: 100%;
-  height: auto;
+  height: 100%;
 }
 
 .timeline-track-container {
   position: relative;
   display: flex;
   flex-direction: column;
+  height: 100%;
   width: calc(100% - 24px); // Left inset only; reach the right edge
   margin: 0 0 0 24px; // Left margin to align with ruler, no right margin
   // Component is vertically centered by parent container
@@ -71,25 +72,22 @@
   overflow: hidden;
 }
 
-// Waveform container - the colored section blocks are overlaid on top of it.
-// Always the last row, so it carries the rounded bottom corners.
+// Waveform container: the Cut Room's clip lane (its canvas paints the lane), taking whatever
+// height the rows above leave. Always the last row, so it carries the rounded bottom corners.
 .track-waveform-container {
   position: relative;
-  height: 30px; // Compact: about half the previous 60px
-  box-sizing: border-box; // Keep 30px as the true outer height so it fits the track region exactly
-  background: var(--bg-card);
+  flex: 1 1 auto;
+  min-height: 44px;
+  box-sizing: border-box;
   border: 1px solid var(--border-color);
   border-top: none; // Connect seamlessly with the row above (if any)
   border-bottom-left-radius: 8px; // Always the last row → rounded bottom
   border-bottom-right-radius: 8px;
   overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: stretch;
 
   app-timeline-waveform {
-    flex: 1;
-    height: 20px; // Waveform height within container (about half the previous 40px)
+    position: absolute;
+    inset: 0;
   }
 
   // Section blocks overlaid across the full height of the waveform

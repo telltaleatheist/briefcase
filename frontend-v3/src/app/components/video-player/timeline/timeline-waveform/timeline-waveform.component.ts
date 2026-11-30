@@ -1,7 +1,15 @@
-import { Component, Input, OnChanges, SimpleChanges, ElementRef, ViewChild, AfterViewInit } from '@angular/core';
+import { Component, Input, OnChanges, OnDestroy, SimpleChanges, ElementRef, ViewChild, AfterViewInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ZoomState, WaveformData } from '../../../../models/video-editor.model';
+import { CLIP_INSET_Y, FCP_AUDIO_GREEN, FCP_LANE_BG, MIN_WAVEFORM_PX, clipWave } from '../../../fcp-look/fcp-look';
+import { drawWaveEnvelope, fillClipBody, strokeClipBorder } from '../../../fcp-look/fcp-canvas';
+import { bucketCount, slicePeaks } from '../../../fcp-look/waveform-cache';
 
+/**
+ * The video's waveform in the Cut Room's look: the whole video is one clip, its body tinted by
+ * `color` and its sound drawn as a min/max envelope, so its rounded ends show where the video
+ * starts and stops. Only the stretch in view is sliced from the waveform, at the canvas's width.
+ */
 @Component({
   selector: 'app-timeline-waveform',
   standalone: true,
@@ -9,11 +17,13 @@ import { ZoomState, WaveformData } from '../../../../models/video-editor.model';
   templateUrl: './timeline-waveform.component.html',
   styleUrls: ['./timeline-waveform.component.scss']
 })
-export class TimelineWaveformComponent implements OnChanges, AfterViewInit {
+export class TimelineWaveformComponent implements OnChanges, AfterViewInit, OnDestroy {
   @Input() waveformData?: WaveformData;
   @Input() duration: number = 0;
   @Input() zoomState: ZoomState = { level: 1, offset: 0 };
-  @Input() color: string = '#ff6b35';
+  @Input() color: string = FCP_AUDIO_GREEN;
+  /** Paint the lane behind the clip (Scout's timeline); off, the clip sits on whatever is behind. */
+  @Input() lane = false;
 
   @ViewChild('canvas') canvasRef!: ElementRef<HTMLCanvasElement>;
 
@@ -25,11 +35,7 @@ export class TimelineWaveformComponent implements OnChanges, AfterViewInit {
   }
 
   ngOnChanges(changes: SimpleChanges): void {
-    if (changes['waveformData']) {
-      const current = changes['waveformData'].currentValue;
-      console.log(`[Waveform Component] Data changed:`, current?.samples?.length, 'samples');
-      this.drawWaveform();
-    } else if (changes['zoomState'] || changes['color']) {
+    if (changes['waveformData'] || changes['duration'] || changes['zoomState'] || changes['color'] || changes['lane']) {
       this.drawWaveform();
     }
   }
@@ -48,99 +54,54 @@ export class TimelineWaveformComponent implements OnChanges, AfterViewInit {
   }
 
   private drawWaveform(): void {
-    if (!this.canvasRef?.nativeElement || !this.waveformData?.samples?.length) return;
+    const canvas = this.canvasRef?.nativeElement;
+    const ctx = canvas?.getContext('2d');
+    const rect = canvas?.parentElement?.getBoundingClientRect();
+    if (!canvas || !ctx || !rect) return;
 
-    const canvas = this.canvasRef.nativeElement;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(rect.width * dpr);
+    canvas.height = Math.round(rect.height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Set canvas size
-    const rect = canvas.parentElement?.getBoundingClientRect();
-    if (!rect) return;
+    const W = rect.width;
+    const H = rect.height;
+    ctx.clearRect(0, 0, W, H);
+    if (this.lane) {
+      ctx.fillStyle = FCP_LANE_BG;
+      ctx.fillRect(0, 0, W, H);
+    }
 
-    canvas.width = rect.width * window.devicePixelRatio;
-    canvas.height = rect.height * window.devicePixelRatio;
-    ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
-
-    const width = rect.width;
-    const height = rect.height;
-    const centerY = height / 2;
-
-    // Clear canvas
-    ctx.clearRect(0, 0, width, height);
-
-    // Calculate visible range
     const visibleStart = this.zoomState.offset;
     const visibleDuration = this.duration / this.zoomState.level;
+    if (!(this.duration > 0) || !Number.isFinite(visibleDuration) || visibleDuration <= 0) return;
+    const timeToX = (t: number) => ((t - visibleStart) / visibleDuration) * W;
 
-    // Guard against invalid durations
-    if (!isFinite(visibleDuration) || visibleDuration <= 0 || this.waveformData.duration <= 0) {
-      return;
+    // The clip: the whole video, so its ends are where the video starts and stops.
+    const x0 = timeToX(0);
+    const x1 = timeToX(this.duration);
+    if (x1 < 0 || x0 > W) return;
+    const top = Math.min(CLIP_INSET_Y, H / 4);
+    const h = H - 2 * top;
+
+    ctx.save();
+    fillClipBody(ctx, x0, top, x1 - x0, h, this.color);
+    // Its sound, sliced for the stretch in view only.
+    const spanIn = Math.max(0, visibleStart);
+    const spanOut = Math.min(this.duration, visibleStart + visibleDuration);
+    const sx0 = timeToX(spanIn);
+    const sx1 = timeToX(spanOut);
+    if (sx1 - sx0 >= MIN_WAVEFORM_PX) {
+      const data = this.waveformData;
+      const peaks = data?.samples?.length && data.duration > 0
+        ? slicePeaks(data, { in: spanIn, out: spanOut }, bucketCount(sx1 - sx0))
+        : null;
+      drawWaveEnvelope(ctx, peaks, sx0, sx1, top, h, W, clipWave(this.color), 0.9);
     }
+    ctx.restore();
 
-    // Calculate sample range to draw
-    const samplesPerSecond = this.waveformData.samples.length / this.waveformData.duration;
-    const startSample = Math.floor(visibleStart * samplesPerSecond);
-    const endSample = Math.ceil((visibleStart + visibleDuration) * samplesPerSecond);
-
-    const visibleSamples = this.waveformData.samples.slice(
-      Math.max(0, startSample),
-      Math.min(this.waveformData.samples.length, endSample)
-    );
-
-    if (visibleSamples.length === 0) return;
-
-    // Draw waveform
-    ctx.fillStyle = this.color;
-    ctx.globalAlpha = 0.6;
-
-    // Calculate time per sample and pixels per second
-    const timePerSample = this.waveformData.duration / this.waveformData.samples.length;
-    const pixelsPerSecond = width / visibleDuration;
-
-    visibleSamples.forEach((sample, i) => {
-      // Calculate the actual time this sample represents
-      const sampleIndex = startSample + i;
-      const sampleTime = sampleIndex * timePerSample;
-
-      // Calculate x position based on time offset from visible start
-      const timeOffset = sampleTime - visibleStart;
-      const x = timeOffset * pixelsPerSecond;
-
-      // Draw the bar
-      const barHeight = sample * height * 0.8;
-      const y = centerY - barHeight / 2;
-      const barWidth = Math.max(1, timePerSample * pixelsPerSecond);
-
-      ctx.fillRect(x, y, barWidth, barHeight);
-    });
-  }
-
-  generateSvgPath(): string {
-    if (!this.waveformData?.samples?.length) return '';
-
-    const samples = this.waveformData.samples;
-    const width = 100;
-    const height = 40;
-    const center = height / 2;
-    const stepX = width / samples.length;
-
-    let path = `M 0,${center}`;
-
-    samples.forEach((sample, i) => {
-      const x = i * stepX;
-      const y = center - (sample * center);
-      path += ` L ${x},${y}`;
-    });
-
-    // Mirror for bottom half
-    for (let i = samples.length - 1; i >= 0; i--) {
-      const x = i * stepX;
-      const y = center + (samples[i] * center);
-      path += ` L ${x},${y}`;
-    }
-
-    path += ' Z';
-    return path;
+    ctx.save();
+    strokeClipBorder(ctx, x0, top, x1 - x0, h, this.color, false);
+    ctx.restore();
   }
 }

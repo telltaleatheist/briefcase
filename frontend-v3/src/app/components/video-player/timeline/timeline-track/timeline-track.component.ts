@@ -7,6 +7,7 @@ import { TimelineWaveformComponent } from '../timeline-waveform/timeline-wavefor
 import { TimelineProposalsLayerComponent } from '../timeline-proposals-layer/timeline-proposals-layer.component';
 import { ChatMarker } from '../../../../models/video-chat.model';
 import { VisibleSpan, visibleSpan } from '../visible-span';
+import { FCP_AUDIO_GREEN } from '../../../fcp-look/fcp-look';
 import { TimelineSection, TimelineChapter, MuteSection, ZoomState, WaveformData, TimelineSelection } from '../../../../models/video-editor.model';
 
 @Component({
@@ -38,7 +39,7 @@ export class TimelineTrackComponent {
   @Input() selectedChapterId?: string;
   @Input() selectedMuteSection?: MuteSection;
   @Input() waveformData: WaveformData = { samples: [], sampleRate: 44100, duration: 0 };
-  @Input() waveformColor: string = '#ff6b35';
+  @Input() waveformColor: string = FCP_AUDIO_GREEN;
 
   // Selection highlight inputs
   @Input() selection: TimelineSelection | null = null;

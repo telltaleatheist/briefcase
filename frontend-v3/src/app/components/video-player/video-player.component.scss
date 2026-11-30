@@ -724,7 +724,8 @@
   flex-direction: column;
   overflow: visible; // Allow playhead to extend above
   position: relative; // For absolute positioning of playhead
-  // Height is controlled by [style.height.px] binding in template
+  // Its least height is the [style.min-height.px] binding (the resize handle); the lanes
+  // grow it past that when they need the room
 }
 
 // The ruler and the tracks, stacked; the playhead is drawn over both
@@ -1046,14 +1047,14 @@
   z-index: 1000; // Much higher to ensure above toolbar
 }
 
-// Track Content - Flex container for vertical centering
+// Track Content - the track fills it, and the waveform takes the height the lanes above leave
 .track-content {
   flex: 1;
   position: relative;
   cursor: pointer;
   z-index: 1; // Normal z-index since playhead is at timeline-area level
   display: flex;
-  align-items: center; // Center vertically
+  align-items: stretch;
   justify-content: stretch; // Fill width
   padding: 0; // Remove any default padding
 }
@@ -1062,7 +1063,7 @@
 .track-wrapper {
   width: 100%;
   display: flex;
-  align-items: center; // Ensure component is centered
+  align-items: stretch;
   justify-content: stretch;
 
   app-timeline-track {
@@ -1402,10 +1403,6 @@
   .sidebar,
   .analysis-sidebar {
     display: none;
-  }
-
-  .timeline-area {
-    height: 200px;
   }
 }
 
