@@ -62,7 +62,7 @@ import { inSidePanelOrder } from './analysis-panel/side-panel-order';
 import { CutRoomComponent } from '../cut-room/cut-room.component';
 import { CutRoomService } from '../cut-room/cut-room.service';
 import { CutRoomEdit } from '../cut-room/timeline/cut-timeline.component';
-import { CutRoomState, appendClip, clipFromSection, isOnTimeline, keptSpans, removeClips, syncWithSections } from '../cut-room/cut-room-model';
+import { CutRoomState, appendClip, clipFromSection, isOnTimeline, keptSpans, removeClips, syncWithSections, withExportsOf } from '../cut-room/cut-room-model';
 
 // Tool types for editor
 export enum EditorTool {
@@ -863,11 +863,12 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
     if (edit.label && edit.next !== before) this.recordCutRoom(videoId, edit.label, before, edit.next);
   }
 
+  /** One undo step. Stepping back or forward keeps what has been exported since (not an edit). */
   private recordCutRoom(videoId: string, label: string, before: CutRoomState, after: CutRoomState): void {
     this.history.record(videoId, {
       label,
-      undo: () => this.cutRooms.set(videoId, before),
-      redo: () => this.cutRooms.set(videoId, after),
+      undo: () => this.cutRooms.set(videoId, withExportsOf(before, this.cutRooms.stateOf(videoId))),
+      redo: () => this.cutRooms.set(videoId, withExportsOf(after, this.cutRooms.stateOf(videoId))),
     });
   }
 

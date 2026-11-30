@@ -19,7 +19,7 @@ interface Entry {
 }
 
 /**
- * Each video's Cut Room (timeline order, trims, stories, names, joins), read from the video's
+ * Each video's Cut Room (its timeline: order, trims, merged groups, names, joins; and its Files), read from the video's
  * library when Scout opens it and saved back on every change, a moment after the last one.
  *
  * A save names the library the Cut Room was read from, and the backend writes it there even if

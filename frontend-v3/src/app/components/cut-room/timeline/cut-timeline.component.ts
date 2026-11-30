@@ -6,10 +6,10 @@ import { WaveformData } from '../../../models/video-editor.model';
 import { formatHms } from '../../../core/format';
 import {
   CutRoomState, EMPTY_CUT_ROOM, JOIN_LABEL, PlacedClip, TimelineLayout, layoutTimeline, moveClip, nextJoin,
-  removeClips, renameStory, setJoin, trimClip,
+  pieceFileLinks, removeClips, renameStory, setJoin, trimClip,
 } from '../cut-room-model';
 import { TimelineRenderer } from './timeline-renderer';
-import { TimelineScene } from './timeline-scene';
+import { SceneRibbon, TimelineScene } from './timeline-scene';
 import { WaveformCache } from './waveform-cache';
 import {
   RULER_H, RIBBON_H, LANE_PAD_TOP, CLIP_TRACK_H, CLIP_INSET_Y, CLIP_LABEL_H, EDGE_GRAB_PX, JOIN_W, JOIN_H, ZOOM_MAX,
@@ -37,11 +37,12 @@ type Gesture =
   | { kind: 'scrollbar'; grabDx: number };
 
 /**
- * The Cut Room's timeline: a canvas in the style of ContentStudio's editor (ruler, stories ribbon,
- * one clip lane, playhead), its zoom, scroll and scrollbar ported from that editor's shell, and the
- * Cut Room's gestures: drag a clip's side to trim it, drag a clip along to reorder it (or off the
- * timeline to send it back to the bin), click a join to change it, double-click a story's name
- * to rename it.
+ * The Cut Room's timeline: a canvas in the style of ContentStudio's editor (ruler, ribbon, one clip
+ * lane, playhead), its zoom, scroll and scrollbar ported from that editor's shell, and the Cut
+ * Room's gestures: drag a clip's side to trim it, drag a clip along to reorder it (or off the
+ * timeline to send it back to the bin), click a join to change it, double-click a merged group's
+ * name to rename it. The ribbon names each merged group, and each piece back from a file being
+ * edited ("Editing File 3").
  */
 @Component({
   selector: 'app-cut-timeline',
@@ -71,7 +72,8 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
   @Output() seek = new EventEmitter<number>();
   /** A clip was clicked (not dragged), at timeline time `time`. */
   @Output() clipClick = new EventEmitter<{ id: string; time: number; additive: boolean; range: boolean }>();
-  @Output() storyClick = new EventEmitter<string>();
+  /** A ribbon block was clicked: the piece at this index of the play order. */
+  @Output() pieceClick = new EventEmitter<number>();
   @Output() emptyClick = new EventEmitter<void>();
 
   @ViewChild('canvas') private canvasRef?: ElementRef<HTMLCanvasElement>;
@@ -82,6 +84,8 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
   private fitted = false;
 
   private layout: TimelineLayout = layoutTimeline(EMPTY_CUT_ROOM);
+  /** The ribbon's blocks, rebuilt with the layout. */
+  private ribbon: Array<Omit<SceneRibbon, 'focused'>> = [];
   private readonly waveform = new WaveformCache();
   private readonly renderer = new TimelineRenderer((span, w) => this.waveform.getOrBuild(span, w));
   private renderScheduled = false;
@@ -113,6 +117,7 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
 
   ngOnChanges(): void {
     this.layout = layoutTimeline(this.state);
+    this.ribbon = this.buildRibbon();
     this.waveform.setData(this.waveformData);
     this.fitIfReady();
     if (this.playing) this.followPlayhead();
@@ -196,10 +201,29 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     this.renderer.draw(c, this.buildScene());
   }
 
+  /**
+   * A block per merged group (its name) and per piece back from a file being edited: "Editing
+   * File 3" for the piece finalizing will update it with, "From File 3" for one split off it.
+   */
+  private buildRibbon(): Array<Omit<SceneRibbon, 'focused'>> {
+    const links = pieceFileLinks(this.state);
+    const numberOf = (fileId: string) => this.state.files.findIndex(f => f.id === fileId) + 1;
+    const out: Array<Omit<SceneRibbon, 'focused'>> = [];
+    this.layout.pieces.forEach((p, index) => {
+      const link = links[index];
+      const storyId = p.piece.kind === 'story' ? p.piece.id : null;
+      if (!storyId && !link) return;
+      const tag = link ? `${link.updates ? 'Editing' : 'From'} File ${numberOf(link.fileId)}` : '';
+      const label = storyId ? (tag ? `${tag} · ${p.piece.name}` : p.piece.name) : tag;
+      out.push({ index, storyId, label, start: p.start, end: p.end, editing: !!link });
+    });
+    return out;
+  }
+
   private buildScene(): TimelineScene {
     const g = this.gesture;
     const lifted = g?.kind === 'move' ? g.id : null;
-    const focusedFile = this.layout.files.findIndex(f => this.playheadTime >= f.start && this.playheadTime < f.end);
+    const focusedPiece = this.layout.pieces.findIndex(f => this.playheadTime >= f.start && this.playheadTime < f.end);
     return {
       clips: this.layout.clips.map((p, i) => ({
         id: p.clip.sectionId,
@@ -213,14 +237,11 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
         color: this.colorOf(p.clip.sectionId, p.clip.category),
         storyId: p.storyId,
         joinBefore: p.joinBefore,
-        startsFile: i === 0 || this.layout.clips[i - 1].fileIndex !== p.fileIndex,
+        startsPiece: i === 0 || this.layout.clips[i - 1].pieceIndex !== p.pieceIndex,
         selected: this.selectedIds.has(p.clip.sectionId),
         lifted: p.clip.sectionId === lifted,
       })),
-      stories: this.layout.files
-        .map((f, i) => ({ f, i }))
-        .filter(({ f }) => f.file.kind === 'story')
-        .map(({ f, i }) => ({ id: f.file.id, name: f.file.name, start: f.start, end: f.end, focused: i === focusedFile })),
+      ribbon: this.ribbon.map(r => ({ ...r, focused: r.index === focusedPiece })),
       scrollOffset: this.scrollOffset,
       pxPerSec: this.pxPerSec,
       playheadTime: this.playheadTime,
@@ -374,11 +395,10 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     return y >= this.laneTop + CLIP_INSET_Y && y <= this.laneTop + this.laneHeight - CLIP_INSET_Y;
   }
 
-  private storyAt(x: number, y: number): { id: string; name: string; start: number; end: number } | null {
+  private ribbonAt(x: number, y: number): Omit<SceneRibbon, 'focused'> | null {
     if (y < RULER_H || y >= RULER_H + RIBBON_H) return null;
     const t = this.xToTime(x);
-    const f = this.layout.files.find(f => f.file.kind === 'story' && t >= f.start && t < f.end);
-    return f ? { id: f.file.id, name: f.file.name, start: f.start, end: f.end } : null;
+    return this.ribbon.find(r => t >= r.start && t < r.end) ?? null;
   }
 
   /**
@@ -421,9 +441,9 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
       this.attachWindow();
       return;
     }
-    const story = this.storyAt(x, y);
-    if (story) {
-      this.storyClick.emit(story.id);
+    const block = this.ribbonAt(x, y);
+    if (block) {
+      this.pieceClick.emit(block.index);
       return;
     }
     const join = this.joinAt(x, y);
@@ -465,7 +485,7 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     }
     this.cursor = y < RULER_H ? 'text'
       : edge ? 'ew-resize'
-      : this.joinAt(x, y) || this.storyAt(x, y) ? 'pointer'
+      : this.joinAt(x, y) || this.ribbonAt(x, y) ? 'pointer'
       : this.inLane(y) && this.clipAtX(x) ? 'grab'
       : 'default';
   }
@@ -568,20 +588,20 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
   // ── Renaming a story in place ─────────────────────────────────────────────
   onDoubleClick(ev: MouseEvent): void {
     const { x, y } = this.local(ev);
-    const story = this.storyAt(x, y);
-    if (story) this.startRename(story.id);
+    const block = this.ribbonAt(x, y);
+    if (block?.storyId) this.startRename(block.storyId);
   }
 
   /** Put the name input over a story's ribbon block (scrolled into view if need be). */
   startRename(storyId: string): void {
-    const f = this.layout.files.find(f => f.file.id === storyId && f.file.kind === 'story');
+    const f = this.layout.pieces.find(f => f.piece.id === storyId && f.piece.kind === 'story');
     if (!f) return;
     if (this.timeToX(f.start) < 0 || this.timeToX(f.start) > this.viewportWidth - 40) {
       this.scrollOffset = this.clampScroll(f.start - this.overscrollMargin());
     }
     const left = Math.max(0, this.timeToX(f.start));
     const width = Math.max(140, Math.min(this.viewportWidth - left, this.timeToX(f.end) - left));
-    this.renaming = { id: storyId, name: f.file.name, left, width };
+    this.renaming = { id: storyId, name: f.piece.name, left, width };
     this.requestRender();
     setTimeout(() => {
       const input = this.nameInputRef?.nativeElement;
@@ -607,13 +627,22 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     if (!r) return;
     this.renaming = null;
     const next = renameStory(this.state, r.id, value);
-    if (next !== this.state) this.edit.emit({ next, label: 'Rename story' });
+    if (next !== this.state) this.edit.emit({ next, label: 'Rename merged clips' });
     this.requestRender();
   }
 
   private closeRename(): void {
     if (!this.renaming) return;
     this.renaming = null;
+    this.requestRender();
+  }
+
+  /** Scroll so timeline seconds start..end are in view (as much of them as fits, from the start). */
+  reveal(start: number, end: number): void {
+    const margin = this.overscrollMargin();
+    if (this.timeToX(start) >= 0 && this.timeToX(end) <= this.viewportWidth) return;
+    this.scrollOffset = this.clampScroll(start - margin);
+    this.closeRename();
     this.requestRender();
   }
 

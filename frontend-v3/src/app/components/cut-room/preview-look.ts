@@ -21,7 +21,7 @@ export function previewLookAt(layout: TimelineLayout, t: number): PreviewLook {
   const p = layout.clips[i < 0 ? layout.clips.length - 1 : i];
   if (!p) return { black: 0, gain: 1 };
   const next = layout.clips[(i < 0 ? layout.clips.length - 1 : i) + 1];
-  const intoNext = next && next.fileIndex === p.fileIndex ? next.joinBefore : null;
+  const intoNext = next && next.pieceIndex === p.pieceIndex ? next.joinBefore : null;
   const local = t - p.start;
   const remaining = p.end - t;
 

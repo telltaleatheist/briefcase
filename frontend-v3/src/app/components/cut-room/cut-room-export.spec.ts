@@ -1,5 +1,5 @@
 import { buildExportJobs, mutesWithin } from './cut-room-export';
-import { EMPTY_CUT_ROOM, appendClip, clipFromSection, filesOf, makeStory, renameStory, setJoin, trimClip } from './cut-room-model';
+import { EMPTY_CUT_ROOM, appendClip, clipFromSection, piecesOf, makeStory, renameStory, setJoin, trimClip } from './cut-room-model';
 
 const DUR = 10000;
 const clip = (id: string, start: number, end: number, category = 'hate') =>
@@ -14,7 +14,7 @@ describe('Cut Room export jobs', () => {
   })();
 
   it('one job per Files row, in order: a loose clip is export-clip with its trimmed range, a stream copy', () => {
-    const jobs = buildExportJobs(filesOf(state), { videoId: 'v1', libraryId: 'lib1', muteSections: [] });
+    const jobs = buildExportJobs(piecesOf(state), { videoId: 'v1', libraryId: 'lib1', muteSections: [] });
     expect(jobs.length).toBe(2);
     expect(jobs[0].displayName).toBe('Text a');
     expect(jobs.every(j => j.libraryId === 'lib1' && j.videoId === 'v1')).toBeTrue();
@@ -25,7 +25,7 @@ describe('Cut Room export jobs', () => {
   });
 
   it('a story is one export-story with its pieces and joins, named after the story', () => {
-    const jobs = buildExportJobs(filesOf(state), { videoId: 'v1', libraryId: 'lib1', muteSections: [] });
+    const jobs = buildExportJobs(piecesOf(state), { videoId: 'v1', libraryId: 'lib1', muteSections: [] });
     expect(jobs[1].displayName).toBe('Voting machines');
     expect(jobs[1].tasks[0].type).toBe('export-story');
     expect(jobs[1].tasks[0].options).toEqual(jasmine.objectContaining({
@@ -38,7 +38,7 @@ describe('Cut Room export jobs', () => {
 
   it('passes only the mute sections a file overlaps, and a muted loose clip re-encodes', () => {
     const mutes = [{ startSeconds: 150, endSeconds: 152 }, { startSeconds: 930, endSeconds: 931 }, { startSeconds: 3000, endSeconds: 3001 }];
-    const jobs = buildExportJobs(filesOf(state), { videoId: 'v1', libraryId: 'lib1', muteSections: mutes });
+    const jobs = buildExportJobs(piecesOf(state), { videoId: 'v1', libraryId: 'lib1', muteSections: mutes });
     expect(jobs[0].tasks[0].options).toEqual(jasmine.objectContaining({ reEncode: true, quality: 'medium', muteSections: [mutes[0]] }));
     expect(jobs[1].tasks[0].options['muteSections']).toEqual([mutes[1]]);
   });

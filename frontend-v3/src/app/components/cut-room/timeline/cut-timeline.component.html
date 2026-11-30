@@ -1,5 +1,5 @@
 <div class="timeline-body">
-  <!-- Canvas: ruler + stories ribbon + the clip lane + playhead. -->
+  <!-- Canvas: ruler + ribbon + the clip lane + playhead. -->
   <div class="canvas-wrap">
     <canvas #canvas
             [style.cursor]="cursor"
@@ -9,12 +9,12 @@
             (dblclick)="onDoubleClick($event)"
             (wheel)="onWheel($event)"></canvas>
 
-    <!-- A story's name, edited in place over its ribbon block -->
+    <!-- A merged group's name, edited in place over its ribbon block -->
     @if (renaming; as r) {
       <input #nameInput
              class="story-name-input"
              type="text"
-             aria-label="Story name"
+             aria-label="Name of the merged file"
              [style.left.px]="r.left"
              [style.width.px]="r.width"
              [value]="r.name"

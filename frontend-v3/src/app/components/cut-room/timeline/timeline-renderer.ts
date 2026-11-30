@@ -82,7 +82,7 @@ export class TimelineRenderer {
       ctx.font = '12px -apple-system, "Segoe UI", sans-serif';
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'center';
-      ctx.fillText('Drag highlights here from the bin, or tick them in Scout.', W / 2, scene.laneTop + scene.laneHeight / 2);
+      ctx.fillText('Drag highlights here from the left, or tick them in Scout.', W / 2, scene.laneTop + scene.laneHeight / 2);
       ctx.textAlign = 'start';
     }
 
@@ -92,9 +92,9 @@ export class TimelineRenderer {
       let x0 = this.timeToX(scene, clip.start);
       let x1 = this.timeToX(scene, clip.end);
       if (x1 < 0 || x0 > W) return; // off-screen
-      // A gap between files; a story's clips touch.
-      if (clip.startsFile && i > 0) x0 += FILE_GAP_PX / 2;
-      if (next?.startsFile) x1 -= FILE_GAP_PX / 2;
+      // A gap between pieces; a merged group's clips touch.
+      if (clip.startsPiece && i > 0) x0 += FILE_GAP_PX / 2;
+      if (next?.startsPiece) x1 -= FILE_GAP_PX / 2;
       if (x1 - x0 < 1) x1 = x0 + 1;
       this.drawClip(ctx, scene, clip, x0, x1, W);
     });
@@ -105,8 +105,8 @@ export class TimelineRenderer {
     // Ruler last-but-one so clips never bleed over it.
     this.drawRuler(ctx, scene, W);
 
-    // Stories ribbon in its band directly under the ruler (no-op with zero stories).
-    this.drawStoriesRibbon(ctx, scene, W);
+    // The ribbon in its band directly under the ruler: merged groups and files being edited.
+    this.drawRibbon(ctx, scene, W);
 
     // Where an in-flight drag would land — under the playhead.
     this.drawMoveInsertion(ctx, scene, W, H);
@@ -357,11 +357,12 @@ export class TimelineRenderer {
   }
 
   /**
-   * Draw the stories ribbon in its band directly under the ruler: each story as one block over
-   * its clips, carrying its name. The story under the playhead is outlined white. No-op with zero
-   * stories.
+   * Draw the ribbon in its band directly under the ruler: each merged group as one orange block
+   * over its clips, carrying its name, and each piece back from a file as "Editing File N" (a
+   * loose clip's block outlined rather than filled). The piece under the playhead is outlined
+   * white.
    */
-  private drawStoriesRibbon(ctx: CanvasRenderingContext2D, scene: TimelineScene, W: number): void {
+  private drawRibbon(ctx: CanvasRenderingContext2D, scene: TimelineScene, W: number): void {
     const top = RULER_H;
     const h = RIBBON_H;
     // Band background + bottom hairline separating it from the tracks.
@@ -377,8 +378,8 @@ export class TimelineRenderer {
 
     const by = top + 2;
     const bh = h - 4;
-    for (const s of scene.stories) {
-      if (s.id === scene.renamingStoryId) continue; // the name input sits there
+    for (const s of scene.ribbon) {
+      if (s.storyId && s.storyId === scene.renamingStoryId) continue; // the name input sits there
       const x0 = this.timeToX(scene, s.start) + FILE_GAP_PX / 2;
       const x1 = this.timeToX(scene, s.end) - FILE_GAP_PX / 2;
       if (x1 <= x0) continue;
@@ -389,21 +390,25 @@ export class TimelineRenderer {
       if (bw <= 0.5) continue;                     // collapsed at this zoom
       ctx.save();
       this.roundRectPath(ctx, bx0, by, bw, bh, 3);
-      ctx.fillStyle = ORANGE;
-      ctx.globalAlpha = s.focused ? 1 : 0.72;
-      ctx.fill();
-      ctx.globalAlpha = 1;
-      if (s.focused) {
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
+      const filled = !!s.storyId;
+      if (filled) {
+        ctx.fillStyle = ORANGE;
+        ctx.globalAlpha = s.focused ? 1 : 0.72;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      } else {
+        ctx.fillStyle = 'rgba(255, 107, 53, 0.14)';
+        ctx.fill();
       }
-      if (bw > 22 && s.name) {
+      ctx.strokeStyle = s.focused ? '#ffffff' : ORANGE;
+      ctx.lineWidth = s.focused || !filled ? 1.5 : 0;
+      if (ctx.lineWidth) ctx.stroke();
+      if (bw > 22 && s.label) {
         ctx.clip();
-        ctx.fillStyle = '#1a0e08';
+        ctx.fillStyle = filled ? '#1a0e08' : '#ff9a6e';
         ctx.font = '600 10.5px -apple-system, "Segoe UI", sans-serif';
         ctx.textBaseline = 'middle';
-        ctx.fillText(ellipsize(ctx, s.name, bw - 10), bx0 + 5, by + bh / 2 + 0.5);
+        ctx.fillText(ellipsize(ctx, s.label, bw - 10), bx0 + 5, by + bh / 2 + 0.5);
       }
       ctx.restore();
     }
