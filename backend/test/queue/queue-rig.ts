@@ -286,6 +286,7 @@ export function makeRig(lanes: StubLanes | CrucibleLanesService = new StubLanes(
     {} as never,
     {} as never,
     {} as never,
+    {} as never,
     lanes as never,
     readiness as never,
   );
