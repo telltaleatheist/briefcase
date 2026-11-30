@@ -56,6 +56,8 @@ interface ElectronAPI {
   navigateToQueue: () => Promise<{ success: boolean }>;
   /** Bring the main window (the Library) to the front, from Scout's own window. */
   showLibrary: () => Promise<{ success: boolean; error?: string }>;
+  /** Tell the File menu whether this window shows the Cut Room (its Export… is enabled only then). */
+  setCutRoomShowing: (showing: boolean) => void;
   // Web capture
   captureWebPage: (options: { url: string; savePath: string; timeout?: number }) => Promise<{
     success: boolean;
@@ -129,6 +131,7 @@ contextBridge.exposeInMainWorld('electron', {
   consolidateGroups: () => ipcRenderer.invoke('consolidate-groups'),
   navigateToQueue: () => ipcRenderer.invoke('navigate-to-queue'),
   showLibrary: () => ipcRenderer.invoke('show-library'),
+  setCutRoomShowing: (showing: boolean) => ipcRenderer.send('cut-room:showing', showing),
   // Web capture
   captureWebPage: (options: { url: string; savePath: string; timeout?: number }) => ipcRenderer.invoke('capture-web-page', options),
   fetchFavicon: (domain: string, saveDir: string) => ipcRenderer.invoke('fetch-favicon', domain, saveDir)
@@ -183,6 +186,11 @@ ipcRenderer.on('request-all-tabs', (_, targetGroupNumber: number) => {
 // Listen for restore-tab-state events (when a new window is created with existing tab data)
 ipcRenderer.on('restore-tab-state', (_, tabData: any) => {
   window.dispatchEvent(new CustomEvent('electron-restore-tab-state', { detail: tabData }));
+});
+
+// File > Export… chosen while this window shows the Cut Room
+ipcRenderer.on('menu-export', () => {
+  window.dispatchEvent(new CustomEvent('electron-cut-room-export'));
 });
 
 // Listen for navigate-to-queue events (from popout editor → main window)

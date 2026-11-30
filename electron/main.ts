@@ -9,6 +9,7 @@ import { BackendService } from './services/backend-service';
 import { TrayService } from './services/tray-service';
 import { UserDataMigration } from './services/user-data-migration';
 import { setupIpcHandlers } from './ipc/ipc-handlers';
+import { AppMenu } from './services/app-menu';
 import { UpdateService } from './services/update-service';
 import { LogUtil } from './utilities/log-util';
 
@@ -208,6 +209,9 @@ app.whenReady().then(async () => {
     // Set up IPC handlers — pass the single UpdateService so it isn't
     // constructed twice (which would register duplicate autoUpdater listeners).
     setupIpcHandlers(windowService, backendService, updateService);
+
+    // The application menu, with File > Export… for the Cut Room.
+    new AppMenu().install();
 
     // Start backend server with retry logic for first-time installs
     let backendStarted = await backendService.startBackendServer();
