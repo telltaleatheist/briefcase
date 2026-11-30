@@ -9,7 +9,7 @@ import { migrateAnalysisSectionsRanker } from './ranker-migration';
 import { migrateChaptersOutline } from './chapter-outline';
 import { removeEditorRows, restoreEditorRows, updateSectionText, type EditorRowIds, type EditorRows } from './editor-rows';
 import { sweepOrphans } from './orphan-sweep';
-import { readCutRoom, writeCutRoom, type StoredCutRoom } from './cut-room';
+import { migrateCutRoomProjects, readCutRoom, readCutRoomExport, recordCutRoomExport, writeCutRoom, type StoredCutRoom } from './cut-room';
 import { deleteTranscriptWords, ensureTranscriptWordsTable, readTranscriptWords, writeTranscriptWords, type StoredWords, type TimedWord, type WordSource } from './transcript-words';
 import { FilenameDateUtil } from '../common/utils/filename-date.util';
 import {
@@ -2131,31 +2131,8 @@ export class DatabaseService {
       );
     }
 
-    // Migration 34: cut_rooms, each video's Cut Room in Scout (its timeline
-    // order, trims, stories, names and joins) as one JSON document, read and
-    // written whole (database/cut-room.ts). Runs on a new library too: this
-    // is where the table is made. It goes with its video by cascade.
-    try {
-      const exists = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'cut_rooms'").get();
-      if (!exists) {
-        db.exec(`
-          CREATE TABLE cut_rooms (
-            video_id TEXT PRIMARY KEY,
-            state TEXT NOT NULL,
-            updated_at TEXT NOT NULL,
-            FOREIGN KEY (video_id) REFERENCES videos(id) ON DELETE CASCADE
-          );
-        `);
-        this.saveDatabase();
-        this.logger.log('Migration complete: cut_rooms table created');
-      }
-    } catch (migrationError: any) {
-      throw new Error(
-        `Library database migration failed: ${migrationError?.message || 'Unknown error'}. ` +
-        `Loading was aborted because continuing with an out-of-date schema would corrupt data. ` +
-        `Check that the library volume is mounted and writable, then reopen the library.`,
-      );
-    }
+    // Migration 34 made cut_rooms, the first Cut Room's one-document store.
+    // Migration 36 replaced it with projects; nothing makes it any more.
 
     // Migration 35: transcript_words, every word of a video's transcript with
     // its own start and end (database/transcript-words.ts), kept from the
@@ -2166,6 +2143,24 @@ export class DatabaseService {
       if (ensureTranscriptWordsTable(db)) {
         this.saveDatabase();
         this.logger.log('Migration complete: transcript_words table created');
+      }
+    } catch (migrationError: any) {
+      throw new Error(
+        `Library database migration failed: ${migrationError?.message || 'Unknown error'}. ` +
+        `Loading was aborted because continuing with an out-of-date schema would corrupt data. ` +
+        `Check that the library volume is mounted and writable, then reopen the library.`,
+      );
+    }
+
+    // Migration 36: the Cut Room as projects (database/cut-room.ts):
+    // cut_room_projects, cut_room_clips and cut_room_sources. The old
+    // one-document cut_rooms table goes with what it held (test data only, by
+    // the user's decision: not carried over). Runs on a new library too: this
+    // is where the tables are made.
+    try {
+      if (migrateCutRoomProjects(db)) {
+        this.saveDatabase();
+        this.logger.log('Migration complete: Cut Room projects tables ready (the old cut_rooms table is gone)');
       }
     } catch (migrationError: any) {
       throw new Error(
@@ -3469,6 +3464,19 @@ export class DatabaseService {
    */
   saveCutRoomAt(dbPath: string, videoId: string, state: unknown): string {
     return this.withDatabaseAt(dbPath, (db) => writeCutRoom(db, videoId, state));
+  }
+
+  /**
+   * Note the file a Cut Room project's export made, in the library at
+   * `dbPath` (the export job's library). False when the project is gone.
+   */
+  recordCutRoomExportAt(dbPath: string, projectId: string, filePath: string): boolean {
+    return this.withDatabaseAt(dbPath, (db) => recordCutRoomExport(db, projectId, filePath));
+  }
+
+  /** The file a Cut Room project's last export made, in the library at `dbPath`, or null. */
+  getCutRoomExportAt(dbPath: string, projectId: string): string | null {
+    return this.withDatabaseAt(dbPath, (db) => readCutRoomExport(db, projectId));
   }
 
   /**

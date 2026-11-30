@@ -939,8 +939,11 @@ export class DatabaseController {
 
   /**
    * GET /api/database/videos/:videoId/cut-room
-   * The video's Cut Room in the open library (`state` null when it has none),
-   * with that library's id: the Cut Room's saves name it, so they land there.
+   * The video's Cut Room in the open library: its projects (each with its
+   * clips, its export record and the file its last export made) and the other
+   * videos whose highlights it lists (`state` null when it has none), with
+   * that library's id, captured now: the Cut Room's saves name it, so they
+   * land there whatever library is open by then.
    */
   @Get('videos/:videoId/cut-room')
   getCutRoom(@Param('videoId') videoId: string) {
@@ -959,9 +962,9 @@ export class DatabaseController {
 
   /**
    * PUT /api/database/videos/:videoId/cut-room
-   * Body `{ libraryId, state }`: store the video's Cut Room (an empty timeline
-   * removes it) in the library it was loaded from, which need not be the one
-   * open now (database/cut-room.ts).
+   * Body `{ libraryId, state }`: store the video's Cut Room whole (no projects
+   * and no sources removes it) in the library it was loaded from, which need
+   * not be the one open now (database/cut-room.ts).
    */
   @Put('videos/:videoId/cut-room')
   saveCutRoom(@Param('videoId') videoId: string, @Body() body: { libraryId?: string; state?: unknown }) {
@@ -979,6 +982,26 @@ export class DatabaseController {
     } catch (error: any) {
       this.logger.error(`Failed to save the Cut Room of video ${videoId} in library ${library.id}: ${error?.message}`);
       throw new HttpException({ success: false, error: error?.message || 'Failed to save the Cut Room' }, HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  /**
+   * GET /api/database/videos/:videoId/cut-room/projects/:projectId/export?libraryId=
+   * The file a Cut Room project's last export made (`path` null until an
+   * export of it has finished), read from the library the Cut Room was
+   * loaded from.
+   */
+  @Get('videos/:videoId/cut-room/projects/:projectId/export')
+  getCutRoomExport(@Param('projectId') projectId: string, @Query('libraryId') libraryId?: string) {
+    const library = this.libraryManagerService.getAllLibraries().find((lib) => lib.id === libraryId);
+    if (!library) {
+      throw new HttpException({ success: false, error: `Unknown library: ${libraryId ?? '(none)'}` }, HttpStatus.NOT_FOUND);
+    }
+    try {
+      return { success: true, path: this.databaseService.getCutRoomExportAt(library.databasePath, projectId) };
+    } catch (error: any) {
+      this.logger.error(`Failed to read the export of Cut Room project ${projectId}: ${error?.message}`);
+      throw new HttpException({ success: false, error: error?.message || 'Failed to read the export' }, HttpStatus.INTERNAL_SERVER_ERROR);
     }
   }
 
