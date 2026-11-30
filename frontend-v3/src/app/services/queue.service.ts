@@ -1348,6 +1348,7 @@ export class QueueService implements OnDestroy {
       'normalize': 'normalize-audio',
       'normalize-audio': 'normalize-audio',
       'transcribe': 'transcribe',
+      'align-words': 'align-words',
       'analyze': 'ai-analyze',
       'analyze-webpage': 'analyze-webpage',
       'export-clip': 'export-clip',
@@ -1563,6 +1564,11 @@ export class QueueService implements OnDestroy {
       // No options: the asr model is Settings › Transcription's, and speech is
       // transcribed in its own language (P7). Stale keys on old jobs are dropped.
       backendTasks.push({ type: 'transcribe', options: {} });
+    }
+
+    // Words for the transcript the video has (Crucible's aligner); no options.
+    if (tasks.some(t => t.type === 'align-words')) {
+      backendTasks.push({ type: 'align-words', options: {} });
     }
 
     const exportClipTask = tasks.find(t => t.type === 'export-clip');

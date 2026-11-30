@@ -135,6 +135,26 @@
                 <ng-container *ngTemplateOutlet="aiRun; context: { $implicit: 'transcribeSelection' }" />
               }
             </div>
+            <div class="pipe-row">
+              @switch (wordsRow().kind) {
+                @case ('timed') {
+                  <span class="state done" aria-hidden="true">✓</span>
+                  <span>Words timed</span>
+                }
+                @case ('untimed') {
+                  <span class="state pending" aria-hidden="true">—</span>
+                  <span [title]="wordsRow().why">Words timed</span>
+                  <ng-container *ngTemplateOutlet="aiRun; context: { $implicit: 'alignWordsSelection' }" />
+                }
+                @default {
+                  <span class="state pending" aria-hidden="true">—</span>
+                  <span>Words timed</span>
+                  @if (wordsRow().note; as note) {
+                    <span class="run muted" [title]="wordsRow().why">{{ note }}</span>
+                  }
+                }
+              }
+            </div>
           }
           <div class="pipe-row">
             @if (single.hasAnalysis) {

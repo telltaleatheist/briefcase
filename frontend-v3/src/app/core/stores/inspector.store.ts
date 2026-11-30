@@ -2,7 +2,9 @@ import { Injectable, computed, effect, inject, signal } from '@angular/core';
 import { Subscription } from 'rxjs';
 import { VideoItem } from '../../models/video.model';
 import { LibraryService } from '../../services/library.service';
+import { WebsocketService } from '../../services/websocket.service';
 import { classifyItemKind } from '../item-kind';
+import { LibraryItemsStore } from './library-items.store';
 import { SelectionStore } from './selection.store';
 
 /** One transcript cue (timestamp only present when the source had them). */
@@ -82,7 +84,7 @@ export class InspectorStore {
   private selectionStore = inject(SelectionStore);
 
   /** Flattened library items, kept fresh by the workspace host. */
-  private libraryItems = signal<VideoItem[]>([]);
+  private libraryItems = inject(LibraryItemsStore).items;
 
   /** Selected library items (queue/staging rows excluded). */
   selectedItems = computed(() =>
@@ -119,7 +121,38 @@ export class InspectorStore {
   /** Bumped by retryTranscript() to re-run the fetch after a failure. */
   private transcriptRetryCounter = signal(0);
 
+  /**
+   * The single selected video's words with times: how many it has (0: its
+   * transcript has none, so Align Words is offered), or the read failing.
+   * Null while unknown, and for an item with no transcript.
+   */
+  words = signal<{ videoId: string; count: number } | { videoId: string; error: string } | null>(null);
+
   constructor() {
+    // Words are stored or removed by a transcription, an alignment or a
+    // deleted transcript: the event carries the new count, so nothing is read again.
+    inject(WebsocketService).onTranscriptWordsChanged(change => {
+      if (this.words()?.videoId === change.videoId) {
+        this.words.set({ videoId: change.videoId, count: change.wordCount });
+      }
+    });
+
+    effect(onCleanup => {
+      const item = this.singleItem();
+      if (!item || classifyItemKind(item) !== 'video' || !item.hasTranscript) {
+        this.words.set(null);
+        return;
+      }
+      if (this.words()?.videoId === item.id) return;
+      this.words.set(null);
+      const sub = this.libraryService.getTranscriptWordCount(item.id).subscribe({
+        next: count => this.words.set({ videoId: item.id, count }),
+        error: error =>
+          this.words.set({ videoId: item.id, error: error?.error?.error || error?.message || 'the request failed' }),
+      });
+      onCleanup(() => sub.unsubscribe());
+    }, { allowSignalWrites: true });
+
     effect(onCleanup => {
       this.transcriptRetryCounter(); // retry dependency
       const item = this.singleItem();
@@ -173,14 +206,10 @@ export class InspectorStore {
     this.transcriptRetryCounter.update(n => n + 1);
   }
 
-  /** Called by the workspace host whenever its week data changes. */
-  setLibraryItems(items: VideoItem[]): void {
-    this.libraryItems.set(items);
-  }
-
   /** Called by the workspace host on destroy. */
   reset(): void {
     this.libraryItems.set([]);
+    this.words.set(null);
     this.transcript.set(null);
     this.transcriptLoading.set(false);
     this.transcriptError.set(null);

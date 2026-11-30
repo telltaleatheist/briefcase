@@ -32,6 +32,7 @@ export type BackendTaskType =
   | 'normalize-audio'
   | 'process-video'
   | 'transcribe'
+  | 'align-words'
   | 'analyze'
   | 'analyze-webpage'
   | 'export-clip'
@@ -1019,6 +1020,17 @@ export class LibraryService {
         throw error;
       })
     );
+  }
+
+  /**
+   * How many words with times the video's transcript has (0: none, as for a
+   * video transcribed before words were kept, which Align Words fills in).
+   * GET /api/database/videos/:id/words
+   */
+  getTranscriptWordCount(videoId: string): Observable<number> {
+    return this.http
+      .get<{ words: unknown[] | null }>(`${this.API_BASE}/database/videos/${videoId}/words`)
+      .pipe(map(response => response.words?.length ?? 0));
   }
 
   /**

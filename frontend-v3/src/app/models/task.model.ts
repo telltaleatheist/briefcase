@@ -1,4 +1,15 @@
-export type TaskType = 'download-import' | 'fix-aspect-ratio' | 'normalize-audio' | 'transcribe' | 'ai-analyze' | 'analyze-webpage' | 'export-clip' | 'export-story';
+export type TaskType = 'download-import' | 'fix-aspect-ratio' | 'normalize-audio' | 'transcribe' | 'align-words' | 'ai-analyze' | 'analyze-webpage' | 'export-clip' | 'export-story';
+
+/**
+ * The label of "Align Words": the words of a transcript the video already
+ * has, placed in time by Crucible's aligner (for a video transcribed before
+ * word timings were kept). A queue task, not a pipeline step: it is asked for
+ * from the library's context menu or the inspector, never configured.
+ */
+export const ALIGN_WORDS_LABEL = 'Align Words';
+
+/** Why Align Words can't run for a video with no transcript. */
+export const ALIGN_WORDS_NEEDS_TRANSCRIPT = 'Align Words places the words of a transcript in time. Transcribe the video first.';
 
 export interface Task {
   type: TaskType;
@@ -61,6 +72,12 @@ export interface JobRequest {
   url?: string;
   fileIds?: string[];
   tasks: TaskType[];
+}
+
+/** A task type's label for the queue: a pipeline step's, or Align Words'; the type itself for anything else. */
+export function taskTypeLabel(type: TaskType): string {
+  if (type === 'align-words') return ALIGN_WORDS_LABEL;
+  return AVAILABLE_TASKS.find(t => t.type === type)?.label ?? type;
 }
 
 export const AVAILABLE_TASKS: Task[] = [

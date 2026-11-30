@@ -5,6 +5,7 @@ import { ScrollingModule, CdkVirtualScrollViewport } from '@angular/cdk/scrollin
 import { DragDropModule, CdkDragDrop, moveItemInArray } from '@angular/cdk/drag-drop';
 import { trigger, transition, style, animate } from '@angular/animations';
 import { VideoWeek, VideoItem, VideoContextMenuAction, ItemProgress, VideoChild, ChildrenConfig, ChildStatus, DeleteMode } from '../../models/video.model';
+import { ALIGN_WORDS_LABEL, ALIGN_WORDS_NEEDS_TRANSCRIPT } from '../../models/task.model';
 import { highlightPieces, TranscriptMoment } from '../../models/library-search.model';
 import { ContextMenuComponent } from '../context-menu/context-menu.component';
 import { ContextMenuPosition } from '../../models/file.model';
@@ -440,11 +441,12 @@ export class CascadeComponent implements OnDestroy {
    * An AI menu item: as is when Crucible is ready; otherwise disabled with the
    * reason as its tooltip, followed by the one door (Start / Install / Connect).
    */
-  private aiActions(item: VideoContextMenuAction): VideoContextMenuAction[] {
-    if (this.readiness.ready()) return [item];
-    const locked: VideoContextMenuAction = { ...item, disabled: true, title: this.readiness.reason() };
+  private aiActions(...items: VideoContextMenuAction[]): VideoContextMenuAction[] {
+    if (this.readiness.ready()) return items;
+    // An item already disabled keeps its own reason (Align Words with no transcript).
+    const locked = items.map(item => (item.disabled ? item : { ...item, disabled: true, title: this.readiness.reason() }));
     const door = this.readiness.doorLabel();
-    return door ? [locked, { label: door, icon: '', action: 'crucibleDoor', title: this.readiness.reason() }] : [locked];
+    return door ? [...locked, { label: door, icon: '', action: 'crucibleDoor', title: this.readiness.reason() }] : locked;
   }
 
   contextMenuActions = computed<VideoContextMenuAction[]>(() => {
@@ -734,7 +736,13 @@ export class CascadeComponent implements OnDestroy {
 
     // Processing actions
     actions.push({ label: `Refresh Thumbnail${countSuffix}`, icon: '🖼️', action: 'refreshThumbnail' });
-    actions.push(...this.aiActions({ label: `Run Analysis${countSuffix}`, icon: '', action: 'analyze' }));
+    // Align Words places the words of a transcript the video already has, so
+    // it needs one among the videos it would act on (those without are skipped).
+    const actedOn = selectedVideos.length > 0 ? selectedVideos : video ? [video] : [];
+    const alignWords: VideoContextMenuAction = actedOn.some(v => v.hasTranscript === true)
+      ? { label: `${ALIGN_WORDS_LABEL}${countSuffix}`, icon: '', action: 'alignWords' }
+      : { label: `${ALIGN_WORDS_LABEL}${countSuffix}`, icon: '', action: 'alignWords', disabled: true, title: ALIGN_WORDS_NEEDS_TRANSCRIPT };
+    actions.push(...this.aiActions({ label: `Run Analysis${countSuffix}`, icon: '', action: 'analyze' }, alignWords));
     actions.push({ label: `Move to...${countSuffix}`, icon: '📦', action: 'moveToLibrary' });
 
     // Final divider and delete/remove
@@ -965,6 +973,10 @@ export class CascadeComponent implements OnDestroy {
 
       case 'analyze':
         this.videoAction.emit({ action: 'analyze', videos });
+        break;
+
+      case 'alignWords':
+        this.videoAction.emit({ action: 'alignWords', videos });
         break;
 
       case 'crucibleDoor':

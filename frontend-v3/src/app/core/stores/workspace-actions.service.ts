@@ -44,6 +44,8 @@ export type WorkspaceAction =
   | { type: 'locateVideo'; videoId: string }
   | { type: 'viewInfo' }
   | { type: 'transcribeSelection' }
+  // Align the words of the selection's transcripts (Crucible's aligner)
+  | { type: 'alignWordsSelection' }
   | { type: 'analyzeSelection' }
   // Queue the chosen pipeline steps, in order, for every selected video
   | { type: 'processSelection'; steps: PipelineStep[] }

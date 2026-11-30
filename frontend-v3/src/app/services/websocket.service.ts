@@ -89,6 +89,18 @@ export interface VideoPathUpdated {
   timestamp: string;
 }
 
+/**
+ * A video's stored words changed (`transcript-words-changed`): a transcription
+ * or an alignment stored them, or its transcript was deleted with them.
+ */
+export interface TranscriptWordsChanged {
+  videoId: string;
+  /** How many words the video has now (0: none). */
+  wordCount: number;
+  /** Where they came from, or null when it has none. */
+  source: 'asr' | 'align' | null;
+}
+
 export interface AnalysisCompleted {
   videoId: string;
   suggestedTitle: string;
@@ -155,6 +167,7 @@ export class WebsocketService implements OnDestroy {
   private queueLanesCallbacks: ((event: LanesStatus) => void)[] = [];
   private videoRenamedCallbacks: ((event: VideoRenamed) => void)[] = [];
   private videoPathUpdatedCallbacks: ((event: VideoPathUpdated) => void)[] = [];
+  private transcriptWordsChangedCallbacks: ((event: TranscriptWordsChanged) => void)[] = [];
   private analysisCompletedCallbacks: ((event: AnalysisCompleted) => void)[] = [];
   private suggestionRejectedCallbacks: ((event: SuggestionRejected) => void)[] = [];
   private videoAddedCallbacks: ((event: VideoAdded) => void)[] = [];
@@ -311,6 +324,10 @@ export class WebsocketService implements OnDestroy {
       this.dispatch(this.videoPathUpdatedCallbacks, event);
     });
 
+    this.socket.on('transcript-words-changed', (event: TranscriptWordsChanged) => {
+      this.dispatch(this.transcriptWordsChangedCallbacks, event);
+    });
+
     // Analysis events
     this.socket.on('analysis-completed', (event: AnalysisCompleted) => {
       console.log('WS analysis-completed received:', event);
@@ -459,6 +476,14 @@ export class WebsocketService implements OnDestroy {
     this.videoPathUpdatedCallbacks.push(callback);
     return () => {
       this.videoPathUpdatedCallbacks = this.videoPathUpdatedCallbacks.filter(cb => cb !== callback);
+    };
+  }
+
+  /** A video's stored words changed (a transcription, an alignment, a deleted transcript). */
+  onTranscriptWordsChanged(callback: (event: TranscriptWordsChanged) => void): () => void {
+    this.transcriptWordsChangedCallbacks.push(callback);
+    return () => {
+      this.transcriptWordsChangedCallbacks = this.transcriptWordsChangedCallbacks.filter(cb => cb !== callback);
     };
   }
 

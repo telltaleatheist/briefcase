@@ -11,6 +11,7 @@ import { SelectionStore } from '../../core/stores/selection.store';
 import { WorkspaceAction, WorkspaceActionsService } from '../../core/stores/workspace-actions.service';
 import { formatBytes, formatDate } from '../../core/format';
 import { QueueJob } from '../../models/queue-job.model';
+import { ALIGN_WORDS_NEEDS_TRANSCRIPT } from '../../models/task.model';
 import { CrucibleReadinessService } from '../../services/crucible-readiness.service';
 import { QueueService } from '../../services/queue.service';
 import { VideoTab } from '../../services/tabs.service';
@@ -62,6 +63,24 @@ export class InspectorPanelComponent {
   /** Whether Crucible is there for the Transcribe / Analyze "Run" affordances. */
   readiness = inject(CrucibleReadinessService);
   private destroyRef = inject(DestroyRef);
+
+  /**
+   * The single selected video's "Words timed" Pipeline row: done, or offering
+   * Align Words (its transcript's words have no times), or why it can't say
+   * (no transcript, still reading, the read failed).
+   */
+  wordsRow = computed<{ kind: 'timed' | 'untimed' | 'other'; note?: string; why?: string }>(() => {
+    const item = this.store.singleItem();
+    if (!item?.hasTranscript) return { kind: 'other', note: 'Needs a transcript', why: ALIGN_WORDS_NEEDS_TRANSCRIPT };
+    const words = this.store.words();
+    if (!words || words.videoId !== item.id) return { kind: 'other' };
+    if ('error' in words) return { kind: 'other', note: 'Unknown', why: `The words could not be read (${words.error}).` };
+    if (words.count > 0) return { kind: 'timed' };
+    return {
+      kind: 'untimed',
+      why: 'This transcript was made before word timings were kept. Align Words places its words in time on Crucible.',
+    };
+  });
 
   /** Collections ("tabs") for the Add to Collection menu. */
   collections = input<VideoTab[]>([]);

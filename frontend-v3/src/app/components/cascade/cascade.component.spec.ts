@@ -4,6 +4,7 @@ import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { provideRouter } from '@angular/router';
 import { of } from 'rxjs';
 import type { CrucibleReadinessView } from '@crucible-wire/readiness-wire';
+import { ALIGN_WORDS_NEEDS_TRANSCRIPT } from '../../models/task.model';
 import { VideoItem } from '../../models/video.model';
 import { CrucibleReadinessService, readinessDoorLabel } from '../../services/crucible-readiness.service';
 import { readinessView } from '../../services/crucible-readiness.testing';
@@ -63,5 +64,35 @@ describe('CascadeComponent Run Analysis gate', () => {
     readiness.view.set(readinessView({ state: 'ready', action: null, server: 'mac' }));
     expect(item('Run Analysis')!.disabled).toBeFalsy();
     expect(item('Start Crucible')).toBeUndefined();
+  });
+
+  describe('Align Words', () => {
+    const transcribed = { ...video, hasTranscript: true } as VideoItem;
+    const ready = () => readiness.view.set(readinessView({ state: 'ready', action: null, server: 'mac' }));
+
+    it('is disabled with the reason for a video with no transcript, even with Crucible ready', () => {
+      ready();
+      const align = item('Align Words')!;
+      expect(align.disabled).toBeTrue();
+      expect(align.title).toBe(ALIGN_WORDS_NEEDS_TRANSCRIPT);
+    });
+
+    it('runs for a transcribed video when Crucible is ready: the library is asked to align its words', () => {
+      ready();
+      fixture.componentInstance.contextMenuVideo.set(transcribed);
+      expect(item('Align Words')!.disabled).toBeFalsy();
+      const emitted: Array<{ action: string; videos: VideoItem[] }> = [];
+      fixture.componentInstance.videoAction.subscribe(e => emitted.push(e));
+      fixture.componentInstance.onContextMenuAction('alignWords');
+      expect(emitted).toEqual([{ action: 'alignWords', videos: [transcribed] }]);
+    });
+
+    it('is disabled with Crucible’s reason when it is not ready, under the one door', () => {
+      fixture.componentInstance.contextMenuVideo.set(transcribed);
+      const align = item('Align Words')!;
+      expect(align.disabled).toBeTrue();
+      expect(align.title).toBe('The Crucible on this computer is not running.');
+      expect(fixture.componentInstance.contextMenuActions().filter(a => a.action === 'crucibleDoor').length).toBe(1);
+    });
   });
 });

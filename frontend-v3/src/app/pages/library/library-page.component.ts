@@ -18,7 +18,7 @@ import { ArchivesTabComponent } from '../../components/archives-tab/archives-tab
 import { VideoWeek, VideoItem, ChildrenConfig, VideoChild, ItemProgress } from '../../models/video.model';
 import { Library, NewLibrary, OpenLibrary } from '../../models/library.model';
 import { QueueItemTask } from '../../models/queue.model';
-import { TaskType, AVAILABLE_TASKS } from '../../models/task.model';
+import { TaskType, ALIGN_WORDS_NEEDS_TRANSCRIPT, taskTypeLabel } from '../../models/task.model';
 import { LibraryService } from '../../services/library.service';
 import { WebsocketService, TaskStarted, TaskCompleted, TaskProgress, TaskFailed, AnalysisCompleted } from '../../services/websocket.service';
 import { CrucibleReadinessService, taskNeedsCrucible } from '../../services/crucible-readiness.service';
@@ -42,6 +42,7 @@ import { QueueSelectionStore } from '../../core/stores/queue-selection.store';
 import { PIPELINE_STEPS, PipelinePresetsService, PipelineStep, PipelineStepType } from '../../core/stores/pipeline-presets.service';
 import { NavigationStore } from '../../core/stores/navigation.store';
 import { InspectorStore } from '../../core/stores/inspector.store';
+import { LibraryItemsStore } from '../../core/stores/library-items.store';
 import { classifyItemKind } from '../../core/item-kind';
 import { SelectionStore } from '../../core/stores/selection.store';
 import { UiSegmentedControlComponent } from '../../ui';
@@ -116,6 +117,7 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
   private workspaceActions = inject(WorkspaceActionsService);
   private queueSelection = inject(QueueSelectionStore);
   private inspectorStore = inject(InspectorStore);
+  private libraryItemsStore = inject(LibraryItemsStore);
   /** Active /collections/:id — scopes the collections view to one collection. */
   protected navStore = inject(NavigationStore);
   private selectionStore = inject(SelectionStore);
@@ -608,6 +610,9 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
         case 'analyzeSelection':
           this.analyzeSelected();
           break;
+        case 'alignWordsSelection':
+          this.alignWordsVideos(this.getSelectedLibraryVideos());
+          break;
         case 'processSelection':
           this.processSelection(action.steps);
           break;
@@ -631,7 +636,7 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
     // Feed the inspector a flattened, deduped snapshot of the library items
     // so the shell's inspector panel can resolve the selection (Phase 3).
     effect(() => {
-      this.inspectorStore.setLibraryItems(this.allLibraryItems());
+      this.libraryItemsStore.set(this.allLibraryItems());
     }, { allowSignalWrites: true });
   }
 
@@ -965,9 +970,8 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
     if (!queueItem) return [];
 
     return queueItem.tasks.map(task => {
-      const taskInfo = AVAILABLE_TASKS.find(t => t.type === task.type);
       // Use "Download" instead of "Download and Import" for cleaner display
-      const label = task.type === 'download-import' ? 'Download' : (taskInfo?.label || task.type);
+      const label = task.type === 'download-import' ? 'Download' : taskTypeLabel(task.type);
       return {
         id: `${queueId}-${task.type}`,
         parentId: video.id,
@@ -1276,6 +1280,7 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
       'download': 'download-import',
       'import': 'download-import',
       'transcribe': 'transcribe',
+      'align-words': 'align-words',
       'analyze': 'ai-analyze',
       'fix-aspect-ratio': 'fix-aspect-ratio',
       'normalize-audio': 'normalize-audio',
@@ -1614,6 +1619,7 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
     this.websocketService.disconnect();
     this.selectionStore.clear();
     this.inspectorStore.reset();
+    this.libraryItemsStore.clear();
 
     if (this.triggerAnalysisTimeout) {
       clearTimeout(this.triggerAnalysisTimeout);
@@ -1920,6 +1926,10 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
         this.analyzeVideos(videosToProcess);
         break;
 
+      case 'alignWords':
+        this.alignWordsVideos(videosToProcess);
+        break;
+
       case 'analyzeWebpage':
         this.analyzeWebpages(videosToProcess);
         break;
@@ -2126,6 +2136,48 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
     }
     this.pipelinePresets.enableSteps(steps);
     this.workspaceActions.revealProcessConfig();
+  }
+
+  /**
+   * Align Words: stage one align-words job per video that has a transcript
+   * (Crucible's aligner places the transcript's words in time, for a video
+   * transcribed before word timings were kept). Staged like every job; the
+   * queue's Start runs them. Videos without a transcript are skipped, saying so.
+   */
+  private alignWordsVideos(videos: VideoItem[]): void {
+    if (videos.length === 0) return;
+    if (!this.readiness.requireReady()) {
+      this.notificationService.warning('Crucible is needed', this.readiness.reason());
+      return;
+    }
+    const transcribed = videos.filter(v => this.isProcessableVideo(v) && v.hasTranscript === true);
+    if (transcribed.length === 0) {
+      this.notificationService.info('Nothing to Align', ALIGN_WORDS_NEEDS_TRANSCRIPT);
+      return;
+    }
+    const skipped = videos.length - transcribed.length;
+    if (skipped > 0) {
+      this.notificationService.info(
+        'Some Skipped',
+        `${skipped} item${skipped === 1 ? ' has' : 's have'} no transcript to align and ${skipped === 1 ? 'was' : 'were'} skipped`
+      );
+    }
+    for (const video of transcribed) {
+      this.queueService.addJob({
+        title: video.name,
+        videoId: video.id,
+        duration: video.duration,
+        thumbnail: video.thumbnailUrl,
+        tasks: [createQueueTask('align-words')],
+        titleResolved: true
+      });
+    }
+    const count = transcribed.length;
+    this.notificationService.success('Added to Queue', `${count} ${count === 1 ? 'video' : 'videos'} added to the queue to align words`);
+    this.setActiveTab('queue');
+    if (this.cascadeComponent) {
+      this.cascadeComponent.clearSelection();
+    }
   }
 
   /**
@@ -2741,8 +2793,7 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
   }
 
   getTaskLabel(type: TaskType): string {
-    const taskInfo = AVAILABLE_TASKS.find(t => t.type === type);
-    return taskInfo?.label || type;
+    return taskTypeLabel(type);
   }
 
   // ========================================
