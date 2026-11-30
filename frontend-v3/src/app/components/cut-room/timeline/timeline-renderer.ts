@@ -16,7 +16,7 @@
 // only outside call it makes is for the waveform it was constructed with.
 
 import { JoinKind } from '../cut-room-model';
-import { chooseTickStep, formatRulerLabel } from './editor-format';
+import { rulerTicks } from '../../../core/ruler-ticks';
 import { TimelineScene, SceneClip } from './timeline-scene';
 import { RULER_H, RIBBON_H, FILE_GAP_PX, JOIN_W, JOIN_H } from './timeline-metrics';
 import {
@@ -267,21 +267,18 @@ export class TimelineRenderer {
     ctx.stroke();
     ctx.globalAlpha = 1;
 
-    const step = chooseTickStep(scene.pxPerSec);
-    const first = Math.max(0, Math.ceil(scene.scrollOffset / step) * step);
     ctx.strokeStyle = '#4a4a50';
     ctx.fillStyle = '#8a8a90';
     ctx.font = '10px -apple-system, "Segoe UI", sans-serif';
     ctx.textBaseline = 'alphabetic';
-    for (let t = first; ; t += step) {
-      const x = this.timeToX(scene, t);
-      if (x > W) break;
-      if (x < 0) continue;
+    const end = scene.scrollOffset + W / scene.pxPerSec;
+    for (const tick of rulerTicks(scene.scrollOffset, end, scene.pxPerSec)) {
+      const x = Math.round(this.timeToX(scene, tick.time)) + 0.5;
       ctx.beginPath();
-      ctx.moveTo(x + 0.5, RULER_H - 8);
-      ctx.lineTo(x + 0.5, RULER_H);
+      ctx.moveTo(x, RULER_H - (tick.major ? 8 : 4));
+      ctx.lineTo(x, RULER_H);
       ctx.stroke();
-      ctx.fillText(formatRulerLabel(t), x + 4, RULER_H - 10);
+      if (tick.label) ctx.fillText(tick.label, x + 3.5, RULER_H - 10);
     }
   }
 

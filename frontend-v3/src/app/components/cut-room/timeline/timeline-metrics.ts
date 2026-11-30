@@ -14,8 +14,9 @@ export const LANE_PAD_TOP = 8;   // space between the ribbon and the clip lane
 export const CLIP_TRACK_H = 88;  // the clip lane: label band on top, waveform below
 export const FILE_GAP_PX = 4;    // empty space between two files (a story's clips touch)
 
-// Zoom (pixels per timeline second) clamp.
-export const ZOOM_MAX = 600;
+// Zoom (pixels per timeline second) clamp. All the way in, a 30 fps frame is 160 px wide and a
+// few frames fill the timeline, so a trim can be put on the frame.
+export const ZOOM_MAX = 4800;
 
 // Hit-testing (CSS px).
 export const EDGE_GRAB_PX = 6;   // how near a clip's side a press trims it

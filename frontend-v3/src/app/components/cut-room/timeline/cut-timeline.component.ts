@@ -2,7 +2,7 @@ import {
   AfterViewInit, ChangeDetectorRef, Component, ElementRef, EventEmitter, Input, NgZone, OnChanges, OnDestroy, Output, ViewChild, inject,
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { formatHms } from '../../../core/format';
+import { formatHms, formatHmsHundredths } from '../../../core/format';
 import {
   CutRoomState, EMPTY_CUT_ROOM, JOIN_LABEL, PlacedClip, TimelineLayout, layoutTimeline, moveClip, nextJoin,
   pieceFileLinks, removeClips, renameStory, setJoin, trimClip,
@@ -674,9 +674,12 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     if (!c) return;
     const delta = g.side === 'in' ? c.boxStart - c.in : c.out - c.boxEnd;
     const sign = delta >= 0 ? '+' : '-';
+    // Both rounded alike, so the time and the change agree: to the hundredth once zoomed in far
+    // enough that a hundredth is a pixel, else to the second.
+    const fine = this.pxPerSec >= 100;
+    const fmt = (t: number) => fine ? formatHmsHundredths(t) : formatHms(Math.round(t));
     this.readout = {
-      // Whole seconds both, rounded alike, so the time and the change agree.
-      text: `${g.side === 'in' ? 'In' : 'Out'} ${formatHms(Math.round(g.side === 'in' ? c.in : c.out))} · ${sign}${formatHms(Math.abs(Math.round(delta)))}`,
+      text: `${g.side === 'in' ? 'In' : 'Out'} ${fmt(g.side === 'in' ? c.in : c.out)} · ${sign}${fmt(Math.abs(delta))}`,
       x: ev.clientX,
       y: ev.clientY,
     };
