@@ -30,7 +30,7 @@
           <button type="button" class="lnk" (click)="retried.emit()">Retry</button>
         }
         @case ('ready') {
-          @if (ready()?.uploader; as who) { <span>· {{ who }}</span> }
+          @if (ready()?.uploader; as who) { <span class="who" [title]="who">· {{ who }}</span> }
           @if (ready()?.isLive && length()) {
             <span>· live for <span class="tc">{{ length() }}</span></span>
           } @else if (length()) {

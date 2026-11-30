@@ -108,17 +108,19 @@
   color: var(--ink-faint);
 
   > span {
+    flex: none;
+  }
+
+  // The uploader gives way first, so the length and size stay whole.
+  > .who {
     flex: 0 1 auto;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
-  > .site {
-    flex: none;
-  }
-
   .err {
+    flex: 0 1 auto;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
