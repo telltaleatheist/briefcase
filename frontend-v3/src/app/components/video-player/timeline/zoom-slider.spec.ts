@@ -1,4 +1,4 @@
-import { ZOOM_SLIDER_MAX, offsetAbout, zoomLevelAt, zoomSliderPos } from './zoom-slider';
+import { ZOOM_SLIDER_MAX, ZOOM_STEP, offsetAbout, wheelPanSeconds, wheelZoomFactor, zoomLevelAt, zoomSliderPos } from './zoom-slider';
 
 describe('Scout zoom slider', () => {
   const max = 960; // a 240 s video, a quarter second across all the way in
@@ -31,5 +31,37 @@ describe('Scout zoom slider', () => {
     expect(offsetAbout(5, 0.5, 4, 240)).toBe(0);
     expect(offsetAbout(235, 0.5, 4, 240)).toBe(180);
     expect(offsetAbout(100, 0.5, 1, 240)).toBe(0);
+  });
+});
+
+describe('wheelZoomFactor', () => {
+  it('zooms in for scrolling up and out for down, by the same amount', () => {
+    const inn = wheelZoomFactor(-100);
+    expect(inn).toBeGreaterThan(1);
+    expect(wheelZoomFactor(100)).toBeCloseTo(1 / inn, 10);
+  });
+  it('a mouse wheel notch is about one button step', () => {
+    expect(wheelZoomFactor(-100)).toBeGreaterThan(1.15);
+    expect(wheelZoomFactor(-100)).toBeLessThan(ZOOM_STEP + 0.01);
+  });
+  it('a Magic Mouse swipe of many small deltas zooms smoothly, far less than a step per event', () => {
+    const events = Array.from({ length: 40 }, () => -4);
+    const total = events.reduce((z, d) => z * wheelZoomFactor(d), 1);
+    expect(wheelZoomFactor(-4)).toBeLessThan(1.01);
+    expect(total).toBeCloseTo(wheelZoomFactor(-160), 10);
+    expect(total).toBeLessThan(2);
+  });
+  it('is the Cut Room\'s rate, reads lines, and ignores no movement', () => {
+    expect(wheelZoomFactor(-200)).toBeCloseTo(Math.exp(200 * 0.0015), 10);
+    expect(wheelZoomFactor(-3, 1)).toBeCloseTo(wheelZoomFactor(-48), 10);
+    expect(wheelZoomFactor(0)).toBe(1);
+  });
+});
+
+describe('wheelPanSeconds', () => {
+  it('pans pixel for pixel', () => {
+    expect(wheelPanSeconds(120, 60, 1200)).toBe(6);
+    expect(wheelPanSeconds(-120, 60, 1200)).toBe(-6);
+    expect(wheelPanSeconds(10, 60, 0)).toBe(0);
   });
 });

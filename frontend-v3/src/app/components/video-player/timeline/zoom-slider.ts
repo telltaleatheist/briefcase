@@ -27,3 +27,28 @@ export function offsetAbout(anchor: number, fraction: number, level: number, dur
   const maxOffset = Math.max(0, duration - visible);
   return Math.max(0, Math.min(maxOffset, anchor - fraction * visible));
 }
+
+/** The − / + buttons' and keys' zoom step. */
+export const ZOOM_STEP = 1.25;
+
+/**
+ * How much ⌘-scroll zooms per pixel scrolled: the Cut Room's rate, so both timelines zoom alike.
+ * A mouse wheel's notch (100 px) is about one button step; a Magic Mouse or trackpad's many small
+ * deltas add up smoothly to the same.
+ */
+export const WHEEL_ZOOM_PER_PX = 0.0015;
+
+/**
+ * The zoom factor for one wheel event, as the Cut Room's: in (above 1) for scrolling up, out for
+ * down, in proportion to how far it scrolled (`deltaMode` 1 is lines, 2 pages).
+ */
+export function wheelZoomFactor(deltaY: number, deltaMode = 0): number {
+  if (!deltaY) return 1;
+  const px = deltaY * (deltaMode === 1 ? 16 : deltaMode === 2 ? 800 : 1);
+  return Math.exp(-px * WHEEL_ZOOM_PER_PX);
+}
+
+/** Seconds to pan for a wheel event of `deltaPx` on a timeline `widthPx` wide showing `visibleSec`: pixel for pixel, as the Cut Room pans. */
+export function wheelPanSeconds(deltaPx: number, visibleSec: number, widthPx: number): number {
+  return widthPx > 0 ? deltaPx * (visibleSec / widthPx) : 0;
+}

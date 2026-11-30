@@ -57,7 +57,7 @@ import { ScoutTitlebarComponent } from './scout-titlebar/scout-titlebar.componen
 import { ScoutTransportComponent } from './transport/scout-transport.component';
 import { BorderAspect, adjacentStart, fasterSpeed, slowerSpeed } from './transport/transport';
 import { TimelineToolbarComponent } from './timeline/timeline-toolbar/timeline-toolbar.component';
-import { offsetAbout, zoomLevelAt, zoomSliderPos } from './timeline/zoom-slider';
+import { offsetAbout, wheelPanSeconds, wheelZoomFactor, ZOOM_STEP, zoomLevelAt, zoomSliderPos } from './timeline/zoom-slider';
 import { UiIconComponent } from '../../ui';
 import { getApiBase } from '../../core/runtime-url';
 import { CrucibleReadinessService } from '../../services/crucible-readiness.service';
@@ -249,7 +249,6 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   @ViewChild(MediaDisplayComponent) videoPlayer?: MediaDisplayComponent;
   @ViewChild('videoPlayerArea', { static: false }) videoPlayerArea?: ElementRef<HTMLDivElement>;
   @ViewChild('analysisSidebar') private analysisSidebar?: ElementRef<HTMLDivElement>;
-  @ViewChild('timelineArea') private timelineArea?: ElementRef<HTMLDivElement>;
   @ViewChild(CutRoomComponent) private cutRoomView?: CutRoomComponent;
 
   // Keyboard shortcuts
@@ -429,23 +428,16 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
       event.preventDefault();
       event.stopPropagation();
 
+      // As the Cut Room zooms: in proportion to how far it scrolled, so a Magic Mouse or
+      // trackpad's stream of small deltas zooms smoothly instead of a whole step per event.
+      const factor = wheelZoomFactor(event.deltaY, event.deltaMode);
+      if (factor === 1) return;
       if (timeline) {
         const rect = timeline.getBoundingClientRect();
-        const mouseX = event.clientX - rect.left;
-        const mousePercent = mouseX / rect.width;
-
-        if (event.deltaY < 0) {
-          this.zoomIn(mousePercent);
-        } else if (event.deltaY > 0) {
-          this.zoomOut(mousePercent);
-        }
+        this.zoomBy(factor, (event.clientX - rect.left) / rect.width);
       } else {
         // Not over timeline, zoom on playhead
-        if (event.deltaY < 0) {
-          this.zoomIn();
-        } else if (event.deltaY > 0) {
-          this.zoomOut();
-        }
+        this.zoomBy(factor);
       }
     } else if (timeline) {
       // Horizontal scroll/pan over timeline without modifiers
@@ -459,8 +451,8 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
         // Use deltaX for horizontal scroll, deltaY for vertical wheel
         const delta = event.deltaX !== 0 ? event.deltaX : event.deltaY;
 
-        // Scroll by a percentage of visible duration
-        const scrollAmount = (delta / 100) * visibleDuration * 0.5;
+        // Pixel for pixel, as the Cut Room pans
+        const scrollAmount = wheelPanSeconds(delta, visibleDuration, timeline.getBoundingClientRect().width);
         const newOffset = Math.max(0, Math.min(maxOffset, state.zoomState.offset + scrollAmount));
 
         this.onZoomChange({
@@ -472,81 +464,36 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   };
 
   zoomIn(targetPercent?: number) {
-    const currentZoom = this.editorState().zoomState;
-    const currentTime = this.editorState().currentTime;
-    const duration = this.editorState().duration;
-
-    // All the way in, a few frames fill the timeline (MIN_VISIBLE_SECONDS).
-    const maxZoom = maxZoomLevel(duration);
-    const newLevel = Math.min(currentZoom.level * 1.25, maxZoom);
-
-    // Calculate the time we want to keep centered
-    let centerTime: number;
-    if (targetPercent !== undefined) {
-      // Mouse position in timeline
-      const currentVisibleDuration = duration / currentZoom.level;
-      centerTime = currentZoom.offset + (targetPercent * currentVisibleDuration);
-    } else {
-      // Use playhead position
-      centerTime = currentTime;
-    }
-
-    // Calculate new offset to keep centerTime at the same position
-    const newVisibleDuration = duration / newLevel;
-    let newOffset: number;
-    if (targetPercent !== undefined) {
-      newOffset = centerTime - (targetPercent * newVisibleDuration);
-    } else {
-      // Center on playhead (middle of screen)
-      newOffset = centerTime - (newVisibleDuration / 2);
-    }
-
-    // Clamp offset to valid range
-    const maxOffset = Math.max(0, duration - newVisibleDuration);
-    newOffset = Math.max(0, Math.min(newOffset, maxOffset));
-
-    this.onZoomChange({
-      level: newLevel,
-      offset: newOffset
-    });
+    this.zoomBy(ZOOM_STEP, targetPercent);
   }
 
   zoomOut(targetPercent?: number) {
+    this.zoomBy(1 / ZOOM_STEP, targetPercent);
+  }
+
+  /**
+   * Zoom by `factor` (above 1 in, below 1 out), keeping the time under the pointer
+   * (`targetPercent` of the timeline's width) where it is, else centring the playhead.
+   * Never past a few frames filling the timeline, nor out past the whole video.
+   */
+  zoomBy(factor: number, targetPercent?: number) {
     const currentZoom = this.editorState().zoomState;
-    const currentTime = this.editorState().currentTime;
     const duration = this.editorState().duration;
+    const newLevel = Math.max(1, Math.min(currentZoom.level * factor, maxZoomLevel(duration)));
+    if (newLevel === currentZoom.level) return;
 
-    // Min zoom is always 1x (full video visible)
-    const newLevel = Math.max(currentZoom.level / 1.25, 1);
-
-    // Calculate the time we want to keep centered
-    let centerTime: number;
-    if (targetPercent !== undefined) {
-      // Mouse position in timeline
-      const currentVisibleDuration = duration / currentZoom.level;
-      centerTime = currentZoom.offset + (targetPercent * currentVisibleDuration);
-    } else {
-      // Use playhead position
-      centerTime = currentTime;
-    }
-
-    // Calculate new offset to keep centerTime at the same position
+    const centerTime = targetPercent !== undefined
+      ? currentZoom.offset + targetPercent * (duration / currentZoom.level)
+      : this.editorState().currentTime;
     const newVisibleDuration = duration / newLevel;
-    let newOffset: number;
-    if (targetPercent !== undefined) {
-      newOffset = centerTime - (targetPercent * newVisibleDuration);
-    } else {
-      // Center on playhead (middle of screen)
-      newOffset = centerTime - (newVisibleDuration / 2);
-    }
-
-    // Clamp offset to valid range
+    const anchored = targetPercent !== undefined
+      ? centerTime - targetPercent * newVisibleDuration
+      : centerTime - newVisibleDuration / 2;
     const maxOffset = Math.max(0, duration - newVisibleDuration);
-    newOffset = Math.max(0, Math.min(newOffset, maxOffset));
 
     this.onZoomChange({
       level: newLevel,
-      offset: newOffset
+      offset: Math.max(0, Math.min(anchored, maxOffset))
     });
   }
 
@@ -1050,7 +997,6 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
     gridSize: 1,
     autoSave: true,
     waveformColor: FCP_AUDIO_GREEN,
-    timelineHeight: 150,
     showThumbnails: true,
     audioMonitoring: false
   });
@@ -1143,9 +1089,6 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   sidebarPoppedOut = signal(false);
   private sidebarWindow: SidebarWindow | null = null;
 
-  // Timeline resizing
-  timelineHeight = signal(300); // The timeline's least height (150 to 600 by its handle); its lanes grow it when they need more
-  isResizing = signal(false);
 
   // Fullscreen mode
   isFullscreen = signal(false);
@@ -3161,39 +3104,6 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
     const time = zoomState.offset + (percentage * visibleDuration);
 
     this.seekTo(Math.max(0, Math.min(time, this.editorState().duration)));
-  }
-
-  // Timeline resize
-  onResizeStart(event: MouseEvent) {
-    event.preventDefault();
-    event.stopPropagation();
-    this.isResizing.set(true);
-
-    // Add visual feedback
-    document.body.style.cursor = 'ns-resize';
-
-    const startY = event.clientY;
-    // From the height it is drawn at, which its lanes may have grown past the one last dragged to,
-    // so the handle moves with the pointer from the first pixel.
-    const startHeight = this.timelineArea?.nativeElement.getBoundingClientRect().height ?? this.timelineHeight();
-
-    const onMouseMove = (e: MouseEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const deltaY = startY - e.clientY;
-      const newHeight = Math.max(150, Math.min(600, startHeight + deltaY));
-      this.timelineHeight.set(newHeight);
-    };
-
-    const onMouseUp = () => {
-      this.isResizing.set(false);
-      document.body.style.cursor = '';
-      document.removeEventListener('mousemove', onMouseMove);
-      document.removeEventListener('mouseup', onMouseUp);
-    };
-
-    document.addEventListener('mousemove', onMouseMove);
-    document.addEventListener('mouseup', onMouseUp);
   }
 
   // Video player events

@@ -1,3 +1,4 @@
+import { wheelPanSeconds } from '../zoom-slider';
 import { Component, Input, Output, EventEmitter } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ZoomState } from '../../../../models/video-editor.model';
@@ -175,8 +176,8 @@ export class TimelineZoomBarComponent {
     // Scroll amount: use deltaX for horizontal scroll, deltaY for vertical wheel
     const delta = event.deltaX !== 0 ? event.deltaX : event.deltaY;
 
-    // Scroll by a percentage of visible duration (5% per wheel tick)
-    const scrollAmount = (delta / 100) * visibleDuration * 0.5;
+    // Pixel for pixel, as the Cut Room pans
+    const scrollAmount = wheelPanSeconds(delta, visibleDuration, (event.currentTarget as HTMLElement).getBoundingClientRect().width);
     const newOffset = Math.max(0, Math.min(maxOffset, this.zoomState.offset + scrollAmount));
 
     this.zoomChange.emit({
