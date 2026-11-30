@@ -53,6 +53,12 @@ import { ContextMenuComponent, ContextMenuAction, ContextMenuPosition } from './
 import { MarkerDialogComponent, MarkerDialogData } from './marker-dialog/marker-dialog.component';
 import { KeyboardShortcutsDialogComponent } from './keyboard-shortcuts-dialog/keyboard-shortcuts-dialog.component';
 import { TabBarComponent } from './tab-bar/tab-bar.component';
+import { ScoutTitlebarComponent } from './scout-titlebar/scout-titlebar.component';
+import { ScoutTransportComponent } from './transport/scout-transport.component';
+import { BorderAspect, adjacentStart, fasterSpeed, slowerSpeed } from './transport/transport';
+import { TimelineToolbarComponent } from './timeline/timeline-toolbar/timeline-toolbar.component';
+import { offsetAbout, zoomLevelAt, zoomSliderPos } from './timeline/zoom-slider';
+import { UiIconComponent } from '../../ui';
 import { getApiBase } from '../../core/runtime-url';
 import { CrucibleReadinessService } from '../../services/crucible-readiness.service';
 import { PipelinePresetsService } from '../../core/stores/pipeline-presets.service';
@@ -195,7 +201,11 @@ const CATEGORY_COLORS: Record<string, string> = {
     ExportDialogComponent,
     KeyboardShortcutsDialogComponent,
     TabBarComponent,
-    CutRoomComponent
+    CutRoomComponent,
+    ScoutTitlebarComponent,
+    ScoutTransportComponent,
+    TimelineToolbarComponent,
+    UiIconComponent
   ],
   templateUrl: './video-player.component.html',
   styleUrls: ['./video-player.component.scss']
@@ -547,6 +557,19 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
     });
   }
 
+  /** The toolbar's zoom slider: zoom about the playhead, which stays where it is on screen (the middle when it is out of view). */
+  onZoomSlider(position: number) {
+    const state = this.editorState();
+    const duration = state.duration;
+    if (!(duration > 0)) return;
+    const level = zoomLevelAt(position, maxZoomLevel(duration));
+    const visible = duration / state.zoomState.level;
+    const onScreen = (state.currentTime - state.zoomState.offset) / visible;
+    const inView = onScreen >= 0 && onScreen <= 1;
+    const anchor = inView ? state.currentTime : state.zoomState.offset + visible / 2;
+    this.onZoomChange({ level, offset: offsetAbout(anchor, inView ? onScreen : 0.5, level, duration) });
+  }
+
   getFullscreenZoomPercent(): number {
     const level = this.editorState().zoomState.level;
     const duration = this.editorState().duration;
@@ -597,7 +620,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   borderWidth = signal<number>(0);
   borderHeight = signal<number>(0);
   showBorder = signal<boolean>(false);
-  borderAspectRatio = signal<'16:9' | '4:3' | '9:16'>('16:9');
+  borderAspectRatio = signal<BorderAspect>('16:9');
   private resizeObserver?: ResizeObserver;
 
   // True once the video has played through to its final frame. Drives the
@@ -1035,24 +1058,23 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   // Computed values
   formattedCurrentTime = computed(() => this.formatTime(this.editorState().currentTime));
   formattedDuration = computed(() => this.formatTime(this.editorState().duration));
-  timelineProgress = computed(() => {
-    const state = this.editorState();
-    return (state.currentTime / state.duration) * 100;
-  });
-
-  // Selection duration formatted as HH:MM:SS
-  formattedSelectionDuration = computed(() => {
+  /** How long the range selection is (seconds), for the toolbar's readout; null with none (or a click's sliver). */
+  selectionLength = computed(() => {
     const selection = this.highlightSelection();
     if (!selection) return null;
+    const length = selection.endTime - selection.startTime;
+    return length >= 0.1 ? length : null;
+  });
 
-    const durationSeconds = selection.endTime - selection.startTime;
-    if (durationSeconds < 0.1) return null; // Too small to display
+  /** Where the transport's Previous and Next go: the nearest highlight start (as the panel lists them) before or after the playhead. */
+  private highlightStarts = computed(() => this.filteredSections().map(s => s.startTime));
+  previousHighlightTime = computed(() => adjacentStart(this.highlightStarts(), this.editorState().currentTime, -1));
+  nextHighlightTime = computed(() => adjacentStart(this.highlightStarts(), this.editorState().currentTime, 1));
 
-    const hrs = Math.floor(durationSeconds / 3600);
-    const mins = Math.floor((durationSeconds % 3600) / 60);
-    const secs = Math.floor(durationSeconds % 60);
-
-    return `${hrs.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+  /** The toolbar's zoom slider, from the zoom level. */
+  zoomSliderPosition = computed(() => {
+    const state = this.editorState();
+    return zoomSliderPos(state.zoomState.level, maxZoomLevel(state.duration));
   });
 
   /**
@@ -1084,6 +1106,18 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
     );
   });
 
+  /** Each category's rows at the current Confirmed / All position, for its chip (on or off). */
+  categoryCounts = computed(() => {
+    const flagFilter = this.flagFilter();
+    const counts = new Map<string, number>();
+    for (const s of this.sections()) {
+      if (!passesFlagFilter(s, flagFilter)) continue;
+      const category = s.category.toLowerCase();
+      counts.set(category, (counts.get(category) ?? 0) + 1);
+    }
+    return counts;
+  });
+
   /**
    * Per-position counts for the filter control, computed over the CATEGORY-
    * filtered set so the numbers on the control match what pressing it produces.
@@ -1110,7 +1144,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   private sidebarWindow: SidebarWindow | null = null;
 
   // Timeline resizing
-  timelineHeight = signal(150); // The timeline's least height; its lanes grow it when they need more
+  timelineHeight = signal(300); // The timeline's least height (150 to 600 by its handle); its lanes grow it when they need more
   isResizing = signal(false);
 
   // Fullscreen mode
@@ -1927,7 +1961,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   }
 
   // Change border aspect ratio
-  onAspectRatioChange(ratio: '16:9' | '4:3' | '9:16') {
+  onAspectRatioChange(ratio: BorderAspect) {
     this.borderAspectRatio.set(ratio);
     // Recalculate border dimensions
     const element = document.querySelector('.video-player-area') as HTMLElement;
@@ -1937,13 +1971,30 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
     }
   }
 
-  // Navigate back to library or close window in popout mode
-  goBack() {
+  /** No tabs left: Scout's own window closes; Scout in the main window goes back to the Library. */
+  private leaveScout() {
     if (this.isPopoutMode) {
       window.close();
     } else {
-      this.router.navigate(['/']);
+      this.router.navigate(['/library']);
     }
+  }
+
+  /**
+   * The titlebar's Library: Scout in its own window brings the main window (the Library) to the
+   * front and stays open with its tabs; Scout in the main window goes back to the Library.
+   */
+  goBack() {
+    const electron = (window as any).electron;
+    if (this.isPopoutMode && electron?.showLibrary) {
+      electron.showLibrary()
+        .then((result: { success: boolean; error?: string }) => {
+          if (!result?.success) this.showEditorError('Could not bring the Library forward', result?.error ?? 'unknown error');
+        })
+        .catch((err: unknown) => this.showEditorError('Could not bring the Library forward', err));
+      return;
+    }
+    this.router.navigate(['/library']);
   }
 
   private updateCategoryFilters(sections: TimelineSection[]): void {
@@ -2045,54 +2096,18 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
     }));
   }
 
-  // Increase playback speed with L key
+  // L: start playing when stopped, else the next speed up
   increasePlaybackSpeed() {
-    const currentRate = this.editorState().playbackRate;
-    const speeds = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4];
-
-    // If not playing, start playing first
     if (!this.editorState().isPlaying) {
       this.togglePlayPause();
       return;
     }
-
-    // Find next higher speed
-    let nextSpeed = currentRate;
-    for (const speed of speeds) {
-      if (speed > currentRate) {
-        nextSpeed = speed;
-        break;
-      }
-    }
-
-    // Max out at 4x
-    if (currentRate >= 4) {
-      nextSpeed = 4;
-    }
-
-    this.setPlaybackRate(nextSpeed);
+    this.setPlaybackRate(fasterSpeed(this.editorState().playbackRate));
   }
 
-  // Decrease playback speed with J key
+  // J: the next speed down
   decreasePlaybackSpeed() {
-    const currentRate = this.editorState().playbackRate;
-    const speeds = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4];
-
-    // Find next lower speed
-    let nextSpeed = currentRate;
-    for (let i = speeds.length - 1; i >= 0; i--) {
-      if (speeds[i] < currentRate) {
-        nextSpeed = speeds[i];
-        break;
-      }
-    }
-
-    // Min out at 0.25x
-    if (currentRate <= 0.25) {
-      nextSpeed = 0.25;
-    }
-
-    this.setPlaybackRate(nextSpeed);
+    this.setPlaybackRate(slowerSpeed(this.editorState().playbackRate));
   }
 
   setVolume(volume: number) {
@@ -2135,8 +2150,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
     this.setTool(EditorTool.HIGHLIGHT);
   }
 
-  onScaleChange(value: string) {
-    const scale = parseFloat(value);
+  onScaleChange(scale: number) {
     this.videoScale.set(scale);
     if (scale > 1.0) {
       this.showBorder.set(true);
@@ -3570,7 +3584,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
       } else {
         // No tabs left, go back to library
         this.activeTabId.set(null);
-        this.goBack();
+        this.leaveScout();
       }
     }
   }
@@ -3602,7 +3616,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
 
     this.tabs.set([]);
     this.activeTabId.set(null);
-    this.goBack();
+    this.leaveScout();
   }
 
   /**
