@@ -3,10 +3,8 @@
 }
 
 .process-config {
-  padding: 12px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-color);
-  border-radius: 10px;
+  // Flat inside its disclosure: no card within a card.
+  padding: 0;
 }
 
 .pc-header {
@@ -166,16 +164,19 @@
   display: flex;
   align-items: stretch;
   border: 1px solid var(--border-color);
-  border-radius: 8px;
-  background: var(--bg-input);
+  border-radius: var(--radius-lg);
+  background: var(--surface-pane-2);
   transition: border-color 120ms ease;
 
-  &:hover:not(.disabled) {
-    border-color: var(--primary-orange);
+  &:hover:not(.disabled):not(.on) {
+    border-color: var(--hairline-strong);
+    background: var(--surface-hover);
   }
 
+  // House card-toggle: the whole card is the checkbox, orange border when on.
   &.on {
-    border-color: rgba(255, 107, 53, 0.5);
+    border-color: var(--accent);
+    background: var(--accent-faint);
   }
 
   // The label fills the card (minus the chevron), so a click anywhere on the

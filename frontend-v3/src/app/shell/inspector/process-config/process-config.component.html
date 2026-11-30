@@ -207,14 +207,14 @@
 
                 <!-- AI model picker: the connected Crucible's options (app-ai-model-select) -->
                 <div class="opt-block">
-                  <label class="opt">
+                  <div class="opt">
                     <span>Model</span>
                     <app-ai-model-select
                       class="opt-model"
                       ariaLabel="AI model"
                       [value]="aiModelValue()"
                       (valueChange)="onAiModelValue($event)" />
-                  </label>
+                  </div>
                   @if (aiModelValue() && !aiModelUnavailable()) {
                     @if (isCurrentModelDefault()) {
                       <span class="opt-note">This is your default model</span>

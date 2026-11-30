@@ -12,8 +12,9 @@
   flex-direction: column;
   min-height: 0;
   overflow: hidden; // the active tab panel owns scrolling
-  background: var(--bg-secondary);
-  border-left: 1px solid var(--border-color);
+  background: var(--surface-pane);
+  color: var(--ink);
+  font-size: var(--text-md);
 }
 
 // ── Disclosure sections: one scroll column, Process then Info ───────────────
@@ -135,11 +136,14 @@
 
 .empty {
   flex: 1;
-  display: grid;
-  place-items: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
   padding: 16px;
-  font-size: 13px;
-  color: var(--text-tertiary);
+  font-size: var(--text-md);
+  color: var(--ink-faint);
   text-align: center;
 }
 
@@ -147,13 +151,13 @@
 .thumb {
   width: 100%;
   aspect-ratio: 16 / 9;
-  border-radius: 8px;
   overflow: hidden;
-  margin-bottom: 12px;
-  background: var(--bg-input);
-  border: 1px solid var(--border-color);
+  background: var(--surface-thumb);
   display: grid;
   place-items: center;
+  color: var(--ink-faint);
+
+  &.icon { background: var(--surface-raised); }
 
   img {
     width: 100%;
@@ -161,38 +165,30 @@
     object-fit: cover;
   }
 
-  .type-icon {
-    font-size: 34px;
-  }
 }
 
 .title {
-  margin: 0 0 2px;
-  font-size: 14px;
+  margin: 12px 14px 0;
+  font-size: 13.5px;
   font-weight: 600;
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
 
-.source {
-  font-size: 11.5px;
-  color: var(--text-secondary);
-  margin-bottom: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 .kv {
   display: grid;
-  grid-template-columns: 82px 1fr;
-  gap: 4px 10px;
-  font-size: 12px;
-  margin: 0 0 14px;
+  grid-template-columns: 90px 1fr;
+  gap: 5px 10px;
+  font-size: var(--text-md);
+  margin: 0 0 12px;
 
   dt {
-    color: var(--text-secondary);
+    color: var(--ink-faint);
   }
+
+  dd.tc { font-family: var(--font-mono); font-size: var(--text-sm); }
+  dd.lnk { color: var(--accent-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   dd {
     margin: 0;
@@ -200,14 +196,6 @@
   }
 }
 
-.section-label {
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--text-tertiary);
-  margin: 14px 0 6px;
-}
 
 .pipe-row {
   display: flex;
@@ -245,11 +233,6 @@
   }
 }
 
-.transcript-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
 
 .transcript-tools {
   display: flex;
@@ -257,8 +240,11 @@
 
   .tool-btn {
     padding: 2px 7px;
-    border: 1px solid var(--border-color);
-    border-radius: 5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border: 1px solid var(--hairline-strong);
+    border-radius: var(--radius-sm);
     background: transparent;
     font-family: inherit;
     font-size: 10.5px;
@@ -280,11 +266,11 @@
   overflow-y: auto;
   font-size: 12.5px;
   line-height: 1.65;
-  color: var(--text-primary);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  padding: 12px 14px;
+  color: var(--ink);
+  background: var(--surface-well);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
   overscroll-behavior: contain;
 
   .flowing {
@@ -379,11 +365,6 @@
   }
 }
 
-.connected-empty {
-  font-size: 12px;
-  color: var(--text-tertiary);
-  font-style: italic;
-}
 
 // Honest mutation-failure line (partial connect / failed remove)
 .connected-error {
@@ -417,86 +398,24 @@
 }
 
 // ── Multi selection ─────────────────────────────────────────────────────────
-.multi-count {
-  font-size: 13px;
-  font-weight: 600;
-  margin-bottom: 10px;
-}
 
-.multi-sub {
-  font-size: 12px;
-  color: var(--text-secondary);
-  margin-bottom: 12px;
-  font-variant-numeric: tabular-nums;
-}
 
-.multi-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
 
-.multi-item {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 5px 7px;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  background: var(--bg-elevated);
-
-  .mi-thumb {
-    flex: none;
-    width: 42px;
-    aspect-ratio: 16 / 9;
-    border-radius: 4px;
-    overflow: hidden;
-    background: var(--bg-input);
-    display: grid;
-    place-items: center;
-
-    img {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-    }
-  }
-
-  .mi-title {
-    flex: 1;
-    min-width: 0;
-    font-size: 12.5px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .mi-dur {
-    flex: none;
-    font-size: 11.5px;
-    color: var(--text-tertiary);
-    font-variant-numeric: tabular-nums;
-  }
-}
 
 // ── Shared ──────────────────────────────────────────────────────────────────
-.actions {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  margin-top: 14px;
-}
 
 .collections-menu {
   min-width: 200px;
-  padding: 6px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-color);
-  border-radius: 10px;
-  box-shadow: 0 12px 32px var(--shadow-color);
+  padding: 5px;
+  background: var(--surface-menu);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-menu);
 
   .menu-item {
-    display: block;
+    display: flex;
+    align-items: center;
+    gap: 8px;
     width: 100%;
     padding: 7px 10px;
     border: 0;
@@ -508,16 +427,13 @@
     text-align: left;
     cursor: pointer;
 
-    &:hover { background: var(--bg-input); }
-    &:focus-visible { outline: 2px solid var(--primary-orange); outline-offset: -2px; }
+    &:hover { background: var(--accent); color: var(--ink-on-accent); }
+    &:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
     &.new {
-      color: var(--primary-orange);
-      font-weight: 600;
-      border-top: 1px solid var(--border-color);
-      border-radius: 0 0 6px 6px;
+      border-top: 1px solid var(--hairline-strong);
+      border-radius: 0 0 var(--radius-sm) var(--radius-sm);
       margin-top: 4px;
-      padding-top: 9px;
     }
   }
 
@@ -528,3 +444,124 @@
     font-style: italic;
   }
 }
+
+// ── The redesign's inspector: preview and title on top, then disclosures ───
+.head {
+  border-bottom: 1px solid var(--pane-edge);
+  padding-bottom: 12px;
+
+  &.multi { padding-top: 14px; }
+
+  .kv { margin: 10px 14px 0; }
+}
+
+.acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 14px 0;
+  flex-wrap: wrap;
+}
+
+.stack {
+  display: flex;
+  padding: 0 14px;
+
+  .st-thumb {
+    width: 64px;
+    height: 36px;
+    margin-right: -20px;
+    border-radius: var(--radius-sm);
+    border: 2px solid var(--surface-pane);
+    background: var(--surface-thumb);
+    overflow: hidden;
+
+    img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  }
+}
+
+.disc { border-bottom: 1px solid var(--hairline); }
+
+.disc-h {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 34px;
+  padding: 0 14px 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: default;
+
+  &:hover { background: var(--row-hover); }
+  &:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+  .chev { color: var(--ink-faint); transition: transform 120ms ease; &.open { transform: rotate(90deg); } }
+  .r { margin-left: auto; font-weight: 400; color: var(--ink-faint); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+}
+
+.disc-b {
+  padding: 2px 14px 14px;
+
+  &.hidden { display: none; }
+}
+
+.muted { color: var(--ink-faint); font-size: var(--text-sm); }
+
+.spark {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  border-radius: 3px;
+  overflow: hidden;
+  margin: 4px 0 10px;
+
+  i { display: block; min-width: 4px; }
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--ink-dim);
+  font-size: var(--text-sm);
+
+  span { display: inline-flex; align-items: center; gap: 6px; }
+  i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+}
+
+.sub-label {
+  margin: 4px 0 4px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.pipe-row .state.pending {
+  width: 12px;
+  height: 12px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--hairline-strong);
+  border-radius: 50%;
+}
+
+.link-btn {
+  margin-top: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-ink);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: default;
+
+  &:hover { text-decoration: underline; }
+}
+
+.transcript-tools { margin-bottom: 8px; }

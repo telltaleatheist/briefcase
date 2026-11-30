@@ -9,9 +9,7 @@
           [attr.aria-expanded]="pendingOpen()"
           (click)="togglePending()">
           <span class="section-title">Pending — {{ queueSelection.count() }} selected</span>
-          <svg class="chevron-icon" [class.open]="pendingOpen()" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
-            <path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
+          <ui-icon class="chevron-icon" [class.open]="pendingOpen()" name="chevron-down" [size]="12" />
         </button>
         <div class="section-body" [class.hidden]="!pendingOpen()">
           <!-- Trim block: seconds removed from each end (rides the Save action) -->
@@ -47,283 +45,317 @@
     </div>
 
   } @else if (selection.count() === 0) {
-    <div class="empty">Select an item to see details,<br />status, and actions.</div>
+    <div class="empty">
+      <ui-icon name="info" [size]="20" />
+      <span>Select an item to see its details,<br />status and actions.</span>
+    </div>
 
   } @else {
-    <!-- ── One scroll column: stacked disclosure sections ────────────────── -->
     <div class="sections">
-      <!-- ── Process section: the pipeline config ────────────────────────── -->
-      <section class="section" #processSection>
-        <button
-          type="button"
-          class="section-header"
-          [attr.aria-expanded]="processOpen()"
-          (click)="toggleProcess()">
-          <span class="section-title">Process</span>
-          <svg class="chevron-icon" [class.open]="processOpen()" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
-            <path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
-        </button>
-        <div class="section-body" [class.hidden]="!processOpen()">
-          <div class="process-config-slot" [class.flash]="configFlash()">
-            <app-process-config
-              [selectionCount]="store.selectedItems().length"
-              [withoutTranscript]="store.withoutTranscript()"
-              [notAnalyzed]="store.notAnalyzed()"
-              (submitSteps)="onProcessSteps($event)" />
-          </div>
-        </div>
-      </section>
-
-      <!-- ── Info section: everything about the selection ────────────────── -->
-      <section class="section">
-        <button
-          type="button"
-          class="section-header"
-          [attr.aria-expanded]="infoOpen()"
-          (click)="toggleInfo()">
-          <span class="section-title">Info</span>
-          <svg class="chevron-icon" [class.open]="infoOpen()" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
-            <path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
-        </button>
-        <div class="section-body" [class.hidden]="!infoOpen()">
-          @if (item(); as single) {
-          <!-- ── Single selection ────────────────────────────────────────── -->
-          <div class="thumb" [class.icon]="kindIcon()">
-            @if (kindIcon(); as icon) {
-              <span class="type-icon" aria-hidden="true">{{ icon }}</span>
-            } @else if (single.thumbnailUrl) {
+      @if (item(); as single) {
+        <!-- ── One item: preview, title and actions, then the disclosures ─── -->
+        <div class="head">
+          <div class="thumb" [class.icon]="kind() !== 'video' || !single.thumbnailUrl">
+            @if (kind() === 'video' && single.thumbnailUrl) {
               <app-inspector-preview
                 [posterUrl]="single.thumbnailUrl"
                 [streamUrl]="previewUrl()"
-                [active]="infoOpen()" />
+                [active]="true" />
             } @else {
-              <span class="type-icon" aria-hidden="true">🎞</span>
+              <ui-icon [name]="kind() === 'web' ? 'archive' : kind() === 'doc' ? 'doc' : 'film'" [size]="28" />
             }
           </div>
-
-          <h4 class="title">{{ single.name }}</h4>
-          @if (single.sourceUrl) {
-            <div class="source" [title]="single.sourceUrl">{{ single.sourceUrl }}</div>
-          }
-
-          <dl class="kv">
-            <dt>Added</dt><dd>{{ addedDate() }}</dd>
-            @if (single.duration) {
-              <dt>Duration</dt><dd>{{ single.duration }}</dd>
+          <h4 class="title" [title]="single.name">{{ displayTitle() }}</h4>
+          <div class="acts">
+            @if (kind() === 'video') {
+              <ui-button variant="primary" size="sm" (pressed)="dispatch({ type: 'openEditor' })">
+                <ui-icon name="scout" [size]="14" />Open in Scout
+              </ui-button>
             }
-            @if (resolution(); as res) {
-              <dt>Video</dt><dd>{{ res }}</dd>
+            @if (single.filePath && desktop) {
+              <ui-button size="sm" title="Show in Finder (⇧⌘R)" aria-label="Show in Finder" (pressed)="dispatch({ type: 'revealSelection' })">
+                <ui-icon name="folder" [size]="14" />
+              </ui-button>
             }
-            <dt>Size</dt><dd>{{ size() }}</dd>
-          </dl>
-
-          <div class="section-label">Pipeline</div>
-          <div class="pipe-row">
-            <span class="state done" aria-hidden="true">✓</span>
-            <span>{{ single.sourceUrl ? 'Downloaded' : 'Imported' }}</span>
+            <ui-button
+              size="sm"
+              cdkOverlayOrigin
+              title="Add to Collection"
+              aria-label="Add to Collection"
+              (pressed)="collectionsMenuOpen.set(!collectionsMenuOpen())">
+              <ui-icon name="collection" [size]="14" />
+            </ui-button>
           </div>
-          @if (kind() === 'video') {
-            <div class="pipe-row">
-              @if (single.hasTranscript) {
-                <span class="state done" aria-hidden="true">✓</span>
-                <span>Transcribed</span>
-              } @else {
-                <span class="state pending" aria-hidden="true">—</span>
-                <span>Transcribed</span>
-                <ng-container *ngTemplateOutlet="aiRun; context: { $implicit: 'transcribeSelection' }" />
+        </div>
+
+        <!-- Highlights: what the analysis found, by category, and what the Cut Room keeps -->
+        @if (highlights.view(); as view) {
+          <section class="disc">
+            <button type="button" class="disc-h" [attr.aria-expanded]="isOpen('highlights')" (click)="toggle('highlights')">
+              <ui-icon class="chev" [class.open]="isOpen('highlights')" name="chevron-right" [size]="12" />
+              <span>Highlights</span>
+              @if (view.state === 'ready') {
+                <span class="r">{{ view.summary.confirmed }} confirmed · {{ view.kept }} kept</span>
               }
-            </div>
-            <div class="pipe-row">
-              @switch (wordsRow().kind) {
-                @case ('timed') {
-                  <span class="state done" aria-hidden="true">✓</span>
-                  <span>Words timed</span>
-                }
-                @case ('untimed') {
-                  <span class="state pending" aria-hidden="true">—</span>
-                  <span [title]="wordsRow().why">Words timed</span>
-                  <ng-container *ngTemplateOutlet="aiRun; context: { $implicit: 'alignWordsSelection' }" />
-                }
-                @default {
-                  <span class="state pending" aria-hidden="true">—</span>
-                  <span>Words timed</span>
-                  @if (wordsRow().note; as note) {
-                    <span class="run muted" [title]="wordsRow().why">{{ note }}</span>
+            </button>
+            @if (isOpen('highlights')) {
+              <div class="disc-b">
+                @switch (view.state) {
+                  @case ('loading') { <div class="muted">Reading the highlights…</div> }
+                  @case ('error') {
+                    <div class="load-error">
+                      <span>{{ view.message }}</span>
+                      <button class="run" type="button" (click)="highlights.retry()">Retry</button>
+                    </div>
+                  }
+                  @case ('ready') {
+                    @if (view.summary.confirmed === 0) {
+                      <div class="muted">No highlights.</div>
+                    } @else {
+                      <div class="spark" role="img" [attr.aria-label]="view.summary.confirmed + ' highlights by category'">
+                        @for (c of view.summary.categories; track c.category) {
+                          <i [style.flex]="c.count" [style.background]="c.color"></i>
+                        }
+                      </div>
+                      <div class="legend">
+                        @for (c of view.summary.categories; track c.category) {
+                          <span><i [style.background]="c.color"></i>{{ c.label }} {{ c.count }}</span>
+                        }
+                      </div>
+                    }
                   }
                 }
+              </div>
+            }
+          </section>
+        }
+
+        <!-- Info: the facts -->
+        <section class="disc">
+          <button type="button" class="disc-h" [attr.aria-expanded]="infoOpen()" (click)="toggleInfo()">
+            <ui-icon class="chev" [class.open]="infoOpen()" name="chevron-right" [size]="12" />
+            <span>Info</span>
+          </button>
+          <div class="disc-b" [class.hidden]="!infoOpen()">
+            <dl class="kv">
+              @if (uploaded()) { <dt>Uploaded</dt><dd class="tc">{{ uploaded() }}</dd> }
+              <dt>Added</dt><dd>{{ addedDate() }}</dd>
+              @if (length()) { <dt>Length</dt><dd class="tc">{{ length() }}</dd> }
+              @if (resolution(); as res) { <dt>Video</dt><dd>{{ res }}</dd> }
+              <dt>Size</dt><dd>{{ size() }}</dd>
+              @if (single.sourceUrl) {
+                <dt>Source</dt><dd class="lnk" [title]="single.sourceUrl">{{ sourceLabel() }}</dd>
+              }
+            </dl>
+
+            <div class="sub-label">Pipeline</div>
+            <div class="pipe-row">
+              <ui-icon class="state done" name="check" [size]="12" />
+              <span>{{ single.sourceUrl ? 'Downloaded' : 'Imported' }}</span>
+            </div>
+            @if (kind() === 'video') {
+              <div class="pipe-row">
+                @if (single.hasTranscript) {
+                  <ui-icon class="state done" name="check" [size]="12" />
+                  <span>Transcribed</span>
+                } @else {
+                  <span class="state pending" aria-hidden="true"></span>
+                  <span>Transcribed</span>
+                  <ng-container *ngTemplateOutlet="aiRun; context: { $implicit: 'transcribeSelection' }" />
+                }
+              </div>
+              <div class="pipe-row">
+                @switch (wordsRow().kind) {
+                  @case ('timed') {
+                    <ui-icon class="state done" name="check" [size]="12" />
+                    <span>Words timed</span>
+                  }
+                  @case ('untimed') {
+                    <span class="state pending" aria-hidden="true"></span>
+                    <span [title]="wordsRow().why">Words timed</span>
+                    <ng-container *ngTemplateOutlet="aiRun; context: { $implicit: 'alignWordsSelection' }" />
+                  }
+                  @default {
+                    <span class="state pending" aria-hidden="true"></span>
+                    <span>Words timed</span>
+                    @if (wordsRow().note; as note) {
+                      <span class="run muted" [title]="wordsRow().why">{{ note }}</span>
+                    }
+                  }
+                }
+              </div>
+            }
+            <div class="pipe-row">
+              @if (single.hasAnalysis) {
+                <ui-icon class="state done" name="check" [size]="12" />
+                <span>Analyzed</span>
+              } @else {
+                <span class="state pending" aria-hidden="true"></span>
+                <span>Analyzed</span>
+                <ng-container *ngTemplateOutlet="aiRun; context: { $implicit: 'analyzeSelection' }" />
+              }
+            </div>
+            <button type="button" class="link-btn" (click)="dispatch({ type: 'viewInfo' })">Show Full Info</button>
+          </div>
+        </section>
+
+        <ng-container *ngTemplateOutlet="processDisc" />
+
+        <!-- Connected -->
+        <section class="disc">
+          <button type="button" class="disc-h" [attr.aria-expanded]="isOpen('connected')" (click)="toggle('connected')">
+            <ui-icon class="chev" [class.open]="isOpen('connected')" name="chevron-right" [size]="12" />
+            <span>Connected</span>
+            <span class="r">{{ connectionsStore.connections().length || '' }}</span>
+          </button>
+          @if (isOpen('connected')) {
+            <div class="disc-b">
+              @if (connectionsStore.mutationError(); as err) {
+                <div class="connected-error">{{ err }}</div>
+              }
+              @if (connectionsStore.connectionsLoading()) {
+                <div class="muted">Loading…</div>
+              } @else if (connectionsStore.connectionsError()) {
+                <div class="load-error">
+                  <span>{{ connectionsStore.connectionsError() }}</span>
+                  <button class="run" type="button" (click)="connectionsStore.retryLoad()">Retry</button>
+                </div>
+              } @else {
+                @for (conn of connectionsStore.connections(); track conn.videoId) {
+                  <div class="connected-item">
+                    <div class="ci-main">
+                      <span class="ci-title" [title]="conn.title">{{ conn.title }}</span>
+                      <span class="ci-kind">{{ kindLabelFor(conn.kind) }}</span>
+                    </div>
+                    <div class="ci-actions">
+                      <button class="ci-action" type="button" [title]="'Open ' + conn.title + ' in Scout'" (click)="openConnected(conn.videoId)">Open</button>
+                      <button class="ci-action" type="button" [title]="'Locate ' + conn.title + ' in the library'" (click)="locateConnected(conn.videoId)">Locate</button>
+                      <button
+                        class="ci-action remove"
+                        type="button"
+                        title="Remove from connections"
+                        aria-label="Remove from connections"
+                        [disabled]="connectionsStore.mutating()"
+                        (click)="connectionsStore.disconnect(conn.videoId)"><ui-icon name="close" [size]="12" /></button>
+                    </div>
+                  </div>
+                } @empty {
+                  <div class="muted">No connections. Select this and one or more other items to connect them.</div>
+                }
               }
             </div>
           }
-          <div class="pipe-row">
-            @if (single.hasAnalysis) {
-              <span class="state done" aria-hidden="true">✓</span>
-              <span>Analyzed</span>
-            } @else {
-              <span class="state pending" aria-hidden="true">—</span>
-              <span>Analyzed</span>
-              <ng-container *ngTemplateOutlet="aiRun; context: { $implicit: 'analyzeSelection' }" />
+        </section>
+
+        <!-- Transcript -->
+        @if (single.hasTranscript) {
+          <section class="disc">
+            <button type="button" class="disc-h" [attr.aria-expanded]="isOpen('transcript')" (click)="toggle('transcript')">
+              <ui-icon class="chev" [class.open]="isOpen('transcript')" name="chevron-right" [size]="12" />
+              <span>Transcript</span>
+            </button>
+            @if (isOpen('transcript')) {
+              <div class="disc-b">
+                @if (transcript()) {
+                  <div class="transcript-tools">
+                    @if (hasTimestamps()) {
+                      <button
+                        type="button"
+                        class="tool-btn"
+                        [class.active]="showTimestamps()"
+                        (click)="showTimestamps.set(!showTimestamps())"
+                        [title]="showTimestamps() ? 'Hide timestamps' : 'Show timestamps'">
+                        <ui-icon name="clock" [size]="12" />Times
+                      </button>
+                    }
+                    <button type="button" class="tool-btn" [class.confirm]="copied()" (click)="copyTranscript()" title="Copy the transcript">
+                      <ui-icon [name]="copied() ? 'check' : 'copy'" [size]="12" />{{ copied() ? 'Copied' : 'Copy' }}
+                    </button>
+                  </div>
+                }
+                @if (store.transcriptLoading()) {
+                  <div class="transcript-body muted">Loading transcript…</div>
+                } @else if (store.transcriptError()) {
+                  <div class="load-error">
+                    <span>{{ store.transcriptError() }}</span>
+                    <button class="run" type="button" (click)="store.retryTranscript()">Retry</button>
+                  </div>
+                } @else {
+                  @if (transcript(); as t) {
+                    <div class="transcript-body">
+                      @if (showTimestamps() && t.segments) {
+                        @for (seg of t.segments; track $index) {
+                          <div class="cue">
+                            <span class="cue-time">{{ seg.start }}</span>
+                            <span class="cue-text">{{ seg.text }}</span>
+                          </div>
+                        }
+                      } @else {
+                        <p class="flowing">{{ t.plainText }}</p>
+                      }
+                    </div>
+                  } @else {
+                    <div class="transcript-body muted">No transcript available.</div>
+                  }
+                }
+              </div>
+            }
+          </section>
+        }
+
+      } @else {
+        <!-- ── Several: stacked thumbnails, totals, actions, then Process ──── -->
+        <div class="head multi">
+          <div class="stack" aria-hidden="true">
+            @for (it of stackItems(); track it.id) {
+              <span class="st-thumb">
+                @if (it.thumbnailUrl) {
+                  <img [src]="it.thumbnailUrl" alt="" />
+                }
+              </span>
             }
           </div>
-
-          <div class="section-label">Connected</div>
+          <h4 class="title">{{ multiTitle() }}</h4>
+          <dl class="kv">
+            <dt>Length</dt><dd class="tc">{{ totalLength() }}</dd>
+            <dt>On disk</dt><dd>{{ totalSize() }}</dd>
+            @if (totals().videos > 0) {
+              <dt>Transcribed</dt><dd>{{ totals().transcribed }} of {{ totals().videos }}</dd>
+              <dt>Analyzed</dt><dd>{{ totals().analyzed }} of {{ totals().videos }}</dd>
+              <dt>Words aligned</dt><dd>{{ totals().wordsAligned }} of {{ totals().videos }}</dd>
+            }
+          </dl>
+          <div class="acts">
+            @if (store.anyVideos()) {
+              <ui-button variant="primary" size="sm" (pressed)="dispatch({ type: 'openEditor' })">
+                <ui-icon name="scout" [size]="14" />Open {{ totals().videos }} in Scout
+              </ui-button>
+            }
+            @if (isPair() && connectionsStore.pairConnection(); as edge) {
+              <ui-button size="sm" [disabled]="connectionsStore.mutating()" (pressed)="connectionsStore.disconnect(edge.videoId)">
+                Disconnect
+              </ui-button>
+            } @else {
+              <ui-button size="sm" [disabled]="connectionsStore.mutating()" title="Connect these items to each other" (pressed)="connectionsStore.connectSelection()">
+                <ui-icon name="link" [size]="14" />Connect
+              </ui-button>
+            }
+            <ui-button
+              size="sm"
+              cdkOverlayOrigin
+              title="Add to Collection"
+              aria-label="Add to Collection"
+              (pressed)="collectionsMenuOpen.set(!collectionsMenuOpen())">
+              <ui-icon name="collection" [size]="14" />
+            </ui-button>
+          </div>
           @if (connectionsStore.mutationError(); as err) {
             <div class="connected-error">{{ err }}</div>
           }
-          @if (connectionsStore.connectionsLoading()) {
-            <div class="connected-empty">Loading…</div>
-          } @else if (connectionsStore.connectionsError()) {
-            <div class="load-error">
-              <span>{{ connectionsStore.connectionsError() }}</span>
-              <button class="run" type="button" (click)="connectionsStore.retryLoad()">Retry</button>
-            </div>
-          } @else {
-            @for (conn of connectionsStore.connections(); track conn.videoId) {
-              <div class="connected-item">
-                <div class="ci-main">
-                  <span class="ci-title" [title]="conn.title">{{ conn.title }}</span>
-                  <span class="ci-kind">{{ kindLabelFor(conn.kind) }}</span>
-                </div>
-                <div class="ci-actions">
-                  <button
-                    class="ci-action"
-                    type="button"
-                    [title]="'Open ' + conn.title + ' in Scout'"
-                    (click)="openConnected(conn.videoId)">Open</button>
-                  <button
-                    class="ci-action"
-                    type="button"
-                    [title]="'Locate ' + conn.title + ' in the library'"
-                    (click)="locateConnected(conn.videoId)">Locate</button>
-                  <button
-                    class="ci-action remove"
-                    type="button"
-                    title="Remove from connections"
-                    [disabled]="connectionsStore.mutating()"
-                    (click)="connectionsStore.disconnect(conn.videoId)">✕</button>
-                </div>
-              </div>
-            } @empty {
-              <div class="connected-empty">No connections. Select this and one or more other items to connect them.</div>
-            }
-          }
-
-          @if (single.hasTranscript) {
-            <div class="section-label transcript-header">
-              <span>Transcript</span>
-              @if (transcript()) {
-                <span class="transcript-tools">
-                  @if (hasTimestamps()) {
-                    <button
-                      type="button"
-                      class="tool-btn"
-                      [class.active]="showTimestamps()"
-                      (click)="showTimestamps.set(!showTimestamps())"
-                      [title]="showTimestamps() ? 'Hide timestamps' : 'Show timestamps'">
-                      🕐
-                    </button>
-                  }
-                  <button
-                    type="button"
-                    class="tool-btn"
-                    [class.confirm]="copied()"
-                    (click)="copyTranscript()"
-                    title="Copy transcript to clipboard">
-                    {{ copied() ? '✓ Copied' : '⧉ Copy' }}
-                  </button>
-                </span>
-              }
-            </div>
-            @if (store.transcriptLoading()) {
-              <div class="transcript-body muted">Loading transcript…</div>
-            } @else if (store.transcriptError()) {
-              <div class="load-error">
-                <span>{{ store.transcriptError() }}</span>
-                <button class="run" type="button" (click)="store.retryTranscript()">Retry</button>
-              </div>
-            } @else {
-              @if (transcript(); as t) {
-                <div class="transcript-body">
-                  @if (showTimestamps() && t.segments) {
-                    @for (seg of t.segments; track $index) {
-                      <div class="cue">
-                        <span class="cue-time">{{ seg.start }}</span>
-                        <span class="cue-text">{{ seg.text }}</span>
-                      </div>
-                    }
-                  } @else {
-                    <p class="flowing">{{ t.plainText }}</p>
-                  }
-                </div>
-              } @else {
-                <div class="transcript-body muted">No transcript available.</div>
-              }
-            }
-          }
-
-          <div class="actions">
-            @if (kind() === 'video') {
-              <ui-button variant="primary" [block]="true" (pressed)="dispatch({ type: 'openEditor' })">▶ Open in Scout</ui-button>
-            }
-            <ui-button [block]="true" (pressed)="dispatch({ type: 'viewInfo' })">Show Full Info</ui-button>
-            <ui-button
-              [block]="true"
-              cdkOverlayOrigin
-              (pressed)="collectionsMenuOpen.set(!collectionsMenuOpen())">
-              Add to Collection…
-            </ui-button>
-          </div>
-
-          } @else {
-          <!-- ── Multi selection: compact list + secondary actions ───────── -->
-          <div class="multi-count">{{ store.selectedItems().length }} items selected</div>
-          <div class="multi-list">
-            @for (it of store.selectedItems(); track it.id) {
-              <div class="multi-item">
-                <span class="mi-thumb">
-                  @if (it.thumbnailUrl) {
-                    <img [src]="it.thumbnailUrl" alt="" />
-                  }
-                </span>
-                <span class="mi-title" [title]="it.name">{{ it.name }}</span>
-                <span class="mi-dur">{{ formatDuration(it.duration) }}</span>
-              </div>
-            }
-          </div>
-
-          <div class="actions">
-            @if (store.anyVideos()) {
-              <ui-button variant="primary" [block]="true" (pressed)="dispatch({ type: 'openEditor' })">▶ Open in Scout (tabs)</ui-button>
-            }
-            @if (isPair() && connectionsStore.pairConnection(); as edge) {
-              <ui-button
-                [block]="true"
-                [disabled]="connectionsStore.mutating()"
-                (pressed)="connectionsStore.disconnect(edge.videoId)">
-                Disconnect these two
-              </ui-button>
-            } @else {
-              <ui-button
-                [block]="true"
-                [disabled]="connectionsStore.mutating()"
-                (pressed)="connectionsStore.connectSelection()">
-                Connect these {{ store.selectedItems().length }}
-              </ui-button>
-            }
-            @if (connectionsStore.mutationError(); as err) {
-              <div class="connected-error">{{ err }}</div>
-            }
-            <ui-button
-              [block]="true"
-              cdkOverlayOrigin
-              (pressed)="collectionsMenuOpen.set(!collectionsMenuOpen())">
-              Add to Collection…
-            </ui-button>
-          </div>
-          }
         </div>
-      </section>
+
+        <ng-container *ngTemplateOutlet="processDisc" />
+      }
     </div>
   }
 </aside>
@@ -342,17 +374,36 @@
   <div class="collections-menu" role="menu">
     @for (tab of collections(); track tab.id) {
       <button class="menu-item" type="button" role="menuitem" (click)="addToCollection(tab.id)">
-        ⬩ {{ tab.name }}
+        <ui-icon name="collection" [size]="14" />{{ tab.name }}
       </button>
     } @empty {
       <div class="menu-empty">No collections yet</div>
     }
     <button class="menu-item new" type="button" role="menuitem" (click)="addToNewCollection()">
-      ＋ New Collection…
+      <ui-icon name="plus" [size]="14" />New Collection…
     </button>
   </div>
 </ng-template>
 }
+
+<!-- The Process disclosure: the pipeline config for the selection (one item or several) -->
+<ng-template #processDisc>
+  <section class="disc" #processSection>
+    <button type="button" class="disc-h" [attr.aria-expanded]="processOpen()" (click)="toggleProcess()">
+      <ui-icon class="chev" [class.open]="processOpen()" name="chevron-right" [size]="12" />
+      <span>Process</span>
+    </button>
+    <div class="disc-b" [class.hidden]="!processOpen()">
+      <div class="process-config-slot" [class.flash]="configFlash()">
+        <app-process-config
+          [selectionCount]="store.selectedItems().length"
+          [withoutTranscript]="store.withoutTranscript()"
+          [notAnalyzed]="store.notAnalyzed()"
+          (submitSteps)="onProcessSteps($event)" />
+      </div>
+    </div>
+  </section>
+</ng-template>
 
 <!-- An AI "Run": runs when Crucible is ready, else offers the one door with the reason. -->
 <ng-template #aiRun let-action>

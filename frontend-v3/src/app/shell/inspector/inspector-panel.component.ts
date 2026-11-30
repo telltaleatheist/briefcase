@@ -9,13 +9,18 @@ import { PIPELINE_STEPS, PipelineStep, PipelineStepType } from '../../core/store
 import { QueueSelectionStore } from '../../core/stores/queue-selection.store';
 import { SelectionStore } from '../../core/stores/selection.store';
 import { WorkspaceAction, WorkspaceActionsService } from '../../core/stores/workspace-actions.service';
-import { formatBytes, formatDate } from '../../core/format';
+import { formatBytes, formatDate, formatHms } from '../../core/format';
 import { QueueJob } from '../../models/queue-job.model';
 import { ALIGN_WORDS_NEEDS_TRANSCRIPT } from '../../models/task.model';
 import { CrucibleReadinessService } from '../../services/crucible-readiness.service';
 import { QueueService } from '../../services/queue.service';
 import { VideoTab } from '../../services/tabs.service';
-import { UiButtonComponent, UiTimecodeInputComponent } from '../../ui';
+import { UiButtonComponent, UiIconComponent, UiTimecodeInputComponent } from '../../ui';
+import { InspectorHighlightsStore } from '../../core/stores/inspector-highlights.store';
+import { selectionHeader, selectionTotals } from '../../core/selection-menu';
+import { ElectronService } from '../../services/electron.service';
+import { extractDateFromFilename, extractTitleFromFilename } from '@shared/filename-utils';
+import { siteOf } from '../../components/cascade/library-row/library-row.component';
 import { getApiBase } from '../../core/runtime-url';
 import { InspectorPreviewComponent } from './inspector-preview.component';
 import { ProcessConfigComponent } from './process-config/process-config.component';
@@ -27,6 +32,16 @@ const PIPELINE_TASK_TYPES = new Set<PipelineStepType>(PIPELINE_STEPS.map(s => s.
 const PROCESS_OPEN_KEY = 'briefcase-inspector-process-open';
 const INFO_OPEN_KEY = 'briefcase-inspector-info-open';
 const PENDING_OPEN_KEY = 'briefcase-inspector-pending-open';
+/** The other disclosures' open state (Highlights, Connected, Transcript). */
+const DISCLOSURES_KEY = 'briefcase-inspector-disclosures';
+
+function readDisclosures(): Record<string, boolean> {
+  try {
+    return JSON.parse(localStorage.getItem(DISCLOSURES_KEY) ?? '{}') as Record<string, boolean>;
+  } catch {
+    return {}; // a convenience: everything starts open without it
+  }
+}
 
 /**
  * Right inspector panel — details, pipeline status, connections, and actions
@@ -45,6 +60,7 @@ const PENDING_OPEN_KEY = 'briefcase-inspector-pending-open';
     NgTemplateOutlet,
     OverlayModule,
     UiButtonComponent,
+    UiIconComponent,
     UiTimecodeInputComponent,
     ProcessConfigComponent,
     InspectorPreviewComponent,
@@ -243,14 +259,49 @@ export class InspectorPanelComponent {
 
   item = this.store.singleItem;
   kind = this.store.singleItemKind;
+  highlights = inject(InspectorHighlightsStore);
+  /** In the desktop app (Show in Finder). */
+  readonly desktop = inject(ElectronService).isElectron;
 
-  kindIcon = computed(() => {
-    switch (this.kind()) {
-      case 'web': return '🌐';
-      case 'doc': return '📄';
-      default: return null; // videos show a thumbnail
-    }
+  /** The title without its date prefix. */
+  displayTitle = computed(() => {
+    const name = this.item()?.name ?? '';
+    return extractTitleFromFilename(name) || name;
   });
+  /** The upload date (the filename's date prefix). */
+  uploaded = computed(() => extractDateFromFilename(this.item()?.name ?? '') ?? '');
+  length = computed(() => {
+    const seconds = this.item()?.durationSeconds ?? 0;
+    return seconds > 0 ? formatHms(seconds) : '';
+  });
+  /** The source as its site and path, without the scheme. */
+  sourceLabel = computed(() => {
+    const url = this.item()?.sourceUrl ?? '';
+    return siteOf(url) ? url.replace(/^https?:\/\/(www\.)?/, '') : url;
+  });
+
+  // ── Several selected ──
+  totals = computed(() => selectionTotals(this.store.selectedItems()));
+  multiTitle = computed(() => `${selectionHeader(this.store.selectedItems()).split(' · ')[0]} selected`);
+  totalLength = computed(() => formatHms(this.totals().length));
+  totalSize = computed(() => formatBytes(this.totals().bytes));
+  /** Up to four thumbnails, stacked. */
+  stackItems = computed(() => this.store.selectedItems().slice(0, 4));
+
+  /** Highlights, Connected and Transcript: open unless closed (remembered). */
+  private disclosures = signal<Record<string, boolean>>(readDisclosures());
+  isOpen(key: string): boolean {
+    return this.disclosures()[key] !== false;
+  }
+  toggle(key: string): void {
+    this.disclosures.update(d => ({ ...d, [key]: !this.isOpen(key) }));
+    try {
+      localStorage.setItem(DISCLOSURES_KEY, JSON.stringify(this.disclosures()));
+    } catch {
+      // Remembering is a convenience; the section still toggles.
+      return;
+    }
+  }
 
   /**
    * Playable stream for the in-inspector preview — the same endpoint as the
