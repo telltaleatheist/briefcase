@@ -16,6 +16,15 @@ export interface VideoItem {
   webPageTitle?: string;            // For webpage items: the original page title from MHTML (display only, not editable)
   hasTranscript?: boolean;
   hasAnalysis?: boolean;
+  /** Confirmed highlights (flags) the video has; undefined where the list did not say (search hits). */
+  highlightCount?: number;
+  /** Whether its transcript's words have times (undefined: not known here). */
+  hasWords?: boolean;
+  /** Pipeline steps already done on the file (the Process menu's "N need it"). */
+  audioNormalized?: boolean;
+  aspectRatioFixed?: boolean;
+  /** Length in seconds (`duration` is the formatted text). */
+  durationSeconds?: number;
   // Searchable fields
   aiDescription?: string;
   sourceUrl?: string;

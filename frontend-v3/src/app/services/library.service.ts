@@ -289,6 +289,13 @@ export class LibraryService {
       hasTranscript: video.has_transcript === 1 || video.has_transcript === true,
       hasAnalysis: video.has_analysis === 1 || video.has_analysis === true,
       hasConnections: video.has_connections === 1 || video.has_connections === true,
+      // The library row's status (GET /database/videos adds the first two; a
+      // search hit has neither, so they stay unknown there)
+      highlightCount: typeof video.highlight_count === 'number' ? video.highlight_count : undefined,
+      hasWords: video.has_words === undefined ? undefined : video.has_words === 1 || video.has_words === true,
+      audioNormalized: video.audio_normalized === 1 || video.audio_normalized === true,
+      aspectRatioFixed: video.aspect_ratio_fixed === 1 || video.aspect_ratio_fixed === true,
+      durationSeconds: Number(video.duration || video.duration_seconds) || undefined,
       // Searchable fields
       aiDescription: video.ai_description,
       sourceUrl: video.wa_original_url || video.source_url,

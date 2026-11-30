@@ -23,6 +23,7 @@ import { windowRequestError } from './waveform-peaks';
 import { FilenameDateUtil } from '../common/utils/filename-date.util';
 import { sectionScoringFields } from './analysis-section-copy';
 import { cutRoomStateError } from './cut-room';
+import { readLibraryRowStatus, withRowStatus } from './library-row-status';
 
 /**
  * DatabaseController - REST API endpoints for database operations
@@ -502,6 +503,9 @@ export class DatabaseController {
         });
         this.logger.debug(`[getVideos] getAllVideos returned ${videos.length} videos`);
       }
+
+      // What each library row shows: its highlight count and whether its words have times.
+      videos = withRowStatus(videos, readLibraryRowStatus(this.databaseService.getDatabase()));
 
       // Enrich with parent/child relationship data if requested
       if (includeRelationships === 'true') {
