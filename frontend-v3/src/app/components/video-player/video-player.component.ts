@@ -48,6 +48,7 @@ import { SectionResizeEvent } from './timeline/timeline-band/timeline-band.compo
 import { EditorHistory, EditorRowIds, EditorRows, idsOfRows } from './editor-history';
 import { TimelineZoomBarComponent } from './timeline/timeline-zoom-bar/timeline-zoom-bar.component';
 import { TimelineWaveformComponent } from './timeline/timeline-waveform/timeline-waveform.component';
+import { maxZoomLevel } from './timeline/visible-span';
 import { ContextMenuComponent, ContextMenuAction, ContextMenuPosition } from './context-menu/context-menu.component';
 import { MarkerDialogComponent, MarkerDialogData } from './marker-dialog/marker-dialog.component';
 import { KeyboardShortcutsDialogComponent } from './keyboard-shortcuts-dialog/keyboard-shortcuts-dialog.component';
@@ -456,9 +457,8 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
     const currentTime = this.editorState().currentTime;
     const duration = this.editorState().duration;
 
-    // Calculate max zoom: should be able to fit 5 seconds on screen
-    // This scales with video duration
-    const maxZoom = duration / 5; // e.g., 60s video = 12x max, 104s video = 20.8x max
+    // All the way in, a few frames fill the timeline (MIN_VISIBLE_SECONDS).
+    const maxZoom = maxZoomLevel(duration);
     const newLevel = Math.min(currentZoom.level * 1.25, maxZoom);
 
     // Calculate the time we want to keep centered
@@ -541,7 +541,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   getFullscreenZoomPercent(): number {
     const level = this.editorState().zoomState.level;
     const duration = this.editorState().duration;
-    const maxZoom = duration / 5;
+    const maxZoom = maxZoomLevel(duration);
     if (maxZoom <= 1) return 0;
     return (Math.log(level) / Math.log(maxZoom)) * 100;
   }

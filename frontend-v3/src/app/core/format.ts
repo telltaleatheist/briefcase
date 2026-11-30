@@ -26,6 +26,15 @@ export function formatHms(seconds: number): string {
 }
 
 /**
+ * HH:MM:SS.mm, hundredths of a second after the hours-always HH:MM:SS: CLAUDE.md's format where
+ * precision under a second matters. Rounded to the hundredth.
+ */
+export function formatHmsHundredths(seconds: number): string {
+  const cs = Math.round(Math.max(0, Number.isFinite(seconds) ? seconds : 0) * 100);
+  return `${formatHms(Math.floor(cs / 100))}.${(cs % 100).toString().padStart(2, '0')}`;
+}
+
+/**
  * How long a span is, in HH:MM:SS. Taken between the whole seconds its ends
  * show as, so it always agrees with the range printed beside it:
  * 00:02:56 - 00:04:59 is 00:02:03 even when the ends are 176.7 s and 299.2 s.

@@ -1,5 +1,17 @@
 import { ZoomState } from '../../../models/video-editor.model';
 
+/**
+ * The least of the video Scout's timeline shows across its width, all the way in: a quarter of a
+ * second, a few frames (8 at 30 fps), each a hundred-odd pixels wide, so the start and end of a
+ * highlight can be put on the frame.
+ */
+export const MIN_VISIBLE_SECONDS = 0.25;
+
+/** How far Scout's timeline zooms in on a video this long (1 = the whole video). */
+export function maxZoomLevel(duration: number): number {
+  return Math.max(1, duration / MIN_VISIBLE_SECONDS);
+}
+
 /** Where a span of video time is drawn on the track, in percent of the track's width. */
 export interface VisibleSpan {
   left: number;

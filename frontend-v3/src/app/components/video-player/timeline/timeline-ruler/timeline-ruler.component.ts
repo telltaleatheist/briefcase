@@ -1,6 +1,7 @@
-import { Component, Input, Output, EventEmitter, OnChanges, SimpleChanges } from '@angular/core';
+import { AfterViewInit, ChangeDetectorRef, Component, ElementRef, EventEmitter, Input, OnChanges, OnDestroy, Output, SimpleChanges, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ZoomState } from '../../../../models/video-editor.model';
+import { rulerTicks } from '../../../../core/ruler-ticks';
 
 export interface TimeMarker {
   position: number;
@@ -16,7 +17,11 @@ export interface TimeMarker {
   templateUrl: './timeline-ruler.component.html',
   styleUrls: ['./timeline-ruler.component.scss']
 })
-export class TimelineRulerComponent implements OnChanges {
+export class TimelineRulerComponent implements OnChanges, AfterViewInit, OnDestroy {
+  private host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private cdr = inject(ChangeDetectorRef);
+  private resizeObserver?: ResizeObserver;
+
   @Input() duration: number = 0;
   @Input() zoomState: ZoomState = { level: 1, offset: 0 };
   @Output() seek = new EventEmitter<number>();
@@ -49,60 +54,35 @@ export class TimelineRulerComponent implements OnChanges {
     }
   }
 
+  ngAfterViewInit(): void {
+    // The ticks' spacing depends on the ruler's width: work them out again when it changes.
+    this.resizeObserver = new ResizeObserver(() => {
+      this.generateMarkers();
+      this.cdr.detectChanges();
+    });
+    this.resizeObserver.observe(this.host.nativeElement);
+  }
+
+  ngOnDestroy(): void {
+    this.resizeObserver?.disconnect();
+  }
+
   private generateMarkers(): void {
     this.markers = [];
-
     if (this.duration <= 0) return;
 
     const visibleStart = this.zoomState.offset;
     const visibleDuration = this.duration / this.zoomState.level;
-    const visibleEnd = visibleStart + visibleDuration;
+    if (!isFinite(visibleDuration) || visibleDuration <= 0) return;
 
-    // Guard against invalid visibleDuration
-    if (!isFinite(visibleDuration) || visibleDuration <= 0) {
-      return;
-    }
-
-    // Determine appropriate interval based on zoom level and duration
-    let majorInterval = this.calculateMajorInterval(visibleDuration);
-    let minorInterval = majorInterval / 5;
-
-    // Generate markers
-    const startTime = Math.floor(visibleStart / minorInterval) * minorInterval;
-
-    for (let time = startTime; time <= visibleEnd; time += minorInterval) {
-      if (time < 0) continue;
-
-      const isMajor = time % majorInterval === 0;
-      const position = ((time - visibleStart) / visibleDuration) * 100;
-
-      if (position >= 0 && position <= 100) {
-        this.markers.push({
-          position,
-          label: this.formatTime(time),
-          isMajor,
-          showLabel: isMajor
-        });
-      }
-    }
-  }
-
-  private calculateMajorInterval(visibleDuration: number): number {
-    // Choose interval based on visible duration
-    if (visibleDuration <= 10) return 1;      // 1 second
-    if (visibleDuration <= 30) return 5;      // 5 seconds
-    if (visibleDuration <= 60) return 10;     // 10 seconds
-    if (visibleDuration <= 300) return 30;    // 30 seconds
-    if (visibleDuration <= 600) return 60;    // 1 minute
-    if (visibleDuration <= 1800) return 300;  // 5 minutes
-    return 600;                               // 10 minutes
-  }
-
-  private formatTime(seconds: number): string {
-    const hrs = Math.floor(seconds / 3600);
-    const mins = Math.floor((seconds % 3600) / 60);
-    const secs = Math.floor(seconds % 60);
-
-    return `${hrs.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+    const content = this.host.nativeElement.querySelector('.ruler-content') as HTMLElement | null;
+    const width = content?.clientWidth || 1000;
+    const visibleEnd = Math.min(this.duration, visibleStart + visibleDuration);
+    this.markers = rulerTicks(visibleStart, visibleEnd, width / visibleDuration).map(t => ({
+      position: ((t.time - visibleStart) / visibleDuration) * 100,
+      label: t.label ?? '',
+      isMajor: t.major,
+      showLabel: t.major,
+    }));
   }
 }

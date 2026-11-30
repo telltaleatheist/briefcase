@@ -1,6 +1,7 @@
 import { Component, Input, Output, EventEmitter } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ZoomState } from '../../../../models/video-editor.model';
+import { MIN_VISIBLE_SECONDS, maxZoomLevel } from '../visible-span';
 
 @Component({
   selector: 'app-timeline-zoom-bar',
@@ -93,11 +94,10 @@ export class TimelineZoomBarComponent {
       const deltaTime = (deltaX / rect.width) * this.duration;
 
       // New left edge (offset) moves with drag
-      const newOffset = Math.max(0, Math.min(rightEdge - 0.1, startOffset + deltaTime));
+      const newOffset = Math.max(0, Math.min(rightEdge - MIN_VISIBLE_SECONDS, startOffset + deltaTime));
       // New visible duration is from new offset to fixed right edge
       const newVisibleDuration = rightEdge - newOffset;
-      // Calculate new zoom level - max zoom allows 5 seconds visible
-      const maxZoom = this.duration / 5;
+      const maxZoom = maxZoomLevel(this.duration);
       const newLevel = Math.max(1, Math.min(maxZoom, this.duration / newVisibleDuration));
 
       this.zoomChange.emit({
@@ -133,11 +133,10 @@ export class TimelineZoomBarComponent {
       const deltaTime = (deltaX / rect.width) * this.duration;
 
       // Right edge moves with drag, left edge (offset) stays fixed
-      const newRightEdge = Math.max(startOffset + 0.1, Math.min(this.duration, startRightEdge + deltaTime));
+      const newRightEdge = Math.max(startOffset + MIN_VISIBLE_SECONDS, Math.min(this.duration, startRightEdge + deltaTime));
       // New visible duration
       const newVisibleDuration = newRightEdge - startOffset;
-      // Calculate new zoom level - max zoom allows 5 seconds visible
-      const maxZoom = this.duration / 5;
+      const maxZoom = maxZoomLevel(this.duration);
       const newLevel = Math.max(1, Math.min(maxZoom, this.duration / newVisibleDuration));
 
       this.zoomChange.emit({
@@ -156,8 +155,7 @@ export class TimelineZoomBarComponent {
   }
 
   zoomIn(): void {
-    // Calculate max zoom: should be able to fit 5 seconds on screen
-    const maxZoom = this.duration / 5;
+    const maxZoom = maxZoomLevel(this.duration);
     const newLevel = Math.min(maxZoom, this.zoomState.level * 1.2);
     const visibleDuration = this.duration / newLevel;
     const maxOffset = this.duration - visibleDuration;
