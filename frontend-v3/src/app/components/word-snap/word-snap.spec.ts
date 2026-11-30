@@ -77,7 +77,7 @@ describe('word snap', () => {
   it('says why snapping is not available, and how to get the words', () => {
     expect(snapUnavailableReason({ status: 'ready', words, fps: 25 })).toBeNull();
     expect(readyWords({ status: 'ready', words, fps: 25 })).toBe(words);
-    expect(snapUnavailableReason({ status: 'none', hasTranscript: true, fps: null })).toContain('Align words');
+    expect(snapUnavailableReason({ status: 'none', hasTranscript: true, fps: null })).toContain('Align Words');
     expect(snapUnavailableReason({ status: 'none', hasTranscript: false, fps: null })).toContain('no transcript');
     expect(readyWords({ status: 'none', hasTranscript: true, fps: null })).toBeNull();
     expect(snapUnavailableReason({ status: 'loading' })).toBeTruthy();

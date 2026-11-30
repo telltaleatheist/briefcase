@@ -23,8 +23,8 @@ interface WordsReply {
 /** The tasks that write a video's words: a transcription, or an alignment of the transcript it has. */
 export const WORD_WRITING_TASKS: ReadonlySet<string> = new Set(['transcribe', 'align-words']);
 
-/** Where "Align words" is, for the sentence that says how to get word times. */
-export const ALIGN_WORDS_HOW = 'right-click the video in the library and choose Align words';
+/** Where "Align Words" is, for the sentence that says how to get word times. */
+export const ALIGN_WORDS_HOW = 'right-click the video in the library and choose Align Words';
 
 /**
  * Snap to words: the one toggle Scout and the Cut Room share (remembered), and each video's words
