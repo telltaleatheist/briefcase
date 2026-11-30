@@ -1,244 +1,167 @@
 <div class="analysis-panel">
-  <!-- Follow-cursor toggle (above the tabs, not a tab) -->
-  <div class="follow-bar">
+  <!-- Header: the tabs as one segmented control with counts; Follow cursor and pop out / in as quiet toggles -->
+  <div class="panel-head">
+    <ui-segmented-control
+      class="panel-tabs"
+      [options]="tabOptions"
+      [value]="activeTab()"
+      (valueChange)="setActiveTab($any($event))" />
+    <div class="grow"></div>
     <button
-      class="follow-toggle"
-      [class.active]="followCursor()"
+      type="button"
+      class="head-btn follow-toggle"
+      [class.on]="followCursor()"
+      [attr.aria-pressed]="followCursor()"
+      aria-label="Follow cursor"
       (click)="toggleFollowCursor()"
-      title="Follow cursor: scroll this panel to the chapter, category, or transcript line at the playback position">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-        <circle cx="12" cy="12" r="3"/>
-        <path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>
-      </svg>
-      Follow cursor
+      title="Follow cursor: keep the chapter, highlight or transcript line at the playhead in view">
+      <ui-icon name="target" />
     </button>
     @if (poppedOut) {
-      <button
-        class="window-toggle"
-        (click)="popIn.emit()"
-        title="Pop in: put this panel back in Scout's sidebar">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M14 3h5a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5"/>
-          <polyline points="4 10 10 10 10 4"/>
-          <line x1="3" y1="3" x2="10" y2="10"/>
-        </svg>
+      <button type="button" class="head-btn window-toggle" (click)="popIn.emit()" aria-label="Pop in"
+              title="Pop in: put this panel back in Scout's sidebar">
+        <ui-icon name="popin" />
       </button>
     } @else {
-      <button
-        class="window-toggle"
-        (click)="popOut.emit()"
-        title="Pop out: open this panel in its own window">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5"/>
-          <polyline points="15 3 21 3 21 9"/>
-          <line x1="21" y1="3" x2="12" y2="12"/>
-        </svg>
+      <button type="button" class="head-btn window-toggle" (click)="popOut.emit()" aria-label="Pop out"
+              title="Pop out: open this panel in its own window">
+        <ui-icon name="popout" />
       </button>
     }
   </div>
 
-  <!-- Tabs -->
-  <div class="panel-tabs">
-    <button
-      class="tab-btn"
-      [class.active]="activeTab() === 'analysis'"
-      (click)="setActiveTab('analysis')">
-      Analysis
-      @if (sections.length > 0) {
-        <span class="tab-count">{{ sections.length }}</span>
-      }
-    </button>
-    <button
-      class="tab-btn"
-      [class.active]="activeTab() === 'chapters'"
-      (click)="setActiveTab('chapters')">
-      Chapters
-      @if (chapters.length > 0) {
-        <span class="tab-count">{{ chapterCount }}</span>
-      }
-    </button>
-    <button
-      class="tab-btn"
-      [class.active]="activeTab() === 'transcript'"
-      (click)="setActiveTab('transcript')">
-      Transcript
-    </button>
-    <button
-      class="tab-btn"
-      [class.active]="activeTab() === 'ask'"
-      (click)="setActiveTab('ask')"
-      title="Ask about this video: a chat over its transcript that can propose markers">
-      Ask
-    </button>
-  </div>
-
-  <!-- Analysis Tab Content -->
+  <!-- Highlights (the analysis's sections and the markers) -->
   @if (activeTab() === 'analysis') {
     @if (!hasAnalysis && sections.length === 0 && chapters.length === 0) {
-    <!-- No Analysis State - only show if no analysis AND no custom markers AND no chapters -->
-    <div class="no-analysis-state">
-      <div class="no-analysis-icon">
-        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-          <path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/>
-        </svg>
+      <!-- Nothing yet: no analysis, no markers, no chapters -->
+      <div class="no-analysis-state">
+        <ui-icon name="spark" [size]="28" />
+        <h4 class="no-analysis-title">No highlights yet</h4>
+        <p class="no-analysis-description">
+          An analysis finds the passages worth clipping, by category. You can also mark your own: press M, or drag across the timeline with the range tool.
+        </p>
+        <button type="button" class="generate-analysis-btn" (click)="onGenerateAnalysis()">
+          <ui-icon name="bolt" [size]="14" />
+          Analyze this video
+        </button>
       </div>
-      <h4 class="no-analysis-title">No Analysis Yet</h4>
-      <p class="no-analysis-description">
-        Generate an AI analysis to identify content sections, categories, and notable quotes. You can also add custom markers manually.
-      </p>
-      <button class="generate-analysis-btn" (click)="onGenerateAnalysis()">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <polygon points="5,3 19,12 5,21"/>
-        </svg>
-        Generate Analysis
-      </button>
-    </div>
-  } @else {
-      <!-- Summary -->
-      @if (analysisData?.summary) {
-        <div class="summary-section">
-          <h4 class="section-title">Summary</h4>
-          <p class="summary-text">{{ analysisData?.summary }}</p>
-        </div>
-      }
-
-      <!-- Category Filters (Accordion) -->
-      @if (categoryFilters.length > 0) {
-        <div class="filters-section" [class.collapsed]="!filtersExpanded()">
-          <button class="section-header" (click)="toggleFilters()">
-            <h4 class="section-title">Filter</h4>
-            <span class="accordion-icon">{{ filtersExpanded() ? '▲' : '▼' }}</span>
+    } @else {
+      <!-- Category filters: a square swatch, the name and how many; off is dimmed. Then Confirmed / All. -->
+      <div class="filters">
+        @for (filter of categoryFilters; track filter.category) {
+          <button
+            type="button"
+            class="filter-chip"
+            [class.off]="!filter.enabled"
+            [attr.aria-pressed]="filter.enabled"
+            (click)="onFilterToggle(filter.category)"
+            [title]="(filter.enabled ? 'Hide ' : 'Show ') + filter.label">
+            <i class="swatch" [style.background]="filter.color"></i>{{ filter.label }}<span class="n">{{ categoryCounts.get(filter.category) ?? 0 }}</span>
           </button>
-          <div class="filter-chips-container" [class.expanded]="filtersExpanded()">
-            <div class="filter-actions">
-              <button class="filter-action-btn" (click)="onSelectAllFilters()" title="Select all filters">All</button>
-              <button class="filter-action-btn" (click)="onDeselectAllFilters()" title="Deselect all filters">None</button>
-              <button class="filter-action-btn" (click)="onSelectMarkersFilters()" title="Select only markers">Markers</button>
-            </div>
-            <div class="filter-chips">
-              @for (filter of categoryFilters; track filter.category) {
-                <button
-                  class="filter-chip"
-                  [class.active]="filter.enabled"
-                  [style.--chip-color]="filter.color"
-                  (click)="onFilterToggle(filter.category)">
-                  <span class="chip-dot" [style.backgroundColor]="filter.color"></span>
-                  {{ filter.label }}
-                  <span class="chip-count">{{ getSectionsForCategory(filter.category).length }}</span>
-                </button>
-              }
-            </div>
-          </div>
-        </div>
-      }
-
-      <!-- Flag filter: strength of the findings shown.
-           Purely a display control — the analysis captured everything and stored
-           every verdict, so moving this re-filters an in-memory array. -->
-      <div class="flag-filter">
-        <div class="flag-filter-row">
-          @for (position of flagFilterPositions; track position) {
-            <button
-              type="button"
-              class="flag-filter-btn"
-              [class.active]="flagFilter === position"
-              [attr.aria-pressed]="flagFilter === position"
-              [title]="flagFilterDescription[position]"
-              (click)="onFlagFilterSelect(position)">
-              {{ flagFilterLabel[position] }}
-              <span class="flag-filter-count">{{ flagFilterCounts[position] }}</span>
-            </button>
-          }
-        </div>
-        <span class="flag-filter-hint">{{ flagFilterDescription[flagFilter] }}</span>
+        }
+        @if (categoryFilters.length > 0) {
+          <span class="filter-actions">
+            <button type="button" class="filter-action-btn" (click)="onSelectAllFilters()" title="Show every category">All</button>
+            <button type="button" class="filter-action-btn" (click)="onDeselectAllFilters()" title="Hide every category">None</button>
+            <button type="button" class="filter-action-btn" (click)="onSelectMarkersFilters()" title="Show only your markers">Markers</button>
+          </span>
+        }
+        <!-- How strong a finding must be to show: a display control over every stored verdict -->
+        <span class="flag-filter" [title]="flagFilterDescription[flagFilter]">
+          <ui-segmented-control
+            [options]="flagFilterOptions"
+            [value]="flagFilter"
+            (valueChange)="onFlagFilterSelect($any($event))" />
+        </span>
       </div>
 
-      <!-- A row's time line: its range, category and (on a rejected passage) the verdict -->
+      <!-- A row's first line: its range, length and category (and on a rejected passage, the verdict) -->
       <ng-template #sectionTime let-section>
         <div class="section-time">
-          <span class="section-range" [title]="isKept(section) ? 'As trimmed in the Cut Room' : ''">
-            {{ formatTimeRange(rangeOf(section).startTime, rangeOf(section).endTime) }}
-            @if (spanLength(rangeOf(section).startTime, rangeOf(section).endTime); as length) {
-              <span class="section-length" title="How long it is">· {{ length }}</span>
-            }
-          </span>
-          <span class="section-category-badge" [style.backgroundColor]="section.color">{{ section.category }}</span>
+          <span class="section-range" [title]="isKept(section) ? 'As trimmed in the Cut Room' : ''">{{ formatTimeRange(rangeOf(section).startTime, rangeOf(section).endTime) }}</span>
+          @if (spanLength(rangeOf(section).startTime, rangeOf(section).endTime); as length) {
+            <span class="section-length" title="How long it is">{{ length }}</span>
+          }
           @if (isGhostSection(section)) {
             <span class="section-verdict-badge">{{ ghostCaption(section) }}</span>
           }
+          <span class="section-category">{{ section.category }}</span>
         </div>
       </ng-template>
 
-      <!-- Sections List (chronological) -->
-      <div class="sections-list">
-        @for (section of filteredSections; track section.id) {
-          <div
-            class="section-item"
-            [class.selected]="selectedSection?.id === section.id"
-            [class.follow-current]="followCursor() && section.id === currentSectionId"
-            [class.ghosted]="isGhostSection(section)"
-            [class.kept]="isKept(section)"
-            [style.--section-color]="section.color"
-            [title]="isGhostSection(section) ? ghostCaption(section) + ' — ' + section.description : section.description">
-            <!-- Keep tick: in the Cut Room (on its timeline or in a file) or not. The row's text still seeks. -->
-            <label class="keep-toggle" [title]="isKept(section) ? 'In the Cut Room, on its timeline or in a file (untick to take it back out)' : 'Send to the Cut Room timeline'">
-              <input
-                type="checkbox"
-                [checked]="isKept(section)"
-                [disabled]="!cutRoomReady"
-                [attr.aria-label]="'Send to the Cut Room: ' + section.description"
-                (click)="$event.stopPropagation()"
-                (change)="onKeepToggle(section, $event)" />
-            </label>
-            @if (editingSectionId() === section.id) {
-              <!-- Renaming: the text is an input (Enter or leaving it saves, Escape cancels) -->
-              <div class="section-content editing">
-                <ng-container *ngTemplateOutlet="sectionTime; context: { $implicit: section }"></ng-container>
-                <textarea
-                  class="section-text-input"
-                  rows="1"
-                  aria-label="Marker text"
-                  [value]="section.description"
-                  (keydown)="onSectionTextKeydown(section, $event)"
-                  (blur)="commitSectionText(section, $any($event.target).value)"></textarea>
-              </div>
-            } @else {
-              <button class="section-content" (click)="onSectionClick(section)">
-                <ng-container *ngTemplateOutlet="sectionTime; context: { $implicit: section }"></ng-container>
-                <div class="section-description" title="Double-click to edit" (dblclick)="startSectionEdit(section, $event)">
-                  {{ section.description }}
+      <div class="panel-scroll">
+        @if (analysisData?.summary) {
+          <div class="summary-section">
+            <h4 class="section-title">Summary</h4>
+            <p class="summary-text">{{ analysisData?.summary }}</p>
+          </div>
+        }
+
+        <!-- The rows, by start time: tick, colour stripe, then the time line and the text -->
+        <div class="sections-list">
+          @for (section of filteredSections; track section.id) {
+            <div
+              class="section-item"
+              [class.selected]="selectedSection?.id === section.id"
+              [class.follow-current]="followCursor() && section.id === currentSectionId"
+              [class.ghosted]="isGhostSection(section)"
+              [class.kept]="isKept(section)"
+              [style.--section-color]="section.color"
+              [title]="isGhostSection(section) ? ghostCaption(section) + ' — ' + section.description : section.description">
+              <!-- Keep tick: in the Cut Room (on its timeline or in a file) or not. The row's text still seeks. -->
+              <label class="keep-toggle" [title]="isKept(section) ? 'In the Cut Room, on its timeline or in a file (untick to take it back out)' : 'Send to the Cut Room timeline'">
+                <input
+                  type="checkbox"
+                  [checked]="isKept(section)"
+                  [disabled]="!cutRoomReady"
+                  [attr.aria-label]="'Send to the Cut Room: ' + section.description"
+                  (click)="$event.stopPropagation()"
+                  (change)="onKeepToggle(section, $event)" />
+              </label>
+              <span class="stripe"></span>
+              @if (editingSectionId() === section.id) {
+                <!-- Renaming: the text is an input (Enter or leaving it saves, Escape cancels) -->
+                <div class="section-content editing">
+                  <ng-container *ngTemplateOutlet="sectionTime; context: { $implicit: section }"></ng-container>
+                  <textarea
+                    class="section-text-input"
+                    rows="1"
+                    aria-label="Marker text"
+                    [value]="section.description"
+                    (keydown)="onSectionTextKeydown(section, $event)"
+                    (blur)="commitSectionText(section, $any($event.target).value)"></textarea>
                 </div>
+              } @else {
+                <button type="button" class="section-content" (click)="onSectionClick(section)">
+                  <ng-container *ngTemplateOutlet="sectionTime; context: { $implicit: section }"></ng-container>
+                  <div class="section-description" title="Double-click to edit" (dblclick)="startSectionEdit(section, $event)">{{ section.description }}</div>
+                </button>
+              }
+              <button type="button" class="section-delete" (click)="onSectionDelete(section)" aria-label="Delete" title="Delete marker">
+                <ui-icon name="close" [size]="12" />
               </button>
-            }
-            <button class="section-delete" (click)="onSectionDelete(section)" title="Delete marker">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M18 6L6 18M6 6l12 12"/>
-              </svg>
-            </button>
-          </div>
-        }
+            </div>
+          }
 
-        @if (sections.length === 0) {
-          <div class="empty-state">
-            <p>No flagged sections found</p>
-            @if (flagFilter !== 'all' && flagFilterCounts.all > 0) {
-              <!-- The analysis DID find things; this position is hiding them.
-                   Say so, rather than letting the filter look like an empty run. -->
-              <p class="empty-hint">
-                {{ flagFilterCounts.all }} captured in total — switch to All to see what the verifier rejected
-              </p>
-            } @else {
-              <p class="empty-hint">Press M to add a marker</p>
-            }
-          </div>
-        }
-      </div>
+          @if (sections.length === 0) {
+            <div class="empty-state">
+              <p>No flagged sections found</p>
+              @if (flagFilter !== 'all' && flagFilterCounts.all > 0) {
+                <!-- The analysis DID find things; this position is hiding them.
+                     Say so, rather than letting the filter look like an empty run. -->
+                <p class="empty-hint">
+                  {{ flagFilterCounts.all }} captured in total — switch to All to see what the verifier rejected
+                </p>
+              } @else {
+                <p class="empty-hint">Press M to add a marker</p>
+              }
+            </div>
+          }
+        </div>
 
-      <!-- Quotes -->
-      @if (analysisData?.quotes?.length) {
-        <div class="quotes-section">
-          <h4 class="section-title">Notable Quotes</h4>
-          <div class="quotes-list">
+        @if (analysisData?.quotes?.length) {
+          <div class="quotes-section">
+            <h4 class="section-title">Notable quotes</h4>
             @for (quote of analysisData!.quotes!; track quote.timestamp) {
               <div class="quote-item">
                 <div class="quote-timestamp">{{ quote.timestamp }}</div>
@@ -247,20 +170,21 @@
               </div>
             }
           </div>
-        </div>
-      }
-  }
+        }
+      </div>
+    }
 
-      <!-- Cut Room tray: what is kept, and the way in -->
-      @if (keptRanges.size > 0 || sections.length > 0) {
-        <div class="keep-tray">
-          <span class="keep-count">{{ keptRanges.size }} kept</span>
-          <span class="keep-length" title="Their length, as trimmed">· {{ keptTotal }}</span>
-          <button type="button" class="open-cut-room" (click)="openCutRoom.emit()" title="Arrange, trim and join the kept clips, then export them">
-            Open Cut Room
-          </button>
-        </div>
-      }
+    <!-- Cut Room tray: what is kept, and the way in -->
+    @if (keptRanges.size > 0 || sections.length > 0) {
+      <div class="keep-tray">
+        <span class="keep-count">{{ keptRanges.size }} kept</span>
+        <span class="keep-length" title="Their length, as trimmed">{{ keptTotal }}</span>
+        <button type="button" class="open-cut-room" (click)="openCutRoom.emit()" title="Arrange, trim and join the kept clips, then export them">
+          <ui-icon name="cut" [size]="14" />
+          Open Cut Room
+        </button>
+      </div>
+    }
   }
 
   <!-- Chapters Tab Content -->
@@ -268,14 +192,7 @@
     <div class="chapters-list">
         @if (chapters.length === 0) {
           <div class="empty-state">
-            <div class="no-analysis-icon">
-              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                <rect x="3" y="3" width="18" height="18" rx="2"/>
-                <path d="M9 9h6"/>
-                <path d="M9 13h6"/>
-                <path d="M9 17h4"/>
-              </svg>
-            </div>
+            <ui-icon class="no-analysis-icon" name="text" [size]="28" />
             <p>No chapters available</p>
             <p class="empty-hint">Chapters are generated during AI analysis</p>
           </div>
@@ -296,9 +213,7 @@
                   [attr.aria-expanded]="row.expanded"
                   [attr.aria-label]="(row.expanded ? 'Hide the chapters of ' : 'Show the chapters of ') + row.chapter.title"
                   [title]="row.expanded ? 'Hide chapters' : 'Show chapters'">
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M9 6l6 6-6 6"/>
-                  </svg>
+                  <ui-icon name="chevron-right" [size]="12" />
                 </button>
               }
               <button class="chapter-content" (click)="onChapterClick(row.chapter)">
@@ -323,15 +238,10 @@
                 (click)="onChapterAnalyze(row.chapter)"
                 [attr.aria-label]="'Analyze flags in ' + row.chapter.title"
                 [title]="chapterAnalyzeTitle(row.chapter)">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M4 22V4"/>
-                  <path d="M4 4h12l-2 4 2 4H4"/>
-                </svg>
+                <ui-icon name="spark" [size]="13" />
               </button>
-              <button class="chapter-delete" (click)="onChapterDelete(row.chapter)" title="Delete chapter">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M18 6L6 18M6 6l12 12"/>
-                </svg>
+              <button class="chapter-delete" (click)="onChapterDelete(row.chapter)" aria-label="Delete chapter" title="Delete chapter">
+                <ui-icon name="close" [size]="12" />
               </button>
             </div>
           }
@@ -345,10 +255,7 @@
     <div class="transcript-header">
       <!-- Search Input -->
       <div class="search-input-wrapper">
-        <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <circle cx="11" cy="11" r="8"/>
-          <path d="M21 21l-4.35-4.35"/>
-        </svg>
+        <ui-icon class="search-icon" name="search" [size]="14" />
         <input
           type="text"
           class="search-input"
@@ -356,10 +263,8 @@
           [ngModel]="transcriptSearch()"
           (ngModelChange)="onTranscriptSearchChange($event)">
         @if (transcriptSearch()) {
-          <button class="clear-search" (click)="clearTranscriptSearch()">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M18 6L6 18M6 6l12 12"/>
-            </svg>
+          <button class="clear-search" (click)="clearTranscriptSearch()" aria-label="Clear the search" title="Clear the search">
+            <ui-icon name="close" [size]="12" />
           </button>
         }
       </div>
@@ -375,26 +280,11 @@
     </div>
     <!-- View Toggle: Segments / Plain Text -->
     <div class="view-toggle-section transcript-view-toggle">
-      <div class="view-toggle">
-        <button
-          class="toggle-btn"
-          [class.active]="transcriptView() === 'segments'"
-          (click)="setTranscriptView('segments')">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12 2v20M2 12h20"/>
-          </svg>
-          Segments
-        </button>
-        <button
-          class="toggle-btn"
-          [class.active]="transcriptView() === 'plain'"
-          (click)="setTranscriptView('plain')">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M4 6h16M4 12h16M4 18h10"/>
-          </svg>
-          Plain Text
-        </button>
-      </div>
+      <ui-segmented-control
+        class="view-toggle"
+        [options]="transcriptViewOptions"
+        [value]="transcriptView()"
+        (valueChange)="setTranscriptView($any($event))" />
 
       @if (transcript.length > 0) {
         <button
@@ -403,15 +293,10 @@
           (click)="copyTranscript()"
           title="Copy the full transcript as plain text">
           @if (transcriptCopied()) {
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M20 6L9 17l-5-5"/>
-            </svg>
+            <ui-icon name="check" [size]="14" />
             Copied
           } @else {
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <rect x="9" y="9" width="13" height="13" rx="2"/>
-              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-            </svg>
+            <ui-icon name="copy" [size]="14" />
             Copy
           }
         </button>
@@ -421,15 +306,7 @@
     <!-- Transcript Content -->
     @if (transcript.length === 0) {
       <div class="empty-state">
-        <div class="no-analysis-icon">
-          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-            <polyline points="14,2 14,8 20,8"/>
-            <line x1="16" y1="13" x2="8" y2="13"/>
-            <line x1="16" y1="17" x2="8" y2="17"/>
-            <polyline points="10,9 9,9 8,9"/>
-          </svg>
-        </div>
+        <ui-icon class="no-analysis-icon" name="doc" [size]="28" />
         <p>No transcript available</p>
       </div>
     } @else {

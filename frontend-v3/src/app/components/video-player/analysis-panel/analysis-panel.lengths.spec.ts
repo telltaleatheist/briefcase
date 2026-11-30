@@ -35,12 +35,13 @@ describe('AnalysisPanelComponent: lengths beside the ranges', () => {
 
   const text = (el: Element) => el.textContent!.replace(/\s+/g, ' ').trim();
 
-  it('markers and analysis sections show HH:MM:SS start - end · length; a point marker has no length', () => {
-    const ranges = (Array.from(fixture.nativeElement.querySelectorAll('.section-range')) as Element[]).map(text);
+  it('markers and analysis sections show HH:MM:SS start – end, the length, then the category; a point marker has no length', () => {
+    const ranges = (Array.from(fixture.nativeElement.querySelectorAll('.section-time')) as Element[])
+      .map(line => (Array.from(line.children) as Element[]).map(text).join(' '));
     expect(ranges).toEqual([
-      '00:01:00 - 00:01:00',
-      '00:02:56 - 00:04:59 · 00:02:03',
-      '01:00:00 - 01:02:05 · 00:02:05',
+      '00:01:00 – 00:01:00 marker',
+      '00:02:56 – 00:04:59 00:02:03 marker',
+      '01:00:00 – 01:02:05 00:02:05 hate',
     ]);
   });
 
@@ -48,6 +49,6 @@ describe('AnalysisPanelComponent: lengths beside the ranges', () => {
     panel.setActiveTab('chapters');
     fixture.detectChanges();
     const meta = text(fixture.nativeElement.querySelector('.chapter-meta'));
-    expect(meta).toBe('00:00:00 - 00:03:05 · 00:03:05');
+    expect(meta).toBe('00:00:00 – 00:03:05 · 00:03:05');
   });
 });

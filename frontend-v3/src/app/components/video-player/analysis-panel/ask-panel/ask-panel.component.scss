@@ -1,3 +1,5 @@
+@use '../../scout-controls' as c;
+
 :host {
   display: flex;
   flex: 1;
@@ -24,40 +26,25 @@ $proposal: var(--ask-proposal, #38bdf8);
   align-items: center;
   gap: 6px;
   padding: 8px 10px;
-  border-bottom: 1px solid var(--border-color, #dee2e6);
+  border-bottom: 1px solid var(--hairline-strong);
 }
 
 .thread-select {
+  @include c.select;
   flex: 1;
   min-width: 0;
-  padding: 6px 8px;
-  border: 1px solid var(--border-color);
-  border-radius: 7px;
-  background: var(--bg-input, var(--bg-card));
-  color: var(--text-primary);
-  font: inherit;
-  font-size: 12.5px;
-
-  &:focus { outline: none; border-color: var(--primary-orange, #ff6b35); }
 }
 
 .bar-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+  @include c.quiet-button;
   flex: none;
-  padding: 6px 9px;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--text-secondary, #6c757d);
-  background: var(--bg-secondary, #f8f9fa);
-  border: 1px solid var(--border-color, #dee2e6);
-  border-radius: 6px;
-  cursor: pointer;
+  height: var(--control-height);
+  padding: 0 9px;
+  font-size: var(--text-sm);
+  border-color: var(--hairline-strong);
 
-  &:hover { color: var(--text-primary); border-color: var(--primary-orange, #ff6b35); }
-  &.icon { padding: 6px 7px; }
-  &.danger:hover { color: var(--error, #dc3545); border-color: var(--error, #dc3545); }
+  &.icon { width: var(--control-height); padding: 0; }
+  &.danger:hover:not(:disabled) { color: var(--status-bad); border-color: var(--status-bad); }
 }
 
 .ask-subbar {
@@ -66,7 +53,7 @@ $proposal: var(--ask-proposal, #38bdf8);
   justify-content: space-between;
   gap: 8px;
   padding: 6px 10px;
-  border-bottom: 1px solid var(--border-color, #dee2e6);
+  border-bottom: 1px solid var(--hairline-strong);
   font-size: 11.5px;
 }
 
@@ -74,10 +61,10 @@ $proposal: var(--ask-proposal, #38bdf8);
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--text-secondary);
+  color: var(--ink-dim);
   cursor: pointer;
 
-  input { accent-color: $proposal; margin: 0; }
+  input[type='checkbox'] { @include c.checkbox; }
 }
 
 .mini-btn {
@@ -85,17 +72,17 @@ $proposal: var(--ask-proposal, #38bdf8);
   padding: 3px 8px;
   font-size: 11px;
   font-weight: 600;
-  color: var(--text-secondary, #6c757d);
-  background: var(--bg-card, #fff);
-  border: 1px solid var(--border-color, #dee2e6);
+  color: var(--ink-dim);
+  background: var(--surface-pane);
+  border: 1px solid var(--hairline-strong);
   border-radius: 5px;
   cursor: pointer;
 
-  &:hover:not(:disabled) { color: var(--text-primary); border-color: var(--text-tertiary, #adb5bd); }
+  &:hover:not(:disabled) { color: var(--ink); border-color: var(--ink-faint); }
   &:disabled { opacity: 0.55; cursor: default; }
-  &.accent { color: var(--primary-orange, #ff6b35); border-color: var(--primary-orange, #ff6b35); }
-  &.accent:hover:not(:disabled) { color: #fff; background: var(--primary-orange, #ff6b35); }
-  &.danger { color: var(--error, #dc3545); border-color: var(--error, #dc3545); }
+  &.accent { color: var(--accent); border-color: var(--accent); }
+  &.accent:hover:not(:disabled) { color: var(--ink-on-accent); background: var(--accent); }
+  &.danger { color: var(--status-bad); border-color: var(--status-bad); }
 }
 
 .inline-confirm {
@@ -105,9 +92,9 @@ $proposal: var(--ask-proposal, #38bdf8);
   gap: 6px;
   padding: 8px 10px;
   font-size: 12px;
-  color: var(--text-primary);
-  background: var(--bg-secondary);
-  border-bottom: 1px solid var(--border-color);
+  color: var(--ink);
+  background: var(--surface-pane-2);
+  border-bottom: 1px solid var(--hairline-strong);
 
   span { flex: 1; min-width: 0; }
 }
@@ -125,7 +112,7 @@ $proposal: var(--ask-proposal, #38bdf8);
 .ask-empty {
   padding: 24px 12px;
   text-align: center;
-  color: var(--text-muted, #adb5bd);
+  color: var(--ink-faint);
   font-size: 12px;
   line-height: 1.5;
 
@@ -135,18 +122,18 @@ $proposal: var(--ask-proposal, #38bdf8);
 .ask-empty-title {
   font-weight: 600;
   font-size: 13px;
-  color: var(--text-secondary);
+  color: var(--ink-dim);
 }
 
-.ask-hint { color: var(--warning, var(--text-secondary)); }
+.ask-hint { color: var(--status-warn); }
 
 .ask-error {
   padding: 8px 10px;
   font-size: 12px;
   line-height: 1.4;
-  color: var(--error, #dc3545);
-  background: rgba(220, 53, 69, 0.08);
-  border: 1px solid rgba(220, 53, 69, 0.35);
+  color: var(--status-bad);
+  background: var(--status-bad-soft);
+  border: 1px solid var(--status-bad);
   border-radius: 6px;
 
   .mini-btn { margin-left: 6px; }
@@ -172,18 +159,18 @@ $proposal: var(--ask-proposal, #38bdf8);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   border-radius: 10px;
-  color: var(--text-primary);
+  color: var(--ink);
   user-select: text;
 
   .user & {
-    background: rgba(255, 107, 53, 0.12);
-    border: 1px solid rgba(255, 107, 53, 0.35);
+    background: var(--accent-soft);
+    border: 1px solid var(--selection-ring);
     border-bottom-right-radius: 3px;
   }
 
   .assistant & {
-    background: var(--bg-secondary, #f8f9fa);
-    border: 1px solid var(--border-color, #dee2e6);
+    background: var(--surface-pane-2);
+    border: 1px solid var(--hairline-strong);
     border-bottom-left-radius: 3px;
   }
 
@@ -210,14 +197,14 @@ $proposal: var(--ask-proposal, #38bdf8);
       padding: 0 3px;
       font-family: var(--font-mono, ui-monospace, monospace);
       font-size: 11.5px;
-      background: rgba(127, 127, 127, 0.12);
+      background: var(--surface-raised);
       border-radius: 3px;
     }
 
     pre {
       padding: 6px 8px;
       overflow-x: auto;
-      background: rgba(127, 127, 127, 0.1);
+      background: var(--surface-raised);
       border-radius: 5px;
 
       code { padding: 0; background: none; }
@@ -225,17 +212,17 @@ $proposal: var(--ask-proposal, #38bdf8);
 
     blockquote {
       padding-left: 8px;
-      color: var(--text-secondary);
-      border-left: 2px solid var(--border-color, #dee2e6);
+      color: var(--ink-dim);
+      border-left: 2px solid var(--hairline-strong);
     }
 
     a {
-      color: var(--primary-orange, #ff6b35);
+      color: var(--accent);
       text-decoration: underline;
       cursor: pointer;
     }
 
-    hr { margin: 6px 0; border: none; border-top: 1px solid var(--border-color, #dee2e6); }
+    hr { margin: 6px 0; border: none; border-top: 1px solid var(--hairline-strong); }
   }
 }
 
@@ -246,7 +233,7 @@ $proposal: var(--ask-proposal, #38bdf8);
   white-space: nowrap;
   margin-bottom: -3px;
   font-size: 11px;
-  color: var(--text-tertiary);
+  color: var(--ink-faint);
 }
 
 .chips {
@@ -262,25 +249,25 @@ $proposal: var(--ask-proposal, #38bdf8);
   min-width: 0;
   border: 1px dashed $proposal;
   border-radius: 6px;
-  background: color-mix(in srgb, #38bdf8 10%, transparent);
+  background: color-mix(in srgb, #{$proposal} 10%, transparent);
   overflow: hidden;
 
   &.busy { opacity: 0.6; }
 
   &.applied {
     border-style: solid;
-    border-color: var(--border-color, #dee2e6);
-    background: var(--bg-card, #fff);
+    border-color: var(--hairline-strong);
+    background: var(--surface-pane);
 
-    .chip-state { color: var(--success, #16a34a); }
+    .chip-state { color: var(--status-good); }
   }
 
   &.dismissed {
-    border-color: var(--border-color, #dee2e6);
+    border-color: var(--hairline-strong);
     background: transparent;
     opacity: 0.7;
 
-    .chip-title, .chip-time { text-decoration: line-through; color: var(--text-tertiary); }
+    .chip-title, .chip-time { text-decoration: line-through; color: var(--ink-faint); }
   }
 }
 
@@ -293,12 +280,12 @@ $proposal: var(--ask-proposal, #38bdf8);
   padding: 5px 8px;
   font-size: 12px;
   text-align: left;
-  color: var(--text-primary);
+  color: var(--ink);
   background: transparent;
   border: none;
   cursor: pointer;
 
-  &:hover { background: rgba(127, 127, 127, 0.08); }
+  &:hover { background: var(--row-hover); }
 }
 
 .chip-state { flex: none; }
@@ -316,7 +303,7 @@ $proposal: var(--ask-proposal, #38bdf8);
   flex: none;
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 11px;
-  color: var(--text-secondary);
+  color: var(--ink-dim);
 }
 
 .chip-act {
@@ -328,16 +315,16 @@ $proposal: var(--ask-proposal, #38bdf8);
   padding: 0 6px;
   font-size: 11px;
   font-weight: 600;
-  color: var(--text-secondary);
+  color: var(--ink-dim);
   background: transparent;
   border: none;
-  border-left: 1px solid var(--border-color, #dee2e6);
+  border-left: 1px solid var(--hairline-strong);
   cursor: pointer;
 
   &:disabled { opacity: 0.5; cursor: default; }
-  &.apply:hover:not(:disabled) { color: #fff; background: var(--success, #16a34a); }
-  &.dismiss:hover:not(:disabled) { color: #fff; background: var(--error, #dc3545); }
-  &.undo:hover:not(:disabled) { color: var(--primary-orange, #ff6b35); }
+  &.apply:hover:not(:disabled) { color: var(--ink-on-accent); background: var(--status-good); }
+  &.dismiss:hover:not(:disabled) { color: var(--ink-on-accent); background: var(--status-bad); }
+  &.undo:hover:not(:disabled) { color: var(--accent); }
 }
 
 .message-actions {
@@ -350,14 +337,14 @@ $proposal: var(--ask-proposal, #38bdf8);
   align-items: center;
   gap: 8px;
   font-size: 12px;
-  color: var(--text-secondary);
+  color: var(--ink-dim);
 }
 
 .spinner {
   width: 12px;
   height: 12px;
-  border: 2px solid var(--border-color, #dee2e6);
-  border-top-color: var(--primary-orange, #ff6b35);
+  border: 2px solid var(--hairline-strong);
+  border-top-color: var(--accent);
   border-radius: 50%;
   animation: ask-spin 0.8s linear infinite;
 }
@@ -371,8 +358,8 @@ $proposal: var(--ask-proposal, #38bdf8);
   flex-direction: column;
   gap: 6px;
   padding: 8px 10px 10px;
-  border-top: 1px solid var(--border-color, #dee2e6);
-  background: var(--bg-secondary);
+  border-top: 1px solid var(--hairline-strong);
+  background: var(--surface-pane-2);
 }
 
 .composer-row {
@@ -382,23 +369,17 @@ $proposal: var(--ask-proposal, #38bdf8);
 }
 
 .composer-input {
+  @include c.text-field;
   flex: 1;
   min-width: 0;
   width: 100%;
-  box-sizing: border-box;
-  resize: vertical;
+  height: auto;
   min-height: 56px;
   max-height: 200px;
   padding: 7px 9px;
-  font: inherit;
-  font-size: 12.5px;
   line-height: 1.45;
-  color: var(--text-primary);
-  background: var(--bg-input, var(--bg-card));
-  border: 1px solid var(--border-color);
-  border-radius: 7px;
+  resize: vertical;
 
-  &:focus { outline: none; border-color: var(--primary-orange, #ff6b35); }
   &:disabled { opacity: 0.65; }
 }
 
@@ -409,19 +390,10 @@ $proposal: var(--ask-proposal, #38bdf8);
 }
 
 .server-select {
+  @include c.select;
   flex: 0 1 auto;
   max-width: 40%;
   min-width: 0;
-  padding: 6px 8px;
-  border: 1px solid var(--border-color);
-  border-radius: 7px;
-  background: var(--bg-input);
-  color: var(--text-primary);
-  font-family: inherit;
-  font-size: 12.5px;
-
-  &:focus { outline: none; border-color: var(--primary-orange, #ff6b35); }
-  &:disabled { opacity: 0.65; }
 }
 
 .composer-model {
@@ -430,30 +402,20 @@ $proposal: var(--ask-proposal, #38bdf8);
 }
 
 .send-btn {
+  @include c.primary-button;
   flex: none;
-  padding: 6px 14px;
-  font-size: 12px;
-  font-weight: 600;
-  color: #fff;
-  background: var(--primary-orange, #ff6b35);
-  border: 1px solid var(--primary-orange, #ff6b35);
-  border-radius: 7px;
-  cursor: pointer;
-
-  &:hover:not(:disabled) { background: var(--primary-orange-hover, #ff8c5a); }
-  &:disabled { opacity: 0.45; cursor: default; }
 
   &.stop {
-    color: var(--text-primary);
-    background: var(--bg-secondary, #f8f9fa);
-    border-color: var(--border-color, #dee2e6);
+    color: var(--ink);
+    background: var(--surface-raised);
+    border-color: var(--hairline-strong);
 
-    &:hover:not(:disabled) { background: var(--bg-secondary, #f8f9fa); border-color: var(--primary-orange, #ff6b35); }
+    &:hover:not(:disabled) { color: var(--ink); background: var(--surface-hover); }
   }
 }
 
 .composer-note {
   margin: 0;
   font-size: 11px;
-  color: var(--text-tertiary);
+  color: var(--ink-faint);
 }

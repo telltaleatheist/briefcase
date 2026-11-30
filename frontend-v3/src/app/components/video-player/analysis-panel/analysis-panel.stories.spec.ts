@@ -42,7 +42,9 @@ describe('AnalysisPanelComponent: stories accordion', () => {
     expect(rows().every((r) => r.classList.contains('story'))).toBeTrue();
     expect(rows().every((r) => r.querySelector('.chapter-chevron'))).toBeTrue();
     // The Chapters tab counts chapters, not stories.
-    expect(fixture.nativeElement.querySelectorAll('.tab-count')[0].textContent.trim()).toBe('3');
+    const chaptersTab = (Array.from(fixture.nativeElement.querySelectorAll('.panel-tabs .segment')) as HTMLElement[])
+      .find((b) => b.textContent!.includes('Chapters'))!;
+    expect(chaptersTab.querySelector('.count')!.textContent!.trim()).toBe('3');
   });
 
   it('clicking a story row seeks and never opens it; the chevron opens and closes it', () => {

@@ -7,7 +7,6 @@ import {
   FLAG_FILTERS,
   FLAG_FILTER_DESCRIPTION,
   FLAG_FILTER_LABEL,
-  VERIFIER_REJECTION_LABEL,
   isGhosted,
   ghostLabel,
 } from '../../../models/flag-filter';
@@ -20,6 +19,7 @@ import { AskPanelComponent } from './ask-panel/ask-panel.component';
 import { ChatMarker } from '../../../models/video-chat.model';
 import { formatHms, formatSpanLength } from '../../../core/format';
 import { inSidePanelOrder } from './side-panel-order';
+import { UiIconComponent, UiSegmentedControlComponent, SegmentOption } from '../../../ui';
 
 const EXPANDED_KEY = 'briefcase-transcript-expanded-search';
 
@@ -36,6 +36,19 @@ function segmentAt(segments: TranscriptionSegment[], time: number): Transcriptio
   return segments.find(s => s.startTime <= time + 0.5 && time < s.endTime) ?? segments.find(s => s.startTime >= time);
 }
 
+/** The side panel's tabs (Analysis shows as Highlights). */
+export type PanelTab = 'analysis' | 'chapters' | 'transcript' | 'ask';
+
+/** The header's tabs: Highlights and Chapters say how many they hold (none when empty). */
+function tabOptionsFor(highlights: number, chapters: number): SegmentOption[] {
+  return [
+    { value: 'analysis', label: 'Highlights', count: highlights || null },
+    { value: 'chapters', label: 'Chapters', count: chapters || null },
+    { value: 'transcript', label: 'Transcript' },
+    { value: 'ask', label: 'Ask' },
+  ];
+}
+
 /** A transcript row: its (first) segment, and its text cut into matched and plain pieces. */
 export interface TranscriptRow {
   segment: TranscriptionSegment;
@@ -45,7 +58,7 @@ export interface TranscriptRow {
 @Component({
   selector: 'app-analysis-panel',
   standalone: true,
-  imports: [CommonModule, FormsModule, AskPanelComponent],
+  imports: [CommonModule, FormsModule, AskPanelComponent, UiIconComponent, UiSegmentedControlComponent],
   templateUrl: './analysis-panel.component.html',
   styleUrls: ['./analysis-panel.component.scss']
 })
@@ -55,6 +68,8 @@ export class AnalysisPanelComponent implements OnChanges {
   @Input() sections: TimelineSection[] = [];
   @Input() chapters: TimelineChapter[] = [];
   @Input() categoryFilters: CategoryFilter[] = [];
+  /** How many rows each category has at the current Confirmed / All position, shown on its chip whether it is on or off. */
+  @Input() categoryCounts: ReadonlyMap<string, number> = new Map();
   @Input() selectedSection?: TimelineSection;
   @Input() selectedChapterId?: string;
   @Input() currentTime: number = 0;
@@ -140,10 +155,16 @@ export class AnalysisPanelComponent implements OnChanges {
   chapterCount = 0;
 
   // Primary tabs
-  activeTab = signal<'analysis' | 'chapters' | 'transcript' | 'ask'>('analysis');
+  activeTab = signal<PanelTab>('analysis');
 
-  // Filter accordion state
-  filtersExpanded = signal(true);
+  /** The header's tabs, with how many highlights and chapters there are. */
+  tabOptions: SegmentOption[] = tabOptionsFor(0, 0);
+  /** Confirmed / All, with how many each shows. */
+  flagFilterOptions: SegmentOption[] = [];
+  readonly transcriptViewOptions: SegmentOption[] = [
+    { value: 'segments', label: 'Segments' },
+    { value: 'plain', label: 'Plain text' },
+  ];
 
   // Transcript sub-view: segments (timestamped) or plain (continuous text)
   transcriptView = signal<'segments' | 'plain'>('segments');
@@ -218,6 +239,10 @@ export class AnalysisPanelComponent implements OnChanges {
     // Another video (or its new transcript): meaning results belong to the old one.
     if (changes['videoId'] || changes['transcript']) this.runMeaningSearch();
     if (changes['chapters']) this.refreshChapterRows();
+    if (changes['sections'] || changes['chapters']) this.tabOptions = tabOptionsFor(this.sections.length, this.chapterCount);
+    if (changes['flagFilterCounts'] || !this.flagFilterOptions.length) {
+      this.flagFilterOptions = FLAG_FILTERS.map(f => ({ value: f, label: FLAG_FILTER_LABEL[f], count: this.flagFilterCounts[f] }));
+    }
     if (changes['currentTime'] || changes['chapters'] || changes['sections'] ||
         changes['transcript'] || changes['categoryFilters']) {
       this.updateCurrentIds();
@@ -274,13 +299,9 @@ export class AnalysisPanelComponent implements OnChanges {
     });
   }
 
-  setActiveTab(tab: 'analysis' | 'chapters' | 'transcript' | 'ask'): void {
+  setActiveTab(tab: PanelTab): void {
     this.activeTab.set(tab);
     this.scrollToCurrent(true);
-  }
-
-  toggleFilters(): void {
-    this.filtersExpanded.set(!this.filtersExpanded());
   }
 
   setTranscriptView(view: 'segments' | 'plain'): void {
@@ -415,40 +436,9 @@ export class AnalysisPanelComponent implements OnChanges {
     return inSidePanelOrder(this.sections.filter(section => this.isCategoryEnabled(section.category)));
   }
 
-  // Group sections by category (kept for category filter chips)
-  get sectionsByCategory(): Map<string, TimelineSection[]> {
-    const grouped = new Map<string, TimelineSection[]>();
-
-    for (const section of this.sections) {
-      const category = section.category.toLowerCase();
-      if (!grouped.has(category)) {
-        grouped.set(category, []);
-      }
-      grouped.get(category)!.push(section);
-    }
-
-    // Sort sections within each category by start time
-    grouped.forEach((sections, key) => {
-      sections.sort((a, b) => a.startTime - b.startTime);
-    });
-
-    return grouped;
-  }
-
-  get categories(): string[] {
-    return Array.from(this.sectionsByCategory.keys()).sort();
-  }
-
-  getCategoryColor(category: string): string {
-    const filter = this.categoryFilters.find(f => f.category.toLowerCase() === category.toLowerCase());
-    return filter?.color || '#6c757d';
-  }
 
   // ---- flag filter -------------------------------------------------------
-  readonly flagFilterPositions = FLAG_FILTERS;
-  readonly flagFilterLabel = FLAG_FILTER_LABEL;
   readonly flagFilterDescription = FLAG_FILTER_DESCRIPTION;
-  readonly verifierRejectionLabel = VERIFIER_REJECTION_LABEL;
 
   onFlagFilterSelect(filter: FlagFilter): void {
     if (filter !== this.flagFilter) this.flagFilterChange.emit(filter);
@@ -472,10 +462,6 @@ export class AnalysisPanelComponent implements OnChanges {
   isCategoryEnabled(category: string): boolean {
     const filter = this.categoryFilters.find(f => f.category.toLowerCase() === category.toLowerCase());
     return filter?.enabled ?? true;
-  }
-
-  getSectionsForCategory(category: string): TimelineSection[] {
-    return this.sectionsByCategory.get(category) || [];
   }
 
   onSectionClick(section: TimelineSection): void {
@@ -567,7 +553,7 @@ export class AnalysisPanelComponent implements OnChanges {
   }
 
   formatTimeRange(start: number, end: number): string {
-    return `${this.formatTime(start)} - ${this.formatTime(end)}`;
+    return `${this.formatTime(start)} – ${this.formatTime(end)}`;
   }
 
   /** How long a span is, HH:MM:SS (a chapter row's length). */
