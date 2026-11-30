@@ -1,6 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
-import { Subscription, of, timer } from 'rxjs';
+import { toObservable } from '@angular/core/rxjs-interop';
+import { Subscription, merge, of, timer } from 'rxjs';
 import { catchError, switchMap } from 'rxjs/operators';
 import { getApiBase } from '../runtime-url';
 import { MainPoolStatus, capacityLanes } from '../queue-view';
@@ -11,8 +12,10 @@ const POLL_MS = 3000;
 /**
  * How much work can run at once and how much is: this computer's pool from
  * GET /queue/status, and the Crucible lanes QueueService already keeps live.
- * Read only while something shows it (the queue page), every few seconds.
- * A read that fails leaves this computer's lane out rather than guessing.
+ * Read only while something shows it (the queue page): every few seconds,
+ * and at once when a job starts, changes step or finishes, so the strip never
+ * shows a slot taken by a job the page already shows as done. A read that
+ * fails leaves this computer's lane out rather than guessing.
  */
 @Injectable({ providedIn: 'root' })
 export class QueueCapacityStore {
@@ -24,13 +27,23 @@ export class QueueCapacityStore {
   private watchers = 0;
   private poll: Subscription | null = null;
 
+  /** Changes when a job starts, moves to another step, or stops. */
+  private readonly jobSteps$ = toObservable(
+    computed(() =>
+      this.queue
+        .allJobs()
+        .map(j => `${j.id}:${j.state}:${j.tasks.find(t => t.state === 'running')?.type ?? ''}`)
+        .join('|'),
+    ),
+  );
+
   readonly lanes = computed(() => capacityLanes(this.mainPool(), this.queue.lanes()?.lanes ?? null));
 
   /** Keep the strip live while the caller is (its DestroyRef ends the watch). */
   watch(destroyRef: DestroyRef): void {
     this.watchers++;
     if (!this.poll) {
-      this.poll = timer(0, POLL_MS)
+      this.poll = merge(timer(0, POLL_MS), this.jobSteps$)
         .pipe(
           switchMap(() =>
             this.http.get<{ success: boolean; status?: { mainPool?: MainPoolStatus } }>(`${this.apiBase}/queue/status`).pipe(
