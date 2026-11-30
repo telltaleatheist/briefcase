@@ -41,6 +41,7 @@ export const ICONS = {
 
   // ── Actions ──────────────────────────────────────────────────────────────
   plus: p('M8 3v10M3 8h10'),
+  minus: p('M3 8h10'),
   close: p('M4 4l8 8M12 4l-8 8'),
   bolt: p('M9 1.8 3.8 9h4l-1 5.2L12.2 7h-4z'),
   scout: p(rect(1.8, 3, 12.4, 10, 1.5), 'M6.8 6v4l3.2-2z'),
@@ -48,6 +49,8 @@ export const ICONS = {
   export: p('M8 10V2.5M5 5.5 8 2.5l3 3M3 9.5V13h10V9.5'),
   import: p('M8 2.5V10M5 7l3 3 3-3M3 9.5V13h10V9.5'),
   popout: p('M9.5 2.5h4v4M13.5 2.5 8 8M11 9.5V13H3V5h3.5'),
+  /** Pop in: the arrow back into the frame (undoes popout). */
+  popin: p('M12.5 3.5 8 8M8 4.5V8h3.5M11 9.5V13H3V5h3.5'),
   fullscreen: p('M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10'),
   link: p('M6.8 9.2a2.5 2.5 0 0 0 3.5 0l2.2-2.2a2.5 2.5 0 0 0-3.5-3.5l-.8.8M9.2 6.8a2.5 2.5 0 0 0-3.5 0L3.5 9a2.5 2.5 0 0 0 3.5 3.5l.8-.8'),
   trash: p('M2.8 4.2h10.4M6.2 4.2V2.8h3.6v1.4M4 4.2l.7 9h6.6l.7-9M6.6 6.6v4.4M9.4 6.6v4.4'),
@@ -67,6 +70,7 @@ export const ICONS = {
   volume: p('M2.5 6v4h2.5l3.5 3V3L5 6z', 'M11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.8a6 6 0 0 1 0 8.4'),
   aspect: p(rect(1.8, 3.5, 12.4, 9, 1.5), 'M4.5 6v4M11.5 6v4'),
   play: [{ d: 'M5 3.2v9.6L12.5 8z', fill: true }],
+  pause: [{ d: 'M4.2 3h2.6v10H4.2zM9.2 3h2.6v10H9.2z', fill: true }],
   prev: p('M4 3.5v9M12 3.5 6 8l6 4.5z'),
   next: p('M12 3.5v9M4 3.5 10 8l-6 4.5z'),
   arrow: p('M4 2.5v10l3-2.6 1.8 3.8 1.8-.8-1.8-3.8H13z'),
@@ -75,6 +79,8 @@ export const ICONS = {
   // ── Controls & chrome ────────────────────────────────────────────────────
   search: p(circle(7, 7, 4.3), 'm10.2 10.2 3.3 3.3'),
   filter: p('M2.5 3.5h11L9.2 8.6v4l-2.4 1V8.6z'),
+  /** Follow: a crosshair, for "keep the playing item in view". */
+  target: p(circle(8, 8, 4.5), 'M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3'),
   sliders: p('M3 4h6M12 4h1M3 8h1M7 8h6M3 12h7M13 12h0', circle(10.5, 4, 1.5), circle(5.5, 8, 1.5), circle(11.5, 12, 1.5)),
   'chevron-down': p('m4 6 4 4 4-4'),
   'chevron-right': p('m6 4 4 4-4 4'),
