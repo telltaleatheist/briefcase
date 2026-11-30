@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import { VideoItem } from '../../../models/video.model';
-import { StatusTag } from '../../../core/library-status';
+import { rowStage, StatusTag } from '../../../core/library-status';
 import { classifyItemKind } from '../../../core/item-kind';
 import { formatBytes, formatHms } from '../../../core/format';
 import { UiIconComponent } from '../../../ui';
@@ -32,7 +32,7 @@ export function siteOf(url: string | undefined): string {
 }
 
 /**
- * One row of the Library's list view: thumbnail with its length, upload date,
+ * One row of the Library's list view: its stage box, thumbnail with its length, upload date,
  * title over a subline, status tags, length and size (or, in search results,
  * the download date). Presentational: the cascade owns selection and clicks.
  */
@@ -70,6 +70,8 @@ export class LibraryRowComponent {
     return video.size ? formatBytes(video.size) : '';
   });
   protected readonly subline = computed(() => rowSubline(this.video()));
+  /** The lettered box before the thumbnail: how far along it is (N, T, A, W, D, !). */
+  protected readonly stage = computed(() => rowStage(this.video()));
 
   protected thumbFailed = false;
 

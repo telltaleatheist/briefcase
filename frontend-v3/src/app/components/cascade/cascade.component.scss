@@ -3,8 +3,8 @@
 
 // Host element must participate in flex layout
 :host {
-  // The library list view's columns: thumbnail, uploaded, title, status, length, size
-  --library-columns: 72px 86px minmax(0, 1fr) 128px 70px 72px;
+  // The library list view's columns: stage box, thumbnail, uploaded, title, status, length, size
+  --library-columns: 20px 72px 86px minmax(0, 1fr) 128px 70px 72px;
 
   display: flex;
   flex-direction: column;

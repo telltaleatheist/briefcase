@@ -1,3 +1,5 @@
+<span class="stage" [attr.data-tone]="stage().tone" [title]="stage().title">{{ stage().letter }}</span>
+
 <div class="thumb" [attr.data-kind]="kind()">
   @if (video().thumbnailUrl && !thumbFailed) {
     <img [src]="video().thumbnailUrl" alt="" loading="lazy" (error)="onThumbError()" />
@@ -29,9 +31,6 @@
 <div class="tags">
   @for (tag of tags(); track tag.kind) {
     @switch (tag.kind) {
-      @case ('transcript') {
-        <span class="tag" [class.done]="tag.done" [title]="tag.done ? 'Transcribed' : 'Not transcribed'">T</span>
-      }
       @case ('highlights') {
         <span class="tag hl" [title]="tag.count + (tag.count === 1 ? ' highlight' : ' highlights')">{{ tag.count }}</span>
       }

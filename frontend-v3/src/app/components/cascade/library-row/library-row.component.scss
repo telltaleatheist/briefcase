@@ -14,6 +14,27 @@
   font-variant-numeric: tabular-nums;
 }
 
+.stage {
+  width: 20px;
+  height: 20px;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  border: 1px solid currentColor;
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+
+  &[data-tone='todo'], &[data-tone='failed'] { color: var(--stage-todo); }
+  &[data-tone='transcribed'] { color: var(--stage-transcribed); }
+  &[data-tone='done'], &[data-tone='doc'] { color: var(--stage-done); }
+  &[data-tone='done-long'] { color: var(--stage-done-long); }
+  &[data-tone='web'] { color: var(--stage-web); }
+}
+
 .thumb {
   position: relative;
   width: 72px;

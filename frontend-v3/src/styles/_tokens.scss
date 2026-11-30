@@ -72,6 +72,13 @@
   --tag-highlight-line: rgba(255, 107, 53, 0.35);
   --tag-highlight-ink: #fff;
 
+  // The stage box before a library row's thumbnail (the old status dot's colours)
+  --stage-todo: #ef5a5a;
+  --stage-transcribed: #ff8a4c;
+  --stage-done: #3fbf6a;
+  --stage-done-long: #4aa8e8;
+  --stage-web: #a78bfa;
+
   // Shadows
   --shadow-menu: 0 18px 50px rgba(0, 0, 0, 0.6);
   --shadow-sheet: 0 30px 80px rgba(0, 0, 0, 0.6);
@@ -123,6 +130,12 @@
   --tag-line: var(--hairline-strong);
   --tag-highlight-fill: #ffe4d6;
   --tag-highlight-line: rgba(255, 107, 53, 0.45);
+
+  --stage-todo: #c43a3a;
+  --stage-transcribed: #c9531c;
+  --stage-done: #23803f;
+  --stage-done-long: #1f6fb0;
+  --stage-web: #7350c9;
   --tag-highlight-ink: #a8401a;
 
   --shadow-menu: 0 14px 40px rgba(0, 0, 0, 0.18), 0 0 0 1px rgba(0, 0, 0, 0.06);

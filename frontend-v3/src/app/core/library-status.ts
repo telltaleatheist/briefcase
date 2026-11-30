@@ -8,10 +8,38 @@ export type RowJob =
   | { state: 'running'; label: string; /** 0–1, or null while it cannot be measured. */ progress: number | null }
   | { state: 'queued' };
 
+/**
+ * The lettered box at the start of a library row: how far along a video is,
+ * in the old status dot's colours so they read the same at a glance.
+ * N red: nothing done yet · T orange: transcribed, not analyzed ·
+ * A green: analyzed, 10 minutes or shorter · A blue: analyzed, longer ·
+ * W purple: web archive · D green: document · ! red: the download failed.
+ */
+export type StageTone = 'todo' | 'transcribed' | 'done' | 'done-long' | 'web' | 'doc' | 'failed';
+export interface RowStage { letter: string; tone: StageTone; title: string }
+
+/** Longer than this (seconds), an analyzed video shows blue rather than green. */
+export const LONG_VIDEO_SECONDS = 10 * 60;
+
+export function rowStage(video: VideoItem): RowStage {
+  if (video.tags?.includes('download-failed') || video.tags?.includes('status:failed')) {
+    return { letter: '!', tone: 'failed', title: 'The download failed' };
+  }
+  const kind = classifyItemKind(video);
+  if (kind === 'web') return { letter: 'W', tone: 'web', title: 'Web archive' };
+  if (kind === 'doc') return { letter: 'D', tone: 'doc', title: 'Document, nothing to process' };
+  if (video.hasAnalysis) {
+    const long = (video.durationSeconds ?? 0) > LONG_VIDEO_SECONDS;
+    return long
+      ? { letter: 'A', tone: 'done-long', title: 'Transcribed and analyzed, over 10 minutes' }
+      : { letter: 'A', tone: 'done', title: 'Transcribed and analyzed' };
+  }
+  if (video.hasTranscript) return { letter: 'T', tone: 'transcribed', title: 'Transcribed, not analyzed yet' };
+  return { letter: 'N', tone: 'todo', title: 'Not transcribed or analyzed yet' };
+}
+
 /** One status tag on a library row, in the order they are shown. */
 export type StatusTag =
-  /** T: transcribed (green) or not (grey). Videos only. */
-  | { kind: 'transcript'; done: boolean }
   /** The orange count: how many confirmed highlights the video has. */
   | { kind: 'highlights'; count: number }
   /** A job running on it now, with how far along (yellow). */
@@ -19,12 +47,9 @@ export type StatusTag =
   /** Staged in the queue, waiting for Start. */
   | { kind: 'queued' };
 
-/** The status tags of a library row: transcribed, highlights, then its job. */
+/** The status tags of a library row: highlights, then its job. (How far along it is lives in its stage box.) */
 export function rowStatusTags(video: VideoItem, job: RowJob | undefined): StatusTag[] {
   const tags: StatusTag[] = [];
-  if (classifyItemKind(video) === 'video') {
-    tags.push({ kind: 'transcript', done: video.hasTranscript === true });
-  }
   if (video.highlightCount && video.highlightCount > 0) {
     tags.push({ kind: 'highlights', count: video.highlightCount });
   }
