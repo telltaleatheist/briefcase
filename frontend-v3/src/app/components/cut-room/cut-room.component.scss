@@ -457,6 +457,18 @@
   flex: 0 0 196px;
 }
 
+// Scout's context menu, re-coloured through the custom properties it reads: the Cut Room's
+// charcoal, with its orange for the item under the pointer. The wrapper takes no space.
+.cr-menu {
+  display: contents;
+  --bg-card: #2a2a2e;
+  --border-color: #46464d;
+  --text-primary: #e8e8ea;
+  --text-secondary: #9a9aa2;
+  --text-muted: #6a6a72;
+  --bg-hover: rgba(255, 107, 53, 0.28);
+}
+
 .drag-ghost {
   position: fixed;
   z-index: 1000;

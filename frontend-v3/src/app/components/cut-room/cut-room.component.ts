@@ -18,6 +18,7 @@ import { buildExportJobs } from './cut-room-export';
 import { CutRoomService } from './cut-room.service';
 import { previewLookAt } from './preview-look';
 import { CutRoomEdit, CutTimelineComponent } from './timeline/cut-timeline.component';
+import { ContextMenuAction, ContextMenuComponent } from '../video-player/context-menu/context-menu.component';
 
 /** Seconds J jumps back, and ←/→ skip. */
 const SKIP_SECONDS = 5;
@@ -45,7 +46,7 @@ export interface FileRow {
 @Component({
   selector: 'app-cut-room',
   standalone: true,
-  imports: [CommonModule, CutTimelineComponent],
+  imports: [CommonModule, CutTimelineComponent, ContextMenuComponent],
   templateUrl: './cut-room.component.html',
   styleUrls: ['./cut-room.component.scss'],
 })
@@ -95,6 +96,15 @@ export class CutRoomComponent implements OnChanges, OnDestroy {
 
   search = '';
   exporting = false;
+
+  /** The timeline's right-click menu, where it opened and what it offers. */
+  menu: { position: { x: number; y: number }; actions: ContextMenuAction[] } | null = null;
+  /**
+   * Set while the right-click that opened the menu is still being handled: the open menu hears
+   * that same right-click on the document and would close itself (a right-click on another clip
+   * while a menu is open opens the menu there instead).
+   */
+  private menuOpening = false;
 
   /** A drag from the bin: the highlight, the ghost's place, and where it would land. */
   binDrag: { section: TimelineSection; x: number; y: number; moved: boolean; x0: number; y0: number; gap: number | null; seam: number | null } | null = null;
@@ -275,6 +285,49 @@ export class CutRoomComponent implements OnChanges, OnDestroy {
     if (!this.ready || !ids.length) return;
     this.edit.emit({ next: removeClips(this.state, ids), label: ids.length === 1 ? 'Take off the timeline' : `Take ${ids.length} clips off the timeline` });
     this.selected = new Set();
+  }
+
+  // ── The timeline's right-click menu ───────────────────────────────────────
+  /**
+   * Right-click a clip: it is selected first if it wasn't (alone), then the menu acts on the
+   * selection. On a ribbon block, its piece is selected; on empty timeline, the selection stays.
+   */
+  onTimelineContextMenu(e: { id: string | null; pieceIndex: number | null; x: number; y: number }): void {
+    if (!this.ready) return;
+    if (e.id && !this.selected.has(e.id)) {
+      this.selected = new Set([e.id]);
+      this.anchorId = e.id;
+    } else if (e.pieceIndex !== null) {
+      const p = this.layout.pieces[e.pieceIndex];
+      if (p) this.selected = new Set(p.piece.clips.map(c => c.sectionId));
+    }
+    const n = this.selectedOnTimeline.length;
+    if (!n && !this.layout.clips.length) return;
+    const actions: ContextMenuAction[] = n
+      ? [
+          { id: 'merge', label: this.canMerge ? `Merge ${n} clips` : 'Merge', disabled: !this.canMerge },
+          { id: 'unmerge', label: 'Unmerge', disabled: !this.canUnmerge },
+          { id: 'd1', label: '', divider: true },
+          { id: 'finalize', label: n === 1 ? 'Finalize' : `Finalize ${n} clips` },
+          { id: 'd2', label: '', divider: true },
+          { id: 'remove', label: n === 1 ? 'Remove from the timeline' : `Remove ${n} from the timeline` },
+        ]
+      : [{ id: 'finalize', label: 'Finalize all' }];
+    this.menu = { position: { x: e.x, y: e.y }, actions };
+    this.menuOpening = true;
+    setTimeout(() => (this.menuOpening = false));
+  }
+
+  onMenuAction(id: string): void {
+    this.menu = null;
+    if (id === 'merge') this.merge();
+    else if (id === 'unmerge') this.unmerge();
+    else if (id === 'finalize') this.finalize();
+    else if (id === 'remove') this.removeSelected();
+  }
+
+  closeMenu(): void {
+    if (!this.menuOpening) this.menu = null;
   }
 
   /** What Finalize acts on: the selection when there is one, else everything on the timeline. */
@@ -519,6 +572,11 @@ export class CutRoomComponent implements OnChanges, OnDestroy {
 
   // ── Keys (Scout hands them over while the Cut Room is open) ───────────────
   onKeydown(event: KeyboardEvent): void {
+    // The right-click menu takes the keys while it is open (it closes itself on Escape).
+    if (this.menu) {
+      if (event.key === 'Escape') this.closeMenu();
+      return;
+    }
     const meta = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
     if (meta && key === 'g') {

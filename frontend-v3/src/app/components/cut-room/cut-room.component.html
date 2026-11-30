@@ -139,7 +139,7 @@
       @if (selectedOnTimeline.length) {
         {{ selectedOnTimeline.length }} selected
       } @else if (layout.clips.length) {
-        Click a clip to select it, ⌘-click to add more. Drag a side to trim, drag a clip to move it, drag it off to remove it.
+        Click a clip to select it, ⌘-click to add more, right-click to merge or finalize. Drag a side to trim, drag a clip to move it, drag it off to remove it.
       } @else {
         Drag highlights here from the left. Finalize turns what is here into files.
       }
@@ -163,8 +163,22 @@
     (seek)="seekTo($event)"
     (clipClick)="onClipClick($event)"
     (pieceClick)="onPieceClick($event)"
+    (contextMenu)="onTimelineContextMenu($event)"
     (emptyClick)="clearSelection()">
   </app-cut-timeline>
+
+  <!-- The timeline's right-click menu (Scout's context menu, in the Cut Room's charcoal). Tracked by
+       the menu itself, so a right-click elsewhere makes a new one there (it places itself once). -->
+  @for (m of menu ? [menu] : []; track m) {
+    <div class="cr-menu">
+      <app-context-menu
+        [position]="m.position"
+        [actions]="m.actions"
+        (actionSelected)="onMenuAction($event)"
+        (closed)="closeMenu()">
+      </app-context-menu>
+    </div>
+  }
 
   @if (binDrag?.moved) {
     <div class="drag-ghost" [class.out]="binDrag!.gap === null" [style.left.px]="binDrag!.x + 12" [style.top.px]="binDrag!.y + 12">

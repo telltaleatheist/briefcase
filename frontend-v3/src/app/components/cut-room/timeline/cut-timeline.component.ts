@@ -74,6 +74,11 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
   @Output() clipClick = new EventEmitter<{ id: string; time: number; additive: boolean; range: boolean }>();
   /** A ribbon block was clicked: the piece at this index of the play order. */
   @Output() pieceClick = new EventEmitter<number>();
+  /**
+   * Right-click on the timeline: on a clip (`id`), on a ribbon block (`pieceIndex`), or on
+   * neither. The room opens its menu at the pointer.
+   */
+  @Output() contextMenu = new EventEmitter<{ id: string | null; pieceIndex: number | null; x: number; y: number }>();
   @Output() emptyClick = new EventEmitter<void>();
 
   @ViewChild('canvas') private canvasRef?: ElementRef<HTMLCanvasElement>;
@@ -471,6 +476,25 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     }
     this.emptyClick.emit();
     this.seek.emit(Math.max(0, Math.min(this.layout.duration, this.xToTime(x))));
+  }
+
+  /**
+   * Right-click: what is under the pointer, for the room's menu. A press that has not become a
+   * drag yet is dropped (on a Mac, Ctrl-click is a right-click: it must not also toggle the clip).
+   */
+  onContextMenu(ev: MouseEvent): void {
+    ev.preventDefault();
+    if (this.gesture?.kind === 'press') {
+      this.gesture = null;
+      this.detachWindow();
+    } else if (this.gesture) {
+      return;
+    }
+    this.closeRename();
+    const { x, y } = this.local(ev);
+    const block = this.ribbonAt(x, y);
+    const clip = !block && this.inLane(y) ? this.clipAtX(x) : null;
+    this.contextMenu.emit({ id: clip?.clip.sectionId ?? null, pieceIndex: block?.index ?? null, x: ev.clientX, y: ev.clientY });
   }
 
   /** Hover: the cursor says what a press would do, and a side under the pointer lights up. */
