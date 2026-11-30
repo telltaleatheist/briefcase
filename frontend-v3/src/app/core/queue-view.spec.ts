@@ -1,6 +1,6 @@
 import { QueueJob, createQueueJob, createQueueTask } from '../models/queue-job.model';
 import type { LaneView } from '../models/queue-lanes.model';
-import { capacityLanes, jobProgress, jobStatus, jobTime, queueGroups, queueRowMenu } from './queue-view';
+import { activitySummary, capacityLanes, jobProgress, jobStatus, jobTime, queueGroups, queueRowMenu } from './queue-view';
 
 const NOW = new Date(2026, 10, 30, 15, 0, 0).getTime();
 const HOUR = 3600_000;
@@ -93,5 +93,36 @@ describe('queue row menu', () => {
     expect(ids(job({ state: 'processing', tasks: [task('transcribe', { state: 'running' })] }))).toEqual(['cancel']);
     expect(ids(job({ state: 'failed', tasks: [task('download-import', { state: 'failed' })] }))).toEqual(['retry', 'remove']);
     expect(ids(job({ state: 'completed', videoId: 'v', tasks: [task('transcribe', { state: 'completed' })] }))).toEqual(['open', 'locate', 'remove']);
+  });
+});
+
+describe('activity summary', () => {
+  it('counts running jobs and live installs, fills the ring with their average progress, and words the footer', () => {
+    const groups = queueGroups([
+      job({ id: 'r1', state: 'processing', tasks: [task('transcribe', { state: 'running', progress: 40 })] }),
+      job({ id: 'r2', state: 'processing', tasks: [task('download-import', { state: 'running', recording: true })] }),
+      job({ id: 'w1', state: 'pending', tasks: [task('transcribe')] }),
+      job({ id: 'w2', state: 'pending', tasks: [task('transcribe')] }),
+      job({ id: 'f1', state: 'failed', tasks: [task('download-import', { state: 'failed' })] }),
+    ], NOW);
+    const s = activitySummary(groups, [
+      { id: 'ffmpeg', name: 'FFmpeg', state: 'downloading', progress: 80, error: null },
+      { id: 'yt', name: 'yt-dlp', state: 'queued', progress: 0, error: null },
+      { id: 'done', name: 'Done one', state: 'done', progress: 100, error: null },
+    ]);
+    expect(s.count).toBe(4);
+    // The recording reports no progress and the queued install has not started: 40 and 80.
+    expect(s.progress).toBe(60);
+    expect(s.footer).toBe('2 waiting for Start · 1 needs attention');
+  });
+
+  it('is empty and says nothing when there is nothing', () => {
+    expect(activitySummary(queueGroups([], NOW), [])).toEqual({ count: 0, progress: null, waiting: 0, attention: 0, footer: null });
+  });
+
+  it('a failed install needs attention too', () => {
+    const s = activitySummary(queueGroups([], NOW), [{ id: 'x', name: 'X', state: 'failed', progress: 0, error: 'Offline' }]);
+    expect(s.attention).toBe(1);
+    expect(s.footer).toBe('1 needs attention');
   });
 });

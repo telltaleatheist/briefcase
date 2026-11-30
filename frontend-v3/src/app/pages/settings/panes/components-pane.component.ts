@@ -10,7 +10,7 @@ import { UiButtonComponent } from '../../../ui';
  * Settings → Components: the download-on-demand tools (ffmpeg, yt-dlp). AI
  * models and transcription live on the Crucible server (P7). The paginated
  * wizard stays available as a guided installer. Downloads run through
- * SetupDownloadService and show in the download dock.
+ * SetupDownloadService and show in the toolbar's Activity.
  */
 @Component({
   selector: 'app-components-pane',

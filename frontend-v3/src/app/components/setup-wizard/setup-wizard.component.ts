@@ -15,7 +15,7 @@ type Step = 'welcome' | 'tools' | 'engine' | 'ai' | 'review' | 'finishing';
 /**
  * Minutes-style paginated setup wizard for download-on-demand tools (ffmpeg,
  * yt-dlp). Selections are queued through SetupDownloadService, which also
- * drives the bottom-right download dock.
+ * shows them in the toolbar's Activity.
  *
  * The `engine` step (Crucible, migration plan §5.1) comes before the AI step:
  * it finds the Crucible on this computer, adopts one another app installed,

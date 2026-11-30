@@ -13,7 +13,7 @@ interface ItemProgress {
 
 /**
  * Coordinates download-on-demand component installs for the setup wizard and
- * the download dock. Selections are queued and drained sequentially; live
+ * the toolbar's Activity. Selections are queued and drained sequentially; live
  * progress/completion comes from WebsocketService 'component.download.*' events.
  * Modeled on the Minutes setup-download store.
  */

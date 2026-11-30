@@ -193,3 +193,44 @@ export function queueRowMenu(job: QueueJob): MenuEntry[] {
   entries.push({ kind: 'item', id: 'remove', label: 'Remove from Queue', icon: 'trash' });
   return entries;
 }
+
+/** A component install (ffmpeg, yt-dlp, a model) as Activity shows it. */
+export interface InstallActivity {
+  readonly id: string;
+  readonly name: string;
+  readonly state: 'queued' | 'downloading' | 'done' | 'failed';
+  readonly progress: number;
+  readonly error: string | null;
+}
+
+/** The toolbar's Activity ring and its popover footer, from the queue's groups and the installs. */
+export interface ActivitySummary {
+  /** Jobs running plus installs not finished: the number in the ring. */
+  readonly count: number;
+  /** How full the ring is: the average progress of what reports one, else null (an empty ring). */
+  readonly progress: number | null;
+  readonly waiting: number;
+  readonly attention: number;
+  /** "3 waiting for Start · 1 needs attention", or null when neither. */
+  readonly footer: string | null;
+}
+
+export function activitySummary(groups: QueueGroups, installs: readonly InstallActivity[]): ActivitySummary {
+  const liveInstalls = installs.filter(i => i.state === 'queued' || i.state === 'downloading');
+  const known = [
+    ...groups.running.map(jobProgress).filter((p): p is number => p !== null),
+    ...liveInstalls.filter(i => i.state === 'downloading').map(i => i.progress),
+  ];
+  const waiting = groups.waiting.length;
+  const attention = groups.attention.length + installs.filter(i => i.state === 'failed').length;
+  const parts: string[] = [];
+  if (waiting > 0) parts.push(`${waiting} waiting for Start`);
+  if (attention > 0) parts.push(`${attention} ${attention === 1 ? 'needs' : 'need'} attention`);
+  return {
+    count: groups.running.length + liveInstalls.length,
+    progress: known.length > 0 ? Math.round(known.reduce((a, b) => a + b, 0) / known.length) : null,
+    waiting,
+    attention,
+    footer: parts.length > 0 ? parts.join(' · ') : null,
+  };
+}

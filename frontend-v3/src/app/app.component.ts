@@ -7,14 +7,13 @@ import { QueueService } from './services/queue.service';
 import { LibraryService } from './services/library.service';
 import { OnboardingComponent } from './components/onboarding/onboarding.component';
 import { QuitConfirmComponent } from './components/quit-confirm/quit-confirm.component';
-import { DownloadDockComponent } from './components/download-dock/download-dock.component';
 import { SetupWizardComponent } from './components/setup-wizard/setup-wizard.component';
 import { ComponentService } from './services/component.service';
 
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [RouterOutlet, OnboardingComponent, QuitConfirmComponent, DownloadDockComponent, SetupWizardComponent],
+  imports: [RouterOutlet, OnboardingComponent, QuitConfirmComponent, SetupWizardComponent],
   template: `
     <!-- Show onboarding if needed -->
     @if (showOnboarding()) {
@@ -35,9 +34,6 @@ import { ComponentService } from './services/component.service';
 
     <!-- Chrome-style "press again to quit" toast (driven by the Electron main process) -->
     <app-quit-confirm />
-
-    <!-- Download-on-demand progress dock (controls its own visibility) -->
-    <app-download-dock />
 
     <!-- Honest surface when the first-run component check itself failed (e.g. the
          backend was unreachable). We must never silently skip setup — a
