@@ -5,6 +5,7 @@
  */
 import { alignWordsToText, groupTranscriptCues, readCrucibleTranscript, renderSrt, srtTimestamp, transcriptToSrt } from '../../src/crucible/asr/crucible-transcript';
 import { parseSrtSegments } from '../../src/search/transcript-moments';
+import { wordsError } from '../../src/database/transcript-words';
 
 function doc(segments: unknown[], extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -125,6 +126,36 @@ describe('transcript.json → SRT', () => {
       expect(words.map((w) => w.word)).toEqual(['One', 'two.', 'three.']);
     });
 
+    it('a window seam that hears a kept word again, set before it, never puts a word before the one it follows', () => {
+      // Shapes of three real Crucible transcripts the word store refused (Dec 2 2026).
+      const seams = [
+        // run-on, the re-heard "Stories" 0.4 s back (word 5513)
+        [{ start: 2270, end: 2274.7396, text: 'stories, and perspective.', words: [
+          { start: 2273.93, end: 2274.57, word: 'stories,' }, { start: 2274.65, end: 2274.73, word: 'and' }, { start: 2274.7316, end: 2274.7316, word: 'perspective' }] },
+        { start: 2274.7396, end: 2276, text: 'Stories and perspectives', words: [
+          { start: 2274.3396, end: 2275.1396, word: 'Stories' }, { start: 2275.2196, end: 2275.2996, word: 'and' }, { start: 2275.2996, end: 2275.9396, word: 'perspectives' }] }],
+        // within the jitter, "and" 0.04 s back (word 5444)
+        [{ start: 2270, end: 2274.6996, text: 'and perspective.', words: [
+          { start: 2274.62, end: 2274.6996, word: 'and' }, { start: 2274.6996, end: 2274.6996, word: 'perspective' }] },
+        { start: 2274.66, end: 2276, text: 'and perspectives', words: [
+          { start: 2274.6596, end: 2275.2996, word: 'and' }, { start: 2275.2996, end: 2275.46, word: 'perspectives' }] }],
+        // run-on, "I'm not" heard twice (word 552)
+        [{ start: 180, end: 183.2722, text: "I'm not the.", words: [
+          { start: 182.79, end: 182.95, word: "I'm" }, { start: 182.95, end: 183.19, word: 'not' }, { start: 183.19, end: 183.2722, word: 'the' }] },
+        { start: 182.98, end: 185, text: "I'm not done.", words: [
+          { start: 182.9878, end: 183.7878, word: "I'm" }, { start: 183.7878, end: 183.9478, word: 'not' }, { start: 184, end: 185, word: 'done' }] }],
+        // a seam mid-sentence, so both segments in one cue: "fuck" heard again 0.04 s back (word 5340)
+        [{ start: 2154.676, end: 2176.7203, text: 'what the fuck', words: [
+          { start: 2176.276, end: 2176.596, word: 'what' }, { start: 2176.596, end: 2176.676, word: 'the' }, { start: 2176.676, end: 2176.676, word: 'fuck' }] },
+        { start: 2176.7203, end: 2178, text: 'fuck is she saying?', words: [
+          { start: 2176.6403, end: 2176.9603, word: 'fuck' }, { start: 2176.9603, end: 2177.1203, word: 'is' }, { start: 2177.1203, end: 2177.2803, word: 'she' }, { start: 2177.3, end: 2178, word: 'saying' }] }],
+      ];
+      for (const segments of seams) {
+        const { words } = transcriptToSrt(doc(segments));
+        expect(wordsError(words.map((w) => ({ start: w.start, end: w.end, text: w.word })))).toBeNull();
+      }
+    });
+
     it('a segment with no words is a cue with none', () => {
       expect(transcriptToSrt(doc([{ start: 0, end: 3, text: 'No words here.' }])).words).toEqual([]);
     });
@@ -177,7 +208,7 @@ describe('transcript.json → SRT', () => {
       const whisperCpp = '1\n00:00:00,000 --> 00:00:04,200\nWelcome back to the show.\n\n'
         + '2\n00:00:04,200 --> 00:00:09,800\nToday we are talking about the news.\n\n'
         + '3\n01:00:05,500 --> 01:00:10,250\nThanks for watching.\n\n';
-      expect(renderSrt(expected)).toBe(whisperCpp);
+      expect(renderSrt(expected.map((cue) => ({ ...cue, words: [] })))).toBe(whisperCpp);
       expect(transcriptToSrt(doc(SEGMENTS)).srt).toBe(whisperCpp);
     });
   });

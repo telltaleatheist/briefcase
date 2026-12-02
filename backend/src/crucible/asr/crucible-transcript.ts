@@ -249,10 +249,19 @@ export function groupTranscriptCues(segments: readonly TranscriptSegment[]): Tra
     start = null;
     end = null;
   };
+  // How far the segments with words have been heard: each one's end, or its last word's start if later.
+  let heardTo = -Infinity;
   for (const segment of segments) {
     if (segment.words !== undefined && segment.words.length > 0) {
       // Qwen's aligner words carry no punctuation: give them the segment text's first.
-      const timed = alignWordsToText(segment);
+      let timed = alignWordsToText(segment);
+      // A segment running on from the last one (its seam mid-sentence, so in
+      // the same cue) follows the overlap rule the cues do below. One wholly
+      // before is out of order and is left to the cues' sort.
+      if (segment.end > heardTo) {
+        timed = wordsFrom(timed, heardTo);
+        heardTo = Math.max(heardTo, segment.end, ...timed.map((w) => w.start));
+      }
       for (const w of timed) {
         if (start === null) start = w.start;
         end = w.end;
@@ -275,14 +284,32 @@ export function groupTranscriptCues(segments: readonly TranscriptSegment[]): Tra
   const kept: TranscriptCue[] = [];
   for (const cue of ordered) {
     const last = kept[kept.length - 1];
-    if (last === undefined || cue.start >= last.end - OVERLAP_TOLERANCE_S) {
+    if (last === undefined || cue.start >= last.end) {
       kept.push(cue);
       continue;
     }
+    if (cue.start >= last.end - OVERLAP_TOLERANCE_S) {
+      kept.push({ ...cue, words: wordsFrom(cue.words, last.end) }); // jitter: the cue stands, its words follow the kept ones
+      continue;
+    }
     if (cue.end <= last.end + OVERLAP_TOLERANCE_S) continue; // inside the kept cue: a boundary duplicate
-    kept.push({ start: last.end, end: cue.end, text: cue.text, words: cue.words.filter((w) => (w.start + w.end) / 2 >= last.end) });
+    kept.push({ start: last.end, end: cue.end, text: cue.text, words: wordsFrom(cue.words, last.end) });
   }
   return kept;
+}
+
+/**
+ * The words of a cue that overlaps the kept one, from where the kept one ends
+ * (`from`, at or after every kept word's start): a word starting earlier is
+ * the window seam hearing a kept word again ("perspective." then "Stories and
+ * perspectives", the second "Stories" set 0.4 s back), so it goes; one within
+ * the 0.1 s jitter starts at `from`. So the words stay in time order across
+ * cues, as they are stored (transcript-words wordsError).
+ */
+function wordsFrom(words: readonly TranscriptWord[], from: number): TranscriptWord[] {
+  return words
+    .filter((w) => w.start >= from - OVERLAP_TOLERANCE_S)
+    .map((w) => (w.start < from ? { ...w, start: from, end: Math.max(w.end, from) } : w));
 }
 
 /**
