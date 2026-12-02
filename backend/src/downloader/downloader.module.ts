@@ -1,6 +1,7 @@
 // Briefcase/backend/src/downloader/downloader.module.ts
 import { Module, forwardRef } from '@nestjs/common';
 import { DownloaderService } from './downloader.service';
+import { BrowserCookieProfileService } from './browser-cookie-profile.service';
 import { DownloaderController } from './downloader.controller';
 import { MediaModule } from '../media/media.module';
 import { FfmpegModule } from '../ffmpeg/ffmpeg.module';
@@ -20,8 +21,8 @@ import { AnalysisModule } from '../analysis/analysis.module';
     SharedConfigModule,
     forwardRef(() => JobStateManagerModule)
   ],
-  providers: [DownloaderService],
+  providers: [DownloaderService, BrowserCookieProfileService],
   controllers: [DownloaderController],
-  exports: [DownloaderService],
+  exports: [DownloaderService, BrowserCookieProfileService],
 })
 export class DownloaderModule {}

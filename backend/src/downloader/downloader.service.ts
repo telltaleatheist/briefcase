@@ -27,6 +27,11 @@ import {
   withoutTodaysStamp,
 } from './live-snapshot';
 import { buildFormatSelector, buildMergedFormatSelector } from './format-selector';
+import { BrowserCookieProfileService } from './browser-cookie-profile.service';
+import { redditImageUrlFromError } from './reddit-image';
+
+/** yt-dlp errors that mean the site wanted a logged-in account. */
+const LOGIN_REQUIRED_ERROR = /account authentication is required|login required|log in|logged-in|sign in to confirm|use --cookies/i;
 
 /**
  * Pass on at most one progress event per interval. A live pull reports every
@@ -65,7 +70,8 @@ export class DownloaderService implements OnModuleInit {
     private readonly pathService: PathService,
     private readonly sharedConfigService: SharedConfigService,
     private readonly eventService: MediaEventService,
-    private readonly databaseService: DatabaseService
+    private readonly databaseService: DatabaseService,
+    private readonly browserCookieProfile: BrowserCookieProfileService,
   ) {
     // Use user's app data directory instead of process.cwd() to avoid permission issues
     const userDataPath = process.env.APPDATA ||
@@ -511,6 +517,7 @@ export class DownloaderService implements OnModuleInit {
     referer: string,
     outputTemplate: string,
     quality: string | undefined,
+    cookiesFromBrowser: string | null,
   ): YtDlpManager {
     const manager = new YtDlpManager();
     manager.input(playerUrl).output(outputTemplate);
@@ -526,8 +533,10 @@ export class DownloaderService implements OnModuleInit {
            .addOption('--playlist-items', '1')
            .addOption('--force-overwrites')
            .addOption('--referer', referer)
-           .addOption('--cookies-from-browser', 'chrome')
            .addOption('--merge-output-format', 'mp4');
+    if (cookiesFromBrowser) {
+      manager.addOption('--cookies-from-browser', cookiesFromBrowser);
+    }
 
     // Vimeo serves separate HLS video-only + audio-only streams,
     // so we must use bestvideo+bestaudio to merge them with ffmpeg.
@@ -604,8 +613,13 @@ export class DownloaderService implements OnModuleInit {
       let uploadDate: string | undefined;
       let isLive = false;
       let liveTitle: string | undefined;
+      // A Reddit image post (getVideoInfo reads it from yt-dlp's answer).
+      let redditImage: { url: string; title: string } | undefined;
       try {
         const videoInfo = await this.getVideoInfo(options.url, jobId);
+        if (videoInfo && videoInfo.redditImageUrl) {
+          redditImage = { url: videoInfo.redditImageUrl, title: videoInfo.title };
+        }
         if (videoInfo && videoInfo.uploadDate) {
           // uploadDate from getVideoInfo() is already formatted as YYYY-MM-DD
           uploadDate = videoInfo.uploadDate;
@@ -677,58 +691,11 @@ export class DownloaderService implements OnModuleInit {
         return await this.downloadThreadsVideo(options.url, media, downloadFolder, uploadDate, jobId);
       }
 
-      // Check if this is a Reddit URL - try direct download first (avoids rate-limited API)
-      // Includes retry with delay to handle Reddit's aggressive rate-limiting
-      if (options.url.includes('reddit.com')) {
-        const maxDirectAttempts = 2;
-        for (let attempt = 1; attempt <= maxDirectAttempts; attempt++) {
-          // A cancel can land before/between attempts, when no manager is
-          // registered for abort — stop the whole Reddit fast path here.
-          if (this.isDownloadCancelled(jobId)) {
-            throw new Error('Download was cancelled');
-          }
-          try {
-            const videoInfo = await this.getRedditVideoUrlFromJson(options.url);
-            if (videoInfo) {
-              // It's a video post — download directly via HTTPS + ffmpeg mux
-              this.logger.log(`Reddit: found video via JSON API, downloading directly: "${videoInfo.title}" (attempt ${attempt})`);
-              const directResult = await this.downloadRedditVideoDirect(options.url, downloadFolder, jobId);
-              if (directResult && fs.existsSync(directResult)) {
-                this.logger.log(`Reddit direct download succeeded: ${directResult}`);
-                const processedFile = await this.processOutputFilename(directResult, uploadDate);
-                this.addToHistory(processedFile, options.url);
-                this.eventService.emitDownloadCompleted(processedFile, options.url, jobId, false);
-                if (jobId) this.activeDownloads.delete(jobId);
-                return { success: true, outputFile: processedFile };
-              }
-            } else {
-              // Not a video — check for image
-              const info = await this.getRedditInfo(options.url);
-              if (info && info.imageUrl) {
-                const result = await this.downloadRedditImage(info.imageUrl, info.title, downloadFolder, jobId);
-                return { ...result, isImage: true };
-              }
-            }
-          } catch (error) {
-            const errorMessage = error instanceof Error ? (error as Error).message : 'Unknown error';
-            // A cancellation must not be treated as a retryable failure.
-            if (this.isDownloadCancelled(jobId) || errorMessage.includes('cancelled')) {
-              throw error instanceof Error ? error : new Error(errorMessage);
-            }
-            this.logger.warn(`Reddit direct download attempt ${attempt} failed: ${errorMessage}`);
-          }
-
-          // If first attempt failed, wait before retrying (rate-limit cooldown)
-          if (attempt < maxDirectAttempts) {
-            // Don't sleep-then-retry a download the user already cancelled.
-            if (this.isDownloadCancelled(jobId)) {
-              throw new Error('Download was cancelled');
-            }
-            this.logger.log(`Reddit: waiting 3s before retry attempt ${attempt + 1}...`);
-            await new Promise(r => setTimeout(r, 3000));
-          }
-        }
-        this.logger.warn('Reddit direct download: all attempts failed, falling back to yt-dlp');
+      // yt-dlp has nothing to download for a Reddit image post; fetch the image itself.
+      if (redditImage) {
+        this.logger.log(`Reddit image post: downloading ${redditImage.url}`);
+        const result = await this.downloadRedditImage(redditImage.url, options.displayName || redditImage.title, downloadFolder, jobId);
+        return { ...result, isImage: true };
       }
 
       // Check if this is a direct Twitter image URL (pbs.twimg.com)
@@ -806,6 +773,9 @@ export class DownloaderService implements OnModuleInit {
         this.logger.log(`Using yt-dlp title extraction for output template (download-date fallback applied post-download)`);
       }
       
+      // The browser profile whose site logins go with this download (null: cookies turned off).
+      const cookiesFromBrowser = this.cookiesFromBrowser(options);
+
       // Create ytDlpManager instance
       const ytDlpManager = new YtDlpManager();
       
@@ -835,13 +805,13 @@ export class DownloaderService implements OnModuleInit {
 
       // Configure format options based on source
       if (options.url.includes('reddit.com')) {
-        // For Reddit, don't specify any format - let yt-dlp choose the best available format
-        // Always use browser cookies to avoid "account authentication required" errors
-        const browser = (options.useCookies && options.browser && options.browser !== 'auto')
-          ? options.browser
-          : 'chrome';
-        ytDlpManager.addOption('--cookies-from-browser', browser);
-        this.logger.log(`Using cookies from ${browser} for Reddit authentication`);
+        // For Reddit, don't specify any format - let yt-dlp choose the best available format.
+        // Reddit refuses anonymous requests ("Account authentication is required"), so the
+        // chosen profile's login goes with it.
+        if (cookiesFromBrowser) {
+          ytDlpManager.addOption('--cookies-from-browser', cookiesFromBrowser);
+          this.logger.log(`Using cookies from ${cookiesFromBrowser} for Reddit authentication`);
+        }
       } else if (options.url.includes('youtube.com') || options.url.includes('youtu.be')) {
         // YouTube-specific configuration with fallback methods
         this.configureYouTubeDownload(ytDlpManager, options);
@@ -874,9 +844,8 @@ export class DownloaderService implements OnModuleInit {
         ytDlpManager.addOption('--format', `${formatSelector}+audio-192p/best`);
         ytDlpManager.addOption('--merge-output-format', 'mp4');
 
-        // Use cookies for Rumble if specified
-        if (options.useCookies && options.browser) {
-          ytDlpManager.addOption('--cookies-from-browser', options.browser !== 'auto' ? options.browser : 'chrome');
+        if (cookiesFromBrowser) {
+          ytDlpManager.addOption('--cookies-from-browser', cookiesFromBrowser);
         }
       } else if (options.url.includes('vimeo.com') || options.url.includes('player.vimeo.com')) {
         // Vimeo-specific configuration — Vimeo serves separate HLS video + audio streams.
@@ -888,12 +857,11 @@ export class DownloaderService implements OnModuleInit {
           ytDlpManager.addOption('--referer', options.referer);
           this.logger.log(`Using referer for Vimeo embed: ${options.referer}`);
         } else {
-          // No referer — try cookies from browser as fallback
-          const browser = (options.useCookies && options.browser && options.browser !== 'auto')
-            ? options.browser
-            : 'chrome';
-          ytDlpManager.addOption('--cookies-from-browser', browser);
-          this.logger.log(`Using cookies from ${browser} for Vimeo authentication`);
+          // No referer — the browser login authenticates instead
+          if (cookiesFromBrowser) {
+            ytDlpManager.addOption('--cookies-from-browser', cookiesFromBrowser);
+            this.logger.log(`Using cookies from ${cookiesFromBrowser} for Vimeo authentication`);
+          }
         }
       } else {
         // For other sites, use standard format selection (see the helper for
@@ -1128,21 +1096,6 @@ export class DownloaderService implements OnModuleInit {
             // === Sequential fallback chain ===
             // Each fallback attempts to set outputFile. If all fail, throw original error.
 
-            // Fallback 0: Reddit direct download (bypasses yt-dlp entirely)
-            if (!outputFile && !this.isDownloadCancelled(jobId) && options.url.includes('reddit.com')) {
-              try {
-                this.logger.warn('Reddit yt-dlp failed, waiting 3s then trying direct download via JSON API...');
-                await new Promise(r => setTimeout(r, 3000)); // Let rate-limits cool down
-                const result = await this.downloadRedditVideoDirect(options.url, downloadFolder, jobId);
-                if (result) {
-                  outputFile = result;
-                  this.logger.log(`Reddit direct download succeeded: ${outputFile}`);
-                }
-              } catch (redditErr) {
-                this.logger.warn(`Reddit direct download fallback failed: ${redditErr instanceof Error ? redditErr.message : String(redditErr)}`);
-              }
-            }
-
             // Fallback 1: Vimeo embed extraction (for pages embedding Vimeo players)
             // Triggers on: auth errors, 403 (embed-only videos), format mismatches with vimeo context
             if (!outputFile && !this.isDownloadCancelled(jobId)) {
@@ -1157,6 +1110,7 @@ export class DownloaderService implements OnModuleInit {
                       embedInfo.referer,
                       outputTemplate,
                       options.quality,
+                      cookiesFromBrowser,
                     );
 
                     if (jobId) {
@@ -1240,7 +1194,7 @@ export class DownloaderService implements OnModuleInit {
             }
 
             // Fallback 3: Retry original URL with browser cookies (bypasses CloudFlare/403)
-            if (!outputFile && !this.isDownloadCancelled(jobId) && errorMsg.includes('403')) {
+            if (!outputFile && !this.isDownloadCancelled(jobId) && cookiesFromBrowser && errorMsg.includes('403')) {
               try {
                 this.logger.log('Got 403 — retrying with browser cookies to bypass site protection...');
 
@@ -1257,7 +1211,7 @@ export class DownloaderService implements OnModuleInit {
                              .addOption('--no-playlist')
                              .addOption('--playlist-items', '1')
                              .addOption('--force-overwrites')
-                             .addOption('--cookies-from-browser', 'chrome')
+                             .addOption('--cookies-from-browser', cookiesFromBrowser)
                              .addOption('--format', 'bestvideo+bestaudio/best')
                              .addOption('--merge-output-format', 'mp4');
 
@@ -1306,9 +1260,11 @@ export class DownloaderService implements OnModuleInit {
                               .addOption('--no-playlist')
                               .addOption('--force-overwrites')
                               .addOption('--force-generic-extractor')
-                              .addOption('--cookies-from-browser', 'chrome')
                               .addOption('--format', 'bestvideo+bestaudio/best')
                               .addOption('--merge-output-format', 'mp4');
+                if (cookiesFromBrowser) {
+                  genericManager.addOption('--cookies-from-browser', cookiesFromBrowser);
+                }
 
                 if (jobId) {
                   this.trackDownload(jobId, genericManager);
@@ -1351,6 +1307,7 @@ export class DownloaderService implements OnModuleInit {
               // removed on Reddit's side — no client option can retrieve it. Replace the raw
               // yt-dlp Python traceback with a message that explains what actually happened.
               if (options.url.includes('reddit.com')
+                  && !LOGIN_REQUIRED_ERROR.test(errorMsg)
                   && /403|fragment \d+ not found|unable to download video data|downloaded file is empty/i.test(errorMsg)) {
                 throw new Error(
                   "Reddit refused this video's stream (HTTP 403). The post's audio is reachable but its "
@@ -1403,7 +1360,12 @@ export class DownloaderService implements OnModuleInit {
           return { success: false, error: errorMsg };
         }
       } catch (error) {
-        const errorMsg = error instanceof Error ? (error as Error).message : 'Unknown error during yt-dlp execution';
+        let errorMsg = error instanceof Error ? (error as Error).message : 'Unknown error during yt-dlp execution';
+        // A site that wanted a login: say whose logins were sent and where to change that.
+        if (cookiesFromBrowser && LOGIN_REQUIRED_ERROR.test(errorMsg)) {
+          const help = this.browserCookieProfile.loginHelp();
+          if (help) errorMsg = `${errorMsg}\n${help}`;
+        }
         this.logger.error(`yt-dlp execution failed: ${errorMsg}`);
         this.eventService.emitDownloadFailed(options.url, errorMsg, jobId);
         
@@ -1836,582 +1798,10 @@ export class DownloaderService implements OnModuleInit {
     return null;
   }
   
-  /**
-   * Get information about a Reddit post/URL
-   */
-  private async getRedditInfo(url: string): Promise<{ imageUrl?: string, title: string }> {
-    try {
-      this.logger.log(`Fetching info for Reddit URL: ${url}`);
-      
-      // Strip out query parameters to get a clean URL
-      const cleanUrl = url.split('?')[0];
-      
-      // Create and configure YtDlpManager
-      const ytDlpManager = new YtDlpManager();
-      ytDlpManager
-        .input(cleanUrl)  // Use clean URL
-        .addOption('--dump-json')
-        .addOption('--simulate')
-        .addOption('--no-playlist')
-        .addOption('--flat-playlist')
-        .addOption('--cookies-from-browser', 'chrome');
-        
-      // Initialize with default title
-      let title = 'Reddit Post';
-      
-      try {
-        // Execute the command and get output
-        const output = await ytDlpManager.run();
-        
-        // Try to extract title from the output
-        if (output && output.trim()) {
-          const info = JSON.parse(output.trim());
-          if (info && info.title) {
-            title = info.title;
-            this.logger.log(`Successfully fetched info for Reddit post: ${title}`);
-          }
-          
-          // If we got here with no error, it's probably a video, not an image
-          return { title };
-        }
-        
-      } catch (error) {
-        // If we get an error, it might be because it's an image post
-        // Check the error message for image URL patterns
-        const errorMessage = error instanceof Error ? (error as Error).message : String(error);
-        this.logger.warn(`YtDlpManager execution failed, checking for image URL pattern: ${errorMessage}`);
-        
-        // Match the specific Reddit media URL format we're seeing in the error
-        const redditMediaMatch = errorMessage.match(/Unsupported URL: (https:\/\/www\.reddit\.com\/media\?url=([^&]+))/);
-        
-        if (redditMediaMatch) {
-          // Found the Reddit media URL, now decode it to get the actual image URL
-          const encodedImgUrl = redditMediaMatch[2];
-          try {
-            const imageUrl = decodeURIComponent(encodedImgUrl);
-            this.logger.log(`Extracted image URL from Reddit post: ${imageUrl}`);
-            
-            // Extract post title from the original URL if possible
-            const titleFromUrl = this.extractTitleFromRedditUrl(url);
-            if (titleFromUrl) {
-              title = titleFromUrl;
-            }
-            
-            // Return the image URL and title
-            return { imageUrl, title };
-          } catch (e) {
-            throw new Error(`Failed to decode image URL: ${e instanceof Error ? e.message : 'Unknown error'}`);
-          }
-        }
-        
-        // Fallback method: extract title from URL if possible
-        const titleFromUrl = this.extractTitleFromRedditUrl(url);
-        if (titleFromUrl) {
-          this.logger.log(`Extracted title from URL: ${titleFromUrl}`);
-          return { title: titleFromUrl };
-        }
-        
-        // No image URL found in the error message
-        throw new Error(`Could not extract image URL or title from Reddit post. Error: ${errorMessage}`);
-      }
-      
-      // Fallback case - should rarely hit this
-      return { title };
-      
-    } catch (error) {
-      this.logger.error(`Error in getRedditInfo: ${error instanceof Error ? (error as Error).message : 'Unknown error'}`);
-      throw error;
-    }
-  }
-
-  /**
-   * Get a Reddit post's upload date via yt-dlp's own extractor.
-   *
-   * Reddit's public ".json" endpoint (our previous date source in getRedditVideoUrlFromJson)
-   * now returns 403, so video downloads stopped getting a date prefix. yt-dlp's Reddit
-   * extractor still returns the post date as `upload_date` (YYYYMMDD) / `timestamp`, so use
-   * that as the fallback. Returns YYYY-MM-DD, or undefined if it can't be determined.
-   */
-  private async getRedditUploadDateViaYtDlp(url: string): Promise<string | undefined> {
-    try {
-      const ytDlpManager = new YtDlpManager();
-      ytDlpManager
-        .input(url.split('?')[0])
-        .addOption('--dump-json')
-        .addOption('--simulate')
-        .addOption('--no-playlist')
-        .addOption('--flat-playlist')
-        .addOption('--no-warnings')
-        .addOption('--cookies-from-browser', 'chrome');
-
-      const output = await ytDlpManager.run();
-      if (output && output.trim()) {
-        const info = JSON.parse(output.trim());
-        // Preferred: upload_date as YYYYMMDD
-        const d = info?.upload_date;
-        if (typeof d === 'string' && d.length === 8) {
-          const formatted = `${d.substring(0, 4)}-${d.substring(4, 6)}-${d.substring(6, 8)}`;
-          this.logger.log(`Reddit upload date via yt-dlp: ${formatted}`);
-          return formatted;
-        }
-        // Fallback: derive from Unix timestamp (seconds)
-        if (typeof info?.timestamp === 'number') {
-          const dt = new Date(info.timestamp * 1000);
-          const formatted = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
-          this.logger.log(`Reddit upload date via yt-dlp (from timestamp): ${formatted}`);
-          return formatted;
-        }
-      }
-    } catch (err) {
-      this.logger.warn(`Reddit upload-date via yt-dlp failed: ${err instanceof Error ? err.message : String(err)}`);
-    }
-    return undefined;
-  }
-
-  /**
-   * Download a Reddit video directly using Node.js HTTPS + ffmpeg muxing.
-   * Bypasses yt-dlp entirely — fetches video+audio from v.redd.it CDN and muxes.
-   */
-  private async downloadRedditVideoDirect(
-    url: string,
-    downloadFolder: string,
-    jobId?: string,
-  ): Promise<string | null> {
-    const https = require('https');
-    const { execFileSync } = require('child_process');
-
-    // Bail out early if the job was already cancelled.
-    if (this.isDownloadCancelled(jobId)) {
-      throw new Error('Download was cancelled');
-    }
-
-    // Step 1: Get video info from JSON API
-    const videoInfo = await this.getRedditVideoUrlFromJson(url);
-    if (!videoInfo) {
-      this.logger.warn('Reddit direct download: no video info from JSON API');
-      return null;
-    }
-
-    // Step 2: Parse the v.redd.it base URL to build video + audio URLs
-    // videoInfo.url could be HLS, DASH, or fallback MP4
-    const videoUrl = videoInfo.url;
-    const baseMatch = videoUrl.match(/(https?:\/\/v\.redd\.it\/[a-zA-Z0-9]+)\//);
-    if (!baseMatch) {
-      this.logger.warn(`Reddit direct download: cannot parse base URL from ${videoUrl}`);
-      return null;
-    }
-    const baseUrl = baseMatch[1];
-
-    // Build direct download URLs — try multiple qualities as fallback
-    const qualities = ['720', '480', '360', '240'];
-    const audioMp4Url = `${baseUrl}/CMAF_AUDIO_128.mp4`;
-
-    // Build filename with date prefix (YYYY-MM-DD Title.mp4)
-    const sanitizedTitle = FilenameDateUtil.sanitizeFilename(videoInfo.title || 'Reddit Video');
-    const filename = FilenameDateUtil.ensureDatePrefix(sanitizedTitle + '.mp4', videoInfo.uploadDate);
-    // Resolve to a non-colliding path so the ffmpeg mux ('-y') / rename below never
-    // overwrites a DIFFERENT video already present with the same name (Bug 4).
-    const outputFile = UniquePathUtil.resolveUniquePath(path.join(downloadFolder, filename));
-    const ts = Date.now();
-    // Random suffix so concurrent same-millisecond Reddit downloads don't collide.
-    const rand = require('crypto').randomBytes(4).toString('hex');
-    const tempVideo = path.join(downloadFolder, `.reddit_video_${ts}_${rand}.mp4`);
-    const tempAudio = path.join(downloadFolder, `.reddit_audio_${ts}_${rand}.m4a`);
-
-    this.logger.log(`Reddit direct download: base=${baseUrl}, audio=${audioMp4Url}`);
-
-    const headers = {
-      'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-      'Accept': '*/*',
-      'Accept-Language': 'en-US,en;q=0.9',
-      'Referer': 'https://www.reddit.com/',
-    };
-
-    // Helper to download a file via HTTPS with retry on 429
-    const downloadFile = (fileUrl: string, dest: string, retryCount = 0): Promise<boolean> => {
-      return new Promise((resolve) => {
-        const file = fs.createWriteStream(dest);
-        https.get(fileUrl, { headers }, (res: any) => {
-          if (res.statusCode === 301 || res.statusCode === 302) {
-            file.close();
-            fs.unlinkSync(dest);
-            const redirectUrl = res.headers.location;
-            if (redirectUrl) {
-              downloadFile(redirectUrl, dest, retryCount).then(resolve);
-            } else {
-              resolve(false);
-            }
-            return;
-          }
-          // Retry on rate-limit (429) or server error (5xx) with backoff
-          if ((res.statusCode === 429 || res.statusCode >= 500) && retryCount < 2) {
-            file.close();
-            try { fs.unlinkSync(dest); } catch {}
-            res.resume();
-            const delay = (retryCount + 1) * 2000;
-            this.logger.warn(`Reddit CDN: ${fileUrl} returned ${res.statusCode}, retrying in ${delay}ms`);
-            setTimeout(() => {
-              downloadFile(fileUrl, dest, retryCount + 1).then(resolve);
-            }, delay);
-            return;
-          }
-          if (res.statusCode !== 200) {
-            file.close();
-            try { fs.unlinkSync(dest); } catch {}
-            res.resume(); // drain the undelivered body so the socket can be reused/freed
-            this.logger.warn(`Reddit direct download: ${fileUrl} returned ${res.statusCode}`);
-            resolve(false);
-            return;
-          }
-          res.pipe(file);
-          file.on('finish', () => { file.close(); resolve(true); });
-          file.on('error', () => { file.close(); resolve(false); });
-        }).on('error', () => { file.close(); resolve(false); });
-      });
-    };
-
-    try {
-      if (jobId) {
-        this.eventService.emitDownloadProgress(10, 'Downloading Reddit video...', jobId, {});
-      }
-
-      // Try each quality level until one works (720 → 480 → 360 → 240)
-      let videoOk = false;
-      let usedQuality = '';
-      for (const q of qualities) {
-        // Cancellation lands between HTTP attempts — stop before the next one.
-        if (this.isDownloadCancelled(jobId)) {
-          throw new Error('Download was cancelled');
-        }
-        const videoMp4Url = `${baseUrl}/CMAF_${q}.mp4`;
-        this.logger.log(`Reddit direct download: trying quality ${q}p — ${videoMp4Url}`);
-        videoOk = await downloadFile(videoMp4Url, tempVideo);
-        if (videoOk) {
-          usedQuality = q;
-          this.logger.log(`Reddit direct download: quality ${q}p succeeded`);
-          break;
-        }
-        this.logger.warn(`Reddit direct download: quality ${q}p failed, trying next`);
-      }
-
-      // Also try the HLS fallback URL from the JSON API if all CMAF qualities failed
-      if (!videoOk && videoUrl.includes('.m3u8')) {
-        if (this.isDownloadCancelled(jobId)) {
-          throw new Error('Download was cancelled');
-        }
-        this.logger.log('Reddit direct download: all CMAF qualities failed, trying HLS via ffmpeg');
-        try {
-          const ffmpegPath = this.sharedConfigService.getFfmpegPath() || 'ffmpeg';
-          // argv form (no shell): avoids quoting/injection issues with paths that
-          // contain " $ ` and the 1MB-maxBuffer ENOBUFS on long muxes.
-          execFileSync(
-            ffmpegPath,
-            ['-y', '-i', videoUrl, '-c', 'copy', tempVideo],
-            { timeout: 120000, stdio: 'pipe', maxBuffer: 64 * 1024 * 1024 },
-          );
-          if (fs.existsSync(tempVideo) && fs.statSync(tempVideo).size > 0) {
-            videoOk = true;
-            usedQuality = 'HLS';
-            this.logger.log('Reddit direct download: HLS fallback succeeded');
-          }
-        } catch (hlsErr) {
-          this.logger.warn(`Reddit direct download: HLS fallback failed: ${hlsErr instanceof Error ? hlsErr.message : hlsErr}`);
-        }
-      }
-
-      if (!videoOk) {
-        this.logger.warn('Reddit direct download: all video quality attempts failed');
-        return null;
-      }
-
-      // Download audio (non-blocking — video without audio is still usable)
-      const audioOk = await downloadFile(audioMp4Url, tempAudio);
-
-      // Last chance to bail before the (synchronous, up-to-60s) ffmpeg mux.
-      // The execFileSync mux itself is not abortable mid-run, so cancellation is
-      // checked at each step boundary — a cancel stops the pipeline between steps
-      // and the catch below cleans up the partial temp files.
-      if (this.isDownloadCancelled(jobId)) {
-        throw new Error('Download was cancelled');
-      }
-
-      if (jobId) {
-        this.eventService.emitDownloadProgress(70, `Muxing Reddit video (${usedQuality}p)...`, jobId, {});
-      }
-
-      // Step 3: Mux with ffmpeg
-      const ffmpegPath = this.sharedConfigService.getFfmpegPath() || 'ffmpeg';
-
-      if (audioOk) {
-        // Mux video + audio. argv form (no shell): avoids quoting/injection
-        // issues with paths containing " $ ` and the 1MB-maxBuffer ENOBUFS.
-        execFileSync(
-          ffmpegPath,
-          ['-y', '-i', tempVideo, '-i', tempAudio, '-c', 'copy', '-movflags', '+faststart', outputFile],
-          { timeout: 60000, stdio: 'pipe', maxBuffer: 64 * 1024 * 1024 },
-        );
-      } else {
-        // No audio track — just rename video
-        this.logger.warn('Reddit direct download: no audio track, using video only');
-        fs.renameSync(tempVideo, outputFile);
-      }
-
-      // Cleanup temp files
-      try { if (fs.existsSync(tempVideo)) fs.unlinkSync(tempVideo); } catch {}
-      try { if (fs.existsSync(tempAudio)) fs.unlinkSync(tempAudio); } catch {}
-
-      if (fs.existsSync(outputFile)) {
-        if (jobId) {
-          this.eventService.emitDownloadProgress(100, 'Reddit download complete', jobId, {});
-        }
-        return outputFile;
-      }
-
-      return null;
-    } catch (err) {
-      // Cleanup on error
-      try { if (fs.existsSync(tempVideo)) fs.unlinkSync(tempVideo); } catch {}
-      try { if (fs.existsSync(tempAudio)) fs.unlinkSync(tempAudio); } catch {}
-      throw err;
-    }
-  }
-
-  /**
-   * Fetch video URL directly from Reddit's public JSON API.
-   * Appends .json to the post URL to get structured data without auth.
-   */
-  private async getRedditVideoUrlFromJson(url: string): Promise<{ url: string; title: string; uploadDate?: string } | null> {
-    // Try with retry and domain fallback for rate-limiting resilience
-    const domains = ['old.reddit.com', 'www.reddit.com'];
-    const maxRetries = 3;
-
-    for (const domain of domains) {
-      for (let attempt = 1; attempt <= maxRetries; attempt++) {
-        try {
-          const result = await this.fetchRedditJson(url, domain);
-          if (result) return result;
-          // null means valid JSON but no video found — don't retry
-          if (attempt === 1) return null;
-        } catch (err: any) {
-          const isRateLimited = err?.rateLimited === true;
-          const isLastAttempt = attempt === maxRetries;
-
-          if (isRateLimited && !isLastAttempt) {
-            const delayMs = attempt * 2000; // 2s, 4s backoff
-            this.logger.warn(`Reddit JSON: rate-limited by ${domain}, retrying in ${delayMs}ms (attempt ${attempt}/${maxRetries})`);
-            await new Promise(r => setTimeout(r, delayMs));
-            continue;
-          }
-
-          if (isLastAttempt) {
-            this.logger.warn(`Reddit JSON: all ${maxRetries} attempts failed on ${domain}: ${err.message || err}`);
-            break; // Try next domain
-          }
-        }
-      }
-    }
-
-    this.logger.warn('Reddit JSON: exhausted all domain/retry attempts');
-    return null;
-  }
-
-  /**
-   * Fetch Reddit JSON from a specific domain. Throws with { rateLimited: true } on 429/throttle.
-   */
-  private fetchRedditJson(url: string, domain: string): Promise<{ url: string; title: string; uploadDate?: string } | null> {
-    const https = require('https');
-
-    let cleanUrl = url.split('?')[0].replace(/\/$/, '');
-    cleanUrl = cleanUrl.replace('www.reddit.com', domain)
-                       .replace('old.reddit.com', domain)
-                       .replace('://reddit.com', `://${domain}`);
-    const jsonUrl = cleanUrl + '.json';
-
-    const headers = {
-      'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-      'Accept': 'application/json, text/html;q=0.9, */*;q=0.8',
-      'Accept-Language': 'en-US,en;q=0.9',
-    };
-
-    this.logger.log(`Reddit JSON: fetching ${jsonUrl}`);
-
-    return new Promise((resolve, reject) => {
-      https.get(jsonUrl, { headers }, (res: any) => {
-        // Rate-limited
-        if (res.statusCode === 429) {
-          res.resume(); // Drain response
-          reject({ rateLimited: true, message: `HTTP 429 from ${domain}` });
-          return;
-        }
-
-        // Follow redirects
-        if (res.statusCode === 301 || res.statusCode === 302) {
-          const redirectUrl = res.headers.location;
-          if (redirectUrl) {
-            https.get(redirectUrl, { headers }, (redirectRes: any) => {
-              if (redirectRes.statusCode === 429) {
-                redirectRes.resume();
-                reject({ rateLimited: true, message: `HTTP 429 after redirect from ${domain}` });
-                return;
-              }
-              this.handleRedditJsonResponse(redirectRes, resolve, reject);
-            }).on('error', reject);
-            return;
-          }
-        }
-
-        // Non-OK status (403 etc) — check if it's a soft rate-limit
-        if (res.statusCode !== 200) {
-          let body = '';
-          res.on('data', (chunk: string) => { body += chunk; });
-          res.on('end', () => {
-            const isThrottled = body.includes('rate limit') || body.includes('too many requests') || body.includes('try again later');
-            if (isThrottled) {
-              reject({ rateLimited: true, message: `HTTP ${res.statusCode} with throttle message from ${domain}` });
-            } else {
-              this.logger.warn(`Reddit JSON: HTTP ${res.statusCode} from ${domain}`);
-              // Try HTML scrape on the body we got
-              const videoInfo = this.extractRedditVideoFromHtml(body);
-              resolve(videoInfo);
-            }
-          });
-          return;
-        }
-
-        this.handleRedditJsonResponse(res, resolve, reject);
-      }).on('error', reject);
-    });
-  }
-
-  private handleRedditJsonResponse(
-    res: any,
-    resolve: (value: { url: string; title: string; uploadDate?: string } | null) => void,
-    reject: (reason?: any) => void,
-  ): void {
-    let body = '';
-    res.on('data', (chunk: string) => { body += chunk; });
-    res.on('end', () => {
-      try {
-        const data = JSON.parse(body);
-        // Reddit JSON returns an array: [post_listing, comments_listing]
-        const listing = Array.isArray(data) ? data[0] : data;
-        const post = listing?.data?.children?.[0]?.data;
-        if (!post) {
-          resolve(null);
-          return;
-        }
-
-        const title = post.title || 'Reddit Video';
-
-        // Extract upload date from created_utc (Unix timestamp)
-        let uploadDate: string | undefined;
-        const createdUtc = post.created_utc || post.created;
-        if (createdUtc) {
-          const date = new Date(createdUtc * 1000);
-          const year = date.getFullYear();
-          const month = String(date.getMonth() + 1).padStart(2, '0');
-          const day = String(date.getDate()).padStart(2, '0');
-          uploadDate = `${year}-${month}-${day}`;
-        }
-
-        // Check for Reddit-hosted video
-        if (post.is_video && post.media?.reddit_video) {
-          const rv = post.media.reddit_video;
-          // Prefer HLS for best quality with audio muxing
-          const videoUrl = rv.hls_url || rv.dash_url || rv.fallback_url;
-          if (videoUrl) {
-            // Decode HTML entities (&amp; -> &)
-            const decoded = videoUrl.replace(/&amp;/g, '&');
-            this.logger.log(`Reddit JSON: found ${rv.hls_url ? 'HLS' : 'fallback'} video for "${title}" (${uploadDate || 'no date'})`);
-            resolve({ url: decoded, title, uploadDate });
-            return;
-          }
-        }
-
-        // Check for crossposted video
-        if (post.crosspost_parent_list?.length > 0) {
-          const xpost = post.crosspost_parent_list[0];
-          if (xpost.is_video && xpost.media?.reddit_video) {
-            const rv = xpost.media.reddit_video;
-            const videoUrl = rv.hls_url || rv.dash_url || rv.fallback_url;
-            if (videoUrl) {
-              const decoded = videoUrl.replace(/&amp;/g, '&');
-              this.logger.log(`Reddit JSON: found crossposted video for "${title}" (${uploadDate || 'no date'})`);
-              resolve({ url: decoded, title, uploadDate });
-              return;
-            }
-          }
-        }
-
-        this.logger.log('Reddit JSON: no Reddit-hosted video found in post data');
-        resolve(null);
-      } catch (parseErr) {
-        this.logger.warn(`Reddit JSON: failed to parse JSON (${body.length} bytes), trying HTML scrape`);
-
-        // Check if the HTML indicates rate-limiting / CAPTCHA
-        const isRateLimited = body.includes('rate limit') || body.includes('too many requests')
-          || body.includes('try again later') || body.includes('whoa there, pardner');
-        if (isRateLimited) {
-          reject({ rateLimited: true, message: 'Reddit returned rate-limit page instead of JSON' });
-          return;
-        }
-
-        // Reddit returned HTML instead of JSON — scrape video URL from page source
-        const videoInfo = this.extractRedditVideoFromHtml(body);
-        if (videoInfo) {
-          this.logger.log(`Reddit HTML scrape: found video URL for "${videoInfo.title}"`);
-          resolve(videoInfo);
-        } else {
-          resolve(null);
-        }
-      }
-    });
-  }
-
-  /**
-   * Extract Reddit video URL from HTML page source.
-   * Reddit embeds video data in JSON within script tags.
-   */
-  private extractRedditVideoFromHtml(html: string): { url: string; title: string } | null {
-    try {
-      // Look for v.redd.it HLS playlist URL in the page
-      const hlsMatch = html.match(/https?:\/\/v\.redd\.it\/[a-zA-Z0-9]+\/HLSPlaylist\.m3u8[^"'\s\\]*/);
-      if (hlsMatch) {
-        const url = hlsMatch[0].replace(/&amp;/g, '&').replace(/\\u0026/g, '&');
-        const title = this.extractTitleFromHtml(html);
-        return { url, title };
-      }
-
-      // Look for v.redd.it DASH playlist
-      const dashMatch = html.match(/https?:\/\/v\.redd\.it\/[a-zA-Z0-9]+\/DASHPlaylist\.mpd[^"'\s\\]*/);
-      if (dashMatch) {
-        const url = dashMatch[0].replace(/&amp;/g, '&').replace(/\\u0026/g, '&');
-        const title = this.extractTitleFromHtml(html);
-        return { url, title };
-      }
-
-      // Look for v.redd.it fallback MP4 URL
-      const fallbackMatch = html.match(/https?:\/\/v\.redd\.it\/[a-zA-Z0-9]+\/CMAF_\d+\.mp4[^"'\s\\]*/);
-      if (fallbackMatch) {
-        const url = fallbackMatch[0].replace(/&amp;/g, '&').replace(/\\u0026/g, '&');
-        const title = this.extractTitleFromHtml(html);
-        return { url, title };
-      }
-
-      return null;
-    } catch (err) {
-      this.logger.warn(`Reddit HTML scrape failed: ${err}`);
-      return null;
-    }
-  }
-
-  private extractTitleFromHtml(html: string): string {
-    const titleMatch = html.match(/<title>([^<]*)<\/title>/i);
-    if (titleMatch) {
-      // Reddit titles are usually "Post Title : subreddit"
-      return titleMatch[1].replace(/\s*:\s*\w+$/, '').trim() || 'Reddit Video';
-    }
-    return 'Reddit Video';
+  /** `--cookies-from-browser` value for a download, or null when the caller turned cookies off. */
+  private cookiesFromBrowser(options: { useCookies?: boolean; browser?: string }): string | null {
+    if (options.useCookies === false) return null;
+    return this.browserCookieProfile.cookiesFromBrowser(options.browser);
   }
 
   private extractTitleFromRedditUrl(url: string): string | null {
@@ -3065,39 +2455,6 @@ export class DownloaderService implements OnModuleInit {
         throw new Error('Download was cancelled');
       }
 
-      // For Reddit URLs, use JSON API directly to avoid rate-limited API calls
-      if (url.includes('reddit.com')) {
-        const redditVideo = await this.getRedditVideoUrlFromJson(url);
-        if (redditVideo) {
-          return {
-            title: redditVideo.title,
-            uploader: 'Reddit',
-            duration: 0,
-            thumbnail: '',
-            uploadDate: redditVideo.uploadDate,
-            description: '',
-            formats: [],
-            width: 0,
-            height: 0,
-          };
-        }
-        // Reddit's .json API returned nothing (it now 403s). Recover the post's upload date
-        // from yt-dlp's extractor so the download still gets the correct date prefix.
-        const uploadDate = await this.getRedditUploadDateViaYtDlp(url);
-        const titleFromUrl = this.extractTitleFromRedditUrl(url);
-        return {
-          title: titleFromUrl || 'Reddit Post',
-          uploader: 'Reddit',
-          duration: 0,
-          thumbnail: '',
-          uploadDate,
-          description: '',
-          formats: [],
-          width: 0,
-          height: 0,
-        };
-      }
-
       // Threads posts are scraped, not shelled out to yt-dlp: yt-dlp has no
       // Threads extractor, so the yt-dlp call could only fail with "Unsupported
       // URL" and cost the caller a spurious "Upload date unavailable" warning.
@@ -3158,24 +2515,20 @@ export class DownloaderService implements OnModuleInit {
       // Add referer if we detected an embed
       if (referer) {
         ytDlpManager.addOption('--referer', referer);
-        ytDlpManager.addOption('--cookies-from-browser', 'chrome');
+      }
+
+      // Embeds, Vimeo and Reddit want the browser login (Reddit refuses anonymous
+      // requests with "Account authentication is required").
+      const isReddit = url.includes('reddit.com');
+      if (referer || url.includes('vimeo.com') || isReddit) {
+        const cookiesFromBrowser = this.browserCookieProfile.cookiesFromBrowser();
+        ytDlpManager.addOption('--cookies-from-browser', cookiesFromBrowser);
+        this.logger.log(`Using cookies from ${cookiesFromBrowser} for metadata retrieval`);
       }
 
       // For YouTube URLs, use android client for better reliability
       if (url.includes('youtube.com') || url.includes('youtu.be')) {
         ytDlpManager.addOption('--extractor-args', 'youtube:player_client=android');
-      }
-
-      // For Vimeo, use cookies from Chrome for authentication
-      if (url.includes('vimeo.com')) {
-        ytDlpManager.addOption('--cookies-from-browser', 'chrome');
-        this.logger.log('Using cookies from Chrome for Vimeo metadata retrieval');
-      }
-
-      // For Reddit, use cookies from Chrome to avoid auth errors
-      if (url.includes('reddit.com')) {
-        ytDlpManager.addOption('--cookies-from-browser', 'chrome');
-        this.logger.log('Using cookies from Chrome for Reddit metadata retrieval');
       }
 
       // For Twitter/X, let yt-dlp use its default API (syndication API is slow now)
@@ -3205,6 +2558,26 @@ export class DownloaderService implements OnModuleInit {
       } catch (runError) {
         const runErrorMsg = runError instanceof Error ? runError.message : String(runError);
 
+        // A Reddit image post: yt-dlp hands the image link on and then has no
+        // extractor for it. The download fetches that image itself.
+        const redditImageUrl = isReddit ? redditImageUrlFromError(runErrorMsg) : null;
+        if (redditImageUrl) {
+          this.logger.log(`Reddit image post: ${redditImageUrl}`);
+          return {
+            title: this.extractTitleFromRedditUrl(url) || 'Reddit Post',
+            uploader: 'Reddit',
+            duration: 0,
+            thumbnail: redditImageUrl,
+            uploadDate: undefined,
+            description: '',
+            formats: [],
+            width: 0,
+            height: 0,
+            isLive: false,
+            redditImageUrl,
+          };
+        }
+
         // If Vimeo auth/access error, try extracting the embed URL from the page and retry
         if (this.isVimeoAccessError(runErrorMsg, url)) {
           this.logger.log('Vimeo auth/format error in getVideoInfo, trying embed URL extraction...');
@@ -3224,7 +2597,7 @@ export class DownloaderService implements OnModuleInit {
               .addOption('--extractor-retries', '1')
               .addOption('--socket-timeout', '5')
               .addOption('--referer', embedInfo.referer)
-              .addOption('--cookies-from-browser', 'chrome');
+              .addOption('--cookies-from-browser', this.browserCookieProfile.cookiesFromBrowser());
 
             // Keep the registered manager current so a cancel aborts this retry.
             if (jobId) {
@@ -3289,7 +2662,8 @@ export class DownloaderService implements OnModuleInit {
         
         // Extract relevant information
         const result = {
-          title: videoInfo.title || 'Unknown Title',
+          // yt-dlp cuts Reddit titles to 72 characters; alt_title is the whole one.
+          title: (isReddit && videoInfo.alt_title) || videoInfo.title || 'Unknown Title',
           uploader: videoInfo.uploader || videoInfo.channel || 'Unknown Uploader',
           duration: videoInfo.duration || 0,
           thumbnail: videoInfo.thumbnail || '',

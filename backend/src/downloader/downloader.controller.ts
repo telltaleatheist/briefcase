@@ -1,7 +1,8 @@
 // Briefcase/backend/src/downloader/downloader.controller.ts
-import { Controller, Get, Param, Delete, Res, Query, Logger } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, Delete, Post, Res, Query, Logger } from '@nestjs/common';
 import { Response } from 'express';
 import { DownloaderService } from './downloader.service';
+import { BrowserCookieProfileService } from './browser-cookie-profile.service';
 import * as fs from 'fs';
 
 @Controller('downloader')
@@ -9,8 +10,29 @@ export class DownloaderController {
   private readonly logger = new Logger(DownloaderController.name);
 
   constructor(
-    private readonly downloaderService: DownloaderService
+    private readonly downloaderService: DownloaderService,
+    private readonly browserCookieProfile: BrowserCookieProfileService,
   ) {}
+
+  /**
+   * Chrome profiles (display names), the one whose site logins downloads use,
+   * and which known sites each is logged in to. Never cookie values.
+   */
+  @Get('cookie-profiles')
+  getCookieProfiles() {
+    return this.browserCookieProfile.listing();
+  }
+
+  /** Choose the Chrome profile whose site logins downloads use. */
+  @Post('cookie-profile')
+  setCookieProfile(@Body() body: { dir?: string }) {
+    try {
+      this.browserCookieProfile.setSelectedProfile(body?.dir ?? '');
+    } catch (error) {
+      throw new BadRequestException(error instanceof Error ? error.message : String(error));
+    }
+    return this.browserCookieProfile.listing();
+  }
 
   @Get('info')
   async getVideoInfo(@Query('url') url: string) {
