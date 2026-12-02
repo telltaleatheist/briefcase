@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, input, output } from '@an
 import { QueueJob } from '../../models/queue-job.model';
 import { jobProgress, jobStatus, jobTime } from '../../core/queue-view';
 import { jobTrack } from '../../core/track';
+import { keepTextOutOfPick } from '../../core/pick-text-selection';
 import { UiIconComponent } from '../../ui/icon/ui-icon.component';
 import { UiTrackComponent } from '../../ui/track/ui-track.component';
 
@@ -20,6 +21,7 @@ import { UiTrackComponent } from '../../ui/track/ui-track.component';
     role: 'listitem',
     '[class.sel]': 'selected()',
     '(click)': 'picked.emit($event)',
+    '(mousedown)': 'keepTextOutOfPick($event)',
   },
   template: `
     <div class="th">
@@ -104,6 +106,7 @@ export class QueueRowComponent {
   readonly now = input.required<number>();
 
   readonly picked = output<MouseEvent>();
+  protected readonly keepTextOutOfPick = keepTextOutOfPick;
   readonly menu = output<MouseEvent>();
   readonly retried = output<void>();
 

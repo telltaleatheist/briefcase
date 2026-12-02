@@ -22,6 +22,7 @@ import { TabsService } from '../../services/tabs.service';
 import { CrucibleReadinessService } from '../../services/crucible-readiness.service';
 import { ColumnSort, ResultsColumn, parseDurationToSeconds } from '../../services/library-filter.service';
 import { extractTitleFromFilename, extractDateFromFilename, formatDateForDisplay } from '@shared/filename-utils';
+import { keepTextOutOfPick, setMarqueeTextLock } from '../../core/pick-text-selection';
 
 /**
  * Honest empty-state descriptor (fallback-audit critical #4):
@@ -491,6 +492,7 @@ export class CascadeComponent implements OnDestroy {
     // (e.g. navigating away) doesn't leak the auto-scroll interval or the
     // document-level mouse listeners.
     this.stopAutoScroll();
+    setMarqueeTextLock(false);
     document.removeEventListener('mousemove', this.onDragSelectMove);
     document.removeEventListener('mouseup', this.onDragSelectEnd);
   }
@@ -1939,6 +1941,9 @@ export class CascadeComponent implements OnDestroy {
    * Start drag selection on mousedown
    */
   onDragSelectStart(event: MouseEvent): void {
+    // A modified click on a row picks videos, never text.
+    keepTextOutOfPick(event);
+
     // Disable marquee selection in tabs mode (allows native drag/drop)
     if (this.tabsMode) return;
 
@@ -2005,6 +2010,7 @@ export class CascadeComponent implements OnDestroy {
     if (!this.dragHasMoved && distance >= this.dragMinDistance) {
       this.dragHasMoved = true;
       this.isDragSelecting.set(true);
+      setMarqueeTextLock(true);
 
       // Clear selection when starting drag (unless modifier held)
       if (this.dragSelectionInitialSelected.size === 0) {
@@ -2107,6 +2113,7 @@ export class CascadeComponent implements OnDestroy {
     this.stopAutoScroll();
 
     this.isDragSelecting.set(false);
+    setMarqueeTextLock(false);
     this.dragStartPoint.set(null);
     this.dragCurrentPoint.set(null);
     this.dragSelectionInitialSelected = new Set();

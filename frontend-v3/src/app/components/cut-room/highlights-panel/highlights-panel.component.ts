@@ -1,3 +1,4 @@
+import { keepTextOutOfPick } from '../../../core/pick-text-selection';
 import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
 import { formatHms } from '../../../core/format';
 import { UiIconComponent } from '../../../ui/icon/ui-icon.component';
@@ -20,6 +21,7 @@ import { HighlightGroup, HighlightRow, categoryChips, shownGroups } from './high
   styleUrls: ['./highlights-panel.component.scss'],
 })
 export class HighlightsPanelComponent {
+  protected readonly keepTextOutOfPick = keepTextOutOfPick;
   /** Every video's highlights: the Cut Room's own first. */
   readonly groups = input.required<readonly HighlightGroup[]>();
   readonly selectedKeys = input<ReadonlySet<string>>(new Set());

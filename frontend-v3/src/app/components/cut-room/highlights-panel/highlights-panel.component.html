@@ -64,6 +64,7 @@
            [style.--stripe]="row.color"
            [title]="row.highlight.description"
            (click)="onRowClick(row, $event)"
+           (mousedown)="keepTextOutOfPick($event)"
            (pointerdown)="onRowPointerDown(row, $event)"
            (contextmenu)="onRowMenu(row, $event)">
         <span class="stripe"></span>

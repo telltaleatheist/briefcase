@@ -1,3 +1,4 @@
+import { keepTextOutOfPick } from '../../../core/pick-text-selection';
 import { ChangeDetectionStrategy, Component, ElementRef, effect, input, output, viewChild } from '@angular/core';
 import { formatHms } from '../../../core/format';
 import { UiIconComponent } from '../../../ui/icon/ui-icon.component';
@@ -41,6 +42,7 @@ const STATE_TITLE: Record<ProjectExportState, string> = {
   styleUrls: ['./projects-panel.component.scss'],
 })
 export class ProjectsPanelComponent {
+  protected readonly keepTextOutOfPick = keepTextOutOfPick;
   readonly rows = input.required<readonly ProjectRow[]>();
   /** The project whose name is being edited in place. */
   readonly renamingId = input<string | null>(null);
