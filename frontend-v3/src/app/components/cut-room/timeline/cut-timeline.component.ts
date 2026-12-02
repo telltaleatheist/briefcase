@@ -3,13 +3,15 @@ import {
 } from '@angular/core';
 import { formatHms, formatHmsHundredths } from '../../../core/format';
 import {
-  CutProject, JOIN_LABEL, PlacedClip, ProjectClip, TimelineLayout, layoutProject, moveClip, nextJoin, removeClips, setJoins, trimClip,
+  CutProject, PlacedClip, ProjectClip, TimelineLayout, layoutProject, moveClip, nearestSeam, removeClips, splitProblem, trimClip,
 } from '../cut-room-model';
 import { TimelineRenderer } from './timeline-renderer';
 import { TimelineScene } from './timeline-scene';
 import { VideoWaveform } from '../../fcp-look/video-waveform';
-import { RULER_H, LANE_PAD_TOP, CLIP_TRACK_H, EDGE_GRAB_PX, JOIN_W, JOIN_H, ZOOM_MAX } from './timeline-metrics';
-import { CLIP_INSET_Y, CLIP_LABEL_H } from '../../fcp-look/fcp-look';
+import {
+  RULER_H, EDGE_GRAB_PX, JOIN_W, ZOOM_MAX, SEAM_DROP_PX, BLADE_SNAP_PX, StorylineGeometry, joinChipRect, onClips, storylineGeometry,
+} from './timeline-metrics';
+import { FollowCause, followScroll, followsAfter } from './follow';
 import { isMultiPick } from './editor-math';
 import { WORD_TEXT_MIN_PX_PER_SEC, WORD_TICKS_MIN_PX_PER_SEC, WordTimes, snapActive, snapEdge, wordsInView } from '../../word-snap/word-snap';
 import { MarqueeBox, MarqueeDrag, MarqueeView, clipsInMarquee, marqueeAutoScroll, marqueeBox } from './marquee';
@@ -22,6 +24,17 @@ export interface ProjectEdit {
   before?: CutProject;
 }
 
+/** The timeline's tools, as in Final Cut: Select (A) and Blade (B). */
+export type TimelineTool = 'select' | 'blade';
+
+/** Final Cut's Blade cursor: a razor blade over the cut line, its hot spot on the line. */
+const BLADE_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">'
+  + '<path d="M12 2v20" stroke="#000" stroke-width="3"/><path d="M12 2v20" stroke="#fff" stroke-width="1"/>'
+  + '<path d="M3 4h8v10H3z" fill="#e8e8ea" stroke="#000" stroke-width="1"/>'
+  + '<path d="M5.5 7.5h3v3h-3z" fill="#555" stroke="none"/></svg>',
+)}") 12 12, crosshair`;
+
 /** How far (CSS px) a press moves before it is a drag rather than a click. */
 const DRAG_THRESHOLD_PX = 4;
 /** A clip dragged this far above or below the timeline comes out of the project. */
@@ -29,9 +42,14 @@ const REMOVE_MARGIN_PX = 36;
 
 type Gesture =
   | { kind: 'scrub' }
-  | { kind: 'trim'; id: string; side: 'in' | 'out'; x0: number; t0: number; before: CutProject }
-  | { kind: 'press'; id: string; x0: number; y0: number; time: number; additive: boolean; range: boolean }
-  | { kind: 'move'; id: string; gap: number; remove: boolean }
+  /** A press on a clip's side: a click (select the clip) until it moves, then a trim. */
+  | { kind: 'trim'; id: string; side: 'in' | 'out'; x0: number; t0: number; before: CutProject; moved: boolean; additive: boolean; range: boolean }
+  | { kind: 'press'; id: string; x0: number; y0: number; additive: boolean; range: boolean }
+  /**
+   * A clip dragged along the timeline (to reorder it), off it (to take it out), or onto a row of
+   * the Projects list (`project`: to copy it, with the rest of the selection, to that project).
+   */
+  | { kind: 'move'; id: string; gap: number; remove: boolean; project: string | null }
   /**
    * A press on empty space: a click (clear the selection, move the playhead) until it moves, then
    * a marquee. `base` is the selection it adds to (with ⌘ or Shift), `picked` what it touches now
@@ -44,8 +62,11 @@ type Gesture =
  * The Cut Room's timeline: the open project's clips end to end, on a canvas in the style of
  * ContentStudio's editor (ruler, one clip lane, playhead), its zoom, scroll and scrollbar ported
  * from that editor's shell, and the Cut Room's gestures: drag a clip's side to trim it, drag a
- * clip along to reorder it (or off the timeline to take it out of the project), click a join to
- * change it, drag across empty space to select the clips a marquee touches. A project's clips can
+ * clip along to reorder it (off the timeline to take it out of the project, onto another
+ * project's row to copy it there), click a clip or a transition to select it (a click on empty
+ * space or the ruler moves the playhead), drag across empty space to select the clips a marquee
+ * touches, and with the Blade, click a clip to cut it in two. The view follows the playhead while
+ * it plays until the user scrolls or zooms it (follow.ts). A project's clips can
  * come from several videos: each is drawn with its own video's waveform, and trims snap to its own
  * video's words and stop at that video's end.
  */
@@ -79,13 +100,32 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
   readonly externalDropAt = input<number | null>(null);
   /** What the lane says with nothing in it. */
   readonly emptyText = input('');
+  /** The active tool: Select, or the Blade (a click on a clip cuts it there). */
+  readonly tool = input<TimelineTool>('select');
+  /** The clip whose transition (the join into it) is selected, or null. */
+  readonly selectedJoinId = input<string | null>(null);
+  /** A transition dragged from the browser: the clip whose seam it would land on, and whether it fits. */
+  readonly dropSeam = input<{ clipId: string; ok: boolean } | null>(null);
 
   readonly edit = output<ProjectEdit>();
   readonly seek = output<number>();
-  /** A clip was clicked (not dragged), at timeline time `time`. */
-  readonly clipClick = output<{ id: string; time: number; additive: boolean; range: boolean }>();
-  /** Right-click on the timeline: on a clip (`id`) or not. The room opens its menu at the pointer. */
-  readonly contextMenu = output<{ id: string | null; x: number; y: number }>();
+  /** A clip (or its side) was clicked, not dragged: select it. A click on a clip never moves the playhead. */
+  readonly clipClick = output<{ id: string; additive: boolean; range: boolean }>();
+  /** Right-click on the timeline: on a seam (`joinId`, the clip it joins into), a clip (`id`), or neither. The room opens its menu at the pointer. */
+  readonly contextMenu = output<{ id: string | null; joinId: string | null; x: number; y: number }>();
+  /** A click on a transition's chip: the clip it joins into. */
+  readonly joinClick = output<string>();
+  /** The Blade clicked a clip: cut it at source time `time`. */
+  readonly blade = output<{ clipId: string; time: number }>();
+  /**
+   * The project row under a pointer (from the Projects list; null: none), for a clip dragged out
+   * of the timeline onto it.
+   */
+  readonly projectAt = input<(clientX: number, clientY: number) => string | null>(() => null);
+  /** The project row a dragged clip is over now (null: none), to light it. */
+  readonly projectDragOver = output<string | null>();
+  /** Clips dropped on another project's row: copy them to its end. */
+  readonly copyToProject = output<{ projectId: string; clipIds: string[] }>();
   readonly emptyClick = output<void>();
   /** A marquee changed what is selected: the whole selection now, in play order. */
   readonly marqueeSelect = output<string[]>();
@@ -105,6 +145,10 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
   private resizeObserver?: ResizeObserver;
   private gesture: Gesture | null = null;
   private hoverEdge: { clipId: string; side: 'in' | 'out' } | null = null;
+  /** The Blade under the pointer: where a click would cut. */
+  private hoverBlade: { clipId: string; time: number; sourceTime: number; ok: boolean } | null = null;
+  /** Whether the view follows the playhead while it plays (see follow.ts). */
+  private following = true;
   /** The trimmed edge that has snapped to a word, for the snap line. */
   private snappedEdge: { clipId: string; side: 'in' | 'out' } | null = null;
 
@@ -136,7 +180,11 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     this.layout = layoutProject(this.project());
     this.watchWaveforms();
     this.fitIfReady();
-    if (this.playing()) this.followPlayhead();
+    this.followPlayhead();
+    if (this.tool() !== 'blade') {
+      this.hoverBlade = null;
+      if (this.cursor === BLADE_CURSOR) this.cursor = 'default';
+    }
     this.requestRender();
   }
 
@@ -172,7 +220,7 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     const id = this.project()?.id ?? null;
     if (!id || this.fittedId === id || !this.canvasRef || this.layout.duration <= 0) return;
     this.fittedId = id;
-    this.zoomToFit();
+    this.fit();
   }
 
   // ── Coordinate mapping (ported) ───────────────────────────────────────────
@@ -189,12 +237,9 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
   private xToTime(x: number): number {
     return this.scrollOffset + x / this.pxPerSec;
   }
-  private get laneTop(): number {
-    return RULER_H + LANE_PAD_TOP;
-  }
-  private get laneHeight(): number {
-    const h = this.canvasRef?.nativeElement.clientHeight ?? 0;
-    return Math.max(40, Math.min(CLIP_TRACK_H, h - this.laneTop - 6));
+  /** Where the clip row sits: the one geometry the renderer draws and every hit-test reads. */
+  private get geo(): StorylineGeometry {
+    return storylineGeometry(this.canvasRef?.nativeElement.clientHeight ?? 0);
   }
   /**
    * Over-scroll breathing room on the LEFT so the first clip isn't jammed against the edge:
@@ -274,6 +319,10 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     const lifted = g?.kind === 'move' ? g.id : null;
     const colorOf = this.colorOf();
     const selected = this.selectedIds();
+    const selectedJoin = this.selectedJoinId();
+    const dropSeam = this.dropSeam();
+    const seamClip = dropSeam ? this.layout.clips.find(p => p.clip.id === dropSeam.clipId) : null;
+    const blade = this.tool() === 'blade' && !g ? this.hoverBlade : null;
     return {
       clips: this.layout.clips.map(p => ({
         id: p.clip.id,
@@ -288,15 +337,17 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
         color: colorOf(p.clip),
         joinBefore: p.joinBefore,
         selected: selected.has(p.clip.id),
+        joinSelected: p.clip.id === selectedJoin,
         lifted: p.clip.id === lifted,
       })),
       scrollOffset: this.scrollOffset,
       pxPerSec: this.pxPerSec,
       playheadTime: this.playheadTime(),
-      laneTop: this.laneTop,
-      laneHeight: this.laneHeight,
+      lane: this.geo,
       emptyText: this.emptyText(),
-      dropAt: g?.kind === 'move' && !g.remove ? this.seamTime(g.gap, g.id) : this.externalDropAt(),
+      dropAt: g?.kind === 'move' && !g.remove && g.project === null ? this.seamTime(g.gap, g.id) : this.externalDropAt(),
+      dropSeam: seamClip && dropSeam ? { time: seamClip.start, ok: dropSeam.ok } : null,
+      blade: blade ? { time: blade.time, ok: blade.ok } : null,
       activeEdge: g?.kind === 'trim' ? { clipId: g.id, side: g.side } : this.hoverEdge,
       snapAt: this.snapLineTime(),
       wordMarks: this.wordMarks(),
@@ -304,7 +355,13 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
   }
 
   // ── Zoom (ported) ─────────────────────────────────────────────────────────
+  /** Fit, Cmd-0: the user's zoom, so the view stops following the playhead. */
   zoomToFit(): void {
+    this.setFollow('view');
+    this.fit();
+  }
+
+  private fit(): void {
     const dur = this.layout.duration;
     if (dur <= 0) return;
     // The whole timeline plus the same breathing room on both sides (at most 2 s each).
@@ -338,7 +395,9 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     this.setZoom(pps, this.playheadTime(), this.timeToX(this.playheadTime()));
   }
 
+  /** Every zoom here is the user's (buttons, slider, Cmd+/-, pinch): the view stops following. */
   private setZoom(newPps: number, anchorTime: number, anchorCssX: number): void {
+    this.setFollow('view');
     this.pxPerSec = this.clampZoom(newPps);
     // Keep anchorTime under anchorCssX: scrollOffset = anchorTime - anchorCssX/pxPerSec.
     this.scrollOffset = this.clampScroll(anchorTime - anchorCssX / this.pxPerSec);
@@ -358,8 +417,9 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     } else {
       // Horizontal wheel pans; on a single lane the vertical wheel pans too.
       const delta = ev.deltaX || ev.deltaY;
+      this.setFollow('view');
       this.scrollOffset = this.clampScroll(this.scrollOffset + delta / this.pxPerSec);
-        this.viewMoved();
+      this.viewMoved();
     }
   }
 
@@ -387,6 +447,7 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     const rect = track.getBoundingClientRect();
     const thumbLeftPx = (this.scrollbarThumb.left / 100) * rect.width;
     this.gesture = { kind: 'scrollbar', grabDx: (ev.clientX - rect.left) - thumbLeftPx };
+    this.setFollow('view');
     this.scrollbarTrack = track;
     this.attachWindow();
   }
@@ -403,12 +464,20 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     this.requestRender();
   }
 
-  /** Keep the playhead in view while playing: page on when it nears the right edge. */
+  /** The user moved the view (it stops following the playhead), or said "go to the playhead" (it follows again). */
+  setFollow(cause: FollowCause): void {
+    this.following = followsAfter(cause);
+  }
+
+  /**
+   * Keep the playhead in view while playing (page on when it nears the right edge), unless the
+   * user has scrolled or zoomed the view since playback or a seek (see follow.ts), or is in the
+   * middle of a gesture on the timeline.
+   */
   private followPlayhead(): void {
-    const x = this.timeToX(this.playheadTime());
-    if (x > this.viewportWidth * 0.92 || x < 0) {
-      this.scrollOffset = this.clampScroll(this.playheadTime() - this.viewportSec * 0.1);
-    }
+    if (!this.playing() || this.gesture) return;
+    const to = followScroll(this.following, this.playheadTime(), this.scrollOffset, this.viewportSec);
+    if (to !== null) this.scrollOffset = this.clampScroll(to);
   }
 
   // ── Hit-testing ───────────────────────────────────────────────────────────
@@ -422,9 +491,17 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     return this.layout.clips.find(p => t >= p.start && t < p.end) ?? null;
   }
 
+  /**
+   * The clip under canvas (x, y), or null. Every press, hover, menu and the Blade find clips
+   * through this, so a row of clips added later (connected clips) is one more case here.
+   */
+  private clipAt(x: number, y: number): PlacedClip | null {
+    return onClips(this.geo, y) ? this.clipAtX(x) : null;
+  }
+
   /** A clip's side within grabbing distance of x (the nearer one; never on a clip too thin to tell). */
   private edgeAt(x: number, y: number): { clip: PlacedClip; side: 'in' | 'out' } | null {
-    if (!this.inLane(y)) return null;
+    if (!onClips(this.geo, y)) return null;
     let best: { clip: PlacedClip; side: 'in' | 'out'; d: number } | null = null;
     for (const p of this.layout.clips) {
       const x0 = this.timeToX(p.start), x1 = this.timeToX(p.end);
@@ -438,15 +515,42 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     return best;
   }
 
-  /** The join control under (x, y): the clip it joins into. */
+  /** A transition's chip under (x, y), as drawn (joinChipRect): the clip it joins into. A plain cut has no chip. */
   private joinAt(x: number, y: number): PlacedClip | null {
-    const mid = this.laneTop + this.laneHeight / 2 + CLIP_LABEL_H / 2;
-    if (Math.abs(y - mid) > JOIN_H / 2) return null;
-    return this.layout.clips.find(p => p.joinBefore && Math.abs(this.timeToX(p.start) - x) <= JOIN_W / 2 + 1) ?? null;
+    const geo = this.geo;
+    const clips = this.layout.clips;
+    for (let i = 1; i < clips.length; i++) {
+      const p = clips[i];
+      if (!p.joinBefore) continue;
+      const before = clips[i - 1];
+      const r = joinChipRect(geo, p.joinBefore, this.timeToX(p.start), this.pxPerSec,
+        (before.end - before.start) * this.pxPerSec, (p.end - p.start) * this.pxPerSec);
+      if (r && x >= r.x - 1 && x <= r.x + r.w + 1 && y >= r.y - 1 && y <= r.y + r.h + 1) return p;
+    }
+    return null;
   }
 
-  private inLane(y: number): boolean {
-    return y >= this.laneTop + CLIP_INSET_Y && y <= this.laneTop + this.laneHeight - CLIP_INSET_Y;
+  /** The seam under (x, y) for a right-click: a transition's chip, or a plain cut within half a chip of it. */
+  private seamAt(x: number, y: number): PlacedClip | null {
+    const chip = this.joinAt(x, y);
+    if (chip) return chip;
+    if (!onClips(this.geo, y)) return null;
+    return this.layout.clips.find(p => p.joinBefore && Math.abs(this.timeToX(p.start) - x) <= JOIN_W / 2) ?? null;
+  }
+
+  /**
+   * The Blade at canvas (x, y): the clip under it and the time it would cut at (the playhead's,
+   * when the pointer is within BLADE_SNAP_PX of it on that clip), and whether it can.
+   */
+  private bladeAt(x: number, y: number): { clipId: string; time: number; sourceTime: number; ok: boolean } | null {
+    const p = this.clipAt(x, y);
+    const project = this.project();
+    if (!p || !project) return null;
+    let t = this.xToTime(x);
+    const ph = this.playheadTime();
+    if (Math.abs(this.timeToX(ph) - x) <= BLADE_SNAP_PX && ph > p.start && ph < p.end) t = ph;
+    const sourceTime = p.clip.in + (t - p.start);
+    return { clipId: p.clip.id, time: t, sourceTime, ok: !splitProblem(project, p.clip.id, sourceTime) };
   }
 
   /**
@@ -467,14 +571,31 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     return gap < placed.length ? placed[gap].start : placed[placed.length - 1].end;
   }
 
-  /** For a highlight dragged from the list: the gap under a pointer, or null when it isn't over the timeline. */
-  dropTargetAt(clientX: number, clientY: number): { gap: number; seam: number } | null {
+  /** The pointer in canvas px, or null when it isn't over the timeline (with a little slack above and below). */
+  private overCanvas(clientX: number, clientY: number): { x: number; y: number } | null {
     const canvas = this.canvasRef?.nativeElement;
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
     if (clientX < rect.left || clientX > rect.right || clientY < rect.top - 10 || clientY > rect.bottom + 10) return null;
-    const gap = this.gapAtX(clientX - rect.left);
+    return { x: clientX - rect.left, y: clientY - rect.top };
+  }
+
+  /** For a highlight dragged from the list: the gap under a pointer, or null when it isn't over the timeline. */
+  dropTargetAt(clientX: number, clientY: number): { gap: number; seam: number } | null {
+    const at = this.overCanvas(clientX, clientY);
+    if (!at) return null;
+    const gap = this.gapAtX(at.x);
     return { gap, seam: this.seamTime(gap) };
+  }
+
+  /**
+   * For a transition dragged from the browser: the seam it would land on (the clip it joins
+   * into), the nearest one within SEAM_DROP_PX of the pointer, or null.
+   */
+  seamTargetAt(clientX: number, clientY: number): string | null {
+    const at = this.overCanvas(clientX, clientY);
+    if (!at) return null;
+    return nearestSeam(this.layout, this.xToTime(at.x), SEAM_DROP_PX / this.pxPerSec)?.clip.id ?? null;
   }
 
   // ── Gestures ──────────────────────────────────────────────────────────────
@@ -485,30 +606,43 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
 
     if (y < RULER_H) {
       this.gesture = { kind: 'scrub' };
+      this.setFollow('seek');
       this.seek.emit(Math.max(0, Math.min(this.layout.duration, this.xToTime(x))));
       this.attachWindow();
       return;
     }
+    if (project && this.tool() === 'blade') {
+      const blade = this.bladeAt(x, y);
+      if (blade) {
+        ev.preventDefault();
+        this.blade.emit({ clipId: blade.clipId, time: blade.sourceTime });
+        this.hoverBlade = null;
+        this.requestRender();
+        return;
+      }
+    }
     const join = project ? this.joinAt(x, y) : null;
-    if (project && join?.joinBefore) {
-      const kind = nextJoin(join.joinBefore);
-      this.edit.emit({ next: setJoins(project, [join.clip.id], kind), label: `Join: ${JOIN_LABEL[kind]}` });
+    if (project && join) {
+      ev.preventDefault();
+      this.joinClick.emit(join.clip.id);
       return;
     }
     const edge = project ? this.edgeAt(x, y) : null;
     if (project && edge) {
       ev.preventDefault();
       const c = edge.clip.clip;
-      this.gesture = { kind: 'trim', id: c.id, side: edge.side, x0: ev.clientX, t0: edge.side === 'in' ? c.in : c.out, before: project };
-      this.showTrimReadout(ev, project);
+      this.gesture = {
+        kind: 'trim', id: c.id, side: edge.side, x0: ev.clientX, t0: edge.side === 'in' ? c.in : c.out, before: project,
+        moved: false, additive: isMultiPick(ev), range: ev.shiftKey,
+      };
       this.attachWindow();
       this.requestRender();
       return;
     }
-    const clip = this.inLane(y) ? this.clipAtX(x) : null;
+    const clip = this.clipAt(x, y);
     if (clip) {
       ev.preventDefault();
-      this.gesture = { kind: 'press', id: clip.clip.id, x0: ev.clientX, y0: ev.clientY, time: this.xToTime(x), additive: isMultiPick(ev), range: ev.shiftKey };
+      this.gesture = { kind: 'press', id: clip.clip.id, x0: ev.clientX, y0: ev.clientY, additive: isMultiPick(ev), range: ev.shiftKey };
       this.attachWindow();
       return;
     }
@@ -535,14 +669,29 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
       return;
     }
     const { x, y } = this.local(ev);
-    const clip = this.inLane(y) ? this.clipAtX(x) : null;
-    this.contextMenu.emit({ id: clip?.clip.id ?? null, x: ev.clientX, y: ev.clientY });
+    const seam = this.seamAt(x, y);
+    const clip = seam ? null : this.clipAt(x, y);
+    this.contextMenu.emit({ id: clip?.clip.id ?? null, joinId: seam?.clip.id ?? null, x: ev.clientX, y: ev.clientY });
   }
 
   /** Hover: the cursor says what a press would do, and a side under the pointer lights up. */
   onCanvasHover(ev: PointerEvent): void {
     if (this.gesture) return;
     const { x, y } = this.local(ev);
+    if (this.tool() === 'blade') {
+      const blade = y < RULER_H ? null : this.bladeAt(x, y);
+      const was = this.hoverBlade;
+      if (blade?.time !== was?.time || blade?.ok !== was?.ok) {
+        this.hoverBlade = blade;
+        this.requestRender();
+      }
+      if (this.hoverEdge) {
+        this.hoverEdge = null;
+        this.requestRender();
+      }
+      this.cursor = y < RULER_H ? 'text' : BLADE_CURSOR;
+      return;
+    }
     const edge = this.edgeAt(x, y);
     const nextEdge = edge ? { clipId: edge.clip.clip.id, side: edge.side } : null;
     if (nextEdge?.clipId !== this.hoverEdge?.clipId || nextEdge?.side !== this.hoverEdge?.side) {
@@ -552,13 +701,14 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     this.cursor = y < RULER_H ? 'text'
       : edge ? 'ew-resize'
       : this.joinAt(x, y) ? 'pointer'
-      : this.inLane(y) && this.clipAtX(x) ? 'grab'
+      : this.clipAt(x, y) ? 'grab'
       : 'default';
   }
 
   onCanvasLeave(): void {
-    if (this.hoverEdge && !this.gesture) {
+    if ((this.hoverEdge || this.hoverBlade) && !this.gesture) {
       this.hoverEdge = null;
+      this.hoverBlade = null;
       this.requestRender();
     }
   }
@@ -577,6 +727,8 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
       } else if (g.kind === 'trim') {
         const clip = g.before.clips.find(c => c.id === g.id);
         if (!clip) return;
+        if (!g.moved && Math.abs(ev.clientX - g.x0) < DRAG_THRESHOLD_PX) return;
+        g.moved = true;
         let time = g.t0 + (ev.clientX - g.x0) / this.pxPerSec;
         // Snap to words (the clip's own video's): an in point onto a word's start, an out point onto a word's end.
         this.snappedEdge = null;
@@ -593,7 +745,7 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
         this.showTrimReadout(ev, next);
       } else if (g.kind === 'press') {
         if (Math.hypot(ev.clientX - g.x0, ev.clientY - g.y0) < DRAG_THRESHOLD_PX) return;
-        this.gesture = { kind: 'move', id: g.id, gap: 0, remove: false };
+        this.gesture = { kind: 'move', id: g.id, gap: 0, remove: false, project: null };
         this.cursor = 'grabbing';
         this.trackMove(ev);
       } else if (g.kind === 'move') {
@@ -624,13 +776,18 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
       if (!g) return;
       const project = this.project();
       if (g.kind === 'trim') {
-        if (project && project !== g.before) this.edit.emit({ next: project, label: g.side === 'in' ? 'Trim start' : 'Trim end', before: g.before });
+        if (!g.moved) this.clipClick.emit({ id: g.id, additive: g.additive, range: g.range });
+        else if (project && project !== g.before) this.edit.emit({ next: project, label: g.side === 'in' ? 'Trim start' : 'Trim end', before: g.before });
       } else if (g.kind === 'press') {
-        this.clipClick.emit({ id: g.id, time: g.time, additive: g.additive, range: g.range });
+        this.clipClick.emit({ id: g.id, additive: g.additive, range: g.range });
       } else if (g.kind === 'move') {
         this.cursor = 'grab';
+        this.projectDragOver.emit(null);
         if (!project) return;
-        if (g.remove) this.edit.emit({ next: removeClips(project, [g.id]), label: 'Remove clip' });
+        if (g.project !== null) {
+          // Onto a project row: a copy there (onto the open project's own row: nothing), never a removal.
+          if (g.project !== project.id) this.copyToProject.emit({ projectId: g.project, clipIds: this.draggedIds(g.id) });
+        } else if (g.remove) this.edit.emit({ next: removeClips(project, [g.id]), label: 'Remove clip' });
         else {
           const next = moveClip(project, g.id, g.gap);
           if (next !== project) this.edit.emit({ next, label: 'Move clip' });
@@ -642,6 +799,7 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
         if (!g.dragging) {
           // A click on empty space moves the playhead there; without ⌘ or Shift it also clears the selection.
           if (!g.additive) this.emptyClick.emit();
+          this.setFollow('seek');
           this.seek.emit(Math.max(0, Math.min(this.layout.duration, g.drag.anchorTime)));
         }
       }
@@ -658,7 +816,8 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     const view = this.marqueeView();
     this.marquee = marqueeBox(g.drag, view);
     const clips = this.layout.clips.map(p => ({ id: p.clip.id, start: p.start, end: p.end }));
-    const touched = clipsInMarquee(clips, g.drag, view, this.laneTop + CLIP_INSET_Y, this.laneTop + this.laneHeight - CLIP_INSET_Y);
+    const geo = this.geo;
+    const touched = clipsInMarquee(clips, g.drag, view, geo.clipTop, geo.clipBottom);
     const was = g.picked;
     if (was && touched.length === was.length && touched.every((id, i) => id === was[i])) return;
     g.picked = touched;
@@ -674,6 +833,7 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     const before = this.scrollOffset;
     this.scrollOffset = this.clampScroll(this.scrollOffset + marqueeAutoScroll(g.drag, this.marqueeView()));
     if (this.scrollOffset === before) return;
+    this.setFollow('view');
     this.zone.run(() => {
       this.cdr.markForCheck();
       this.trackMarquee(g);
@@ -686,10 +846,24 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     const g = this.gesture;
     if (g?.kind !== 'move') return;
     const rect = this.canvasRef!.nativeElement.getBoundingClientRect();
-    g.remove = ev.clientY < rect.top - REMOVE_MARGIN_PX || ev.clientY > rect.bottom + REMOVE_MARGIN_PX;
+    const over = this.projectAt()(ev.clientX, ev.clientY);
+    if (over !== g.project) this.projectDragOver.emit(over);
+    g.project = over;
+    g.remove = over === null && (ev.clientY < rect.top - REMOVE_MARGIN_PX || ev.clientY > rect.bottom + REMOVE_MARGIN_PX);
     g.gap = this.gapAtX(ev.clientX - rect.left, g.id);
-    this.dragNote = g.remove ? { text: 'Release to take it out of the project', x: ev.clientX, y: ev.clientY } : null;
+    const n = this.draggedIds(g.id).length;
+    const what = n === 1 ? 'it' : `these ${n} clips`;
+    this.dragNote = over !== null
+      ? { text: over === this.project()?.id ? 'Already in this project' : `Release to copy ${what} to that project`, x: ev.clientX, y: ev.clientY }
+      : g.remove ? { text: 'Release to take it out of the project', x: ev.clientX, y: ev.clientY } : null;
     this.requestRender();
+  }
+
+  /** The clips a drag of `id` carries to another project: the selection when `id` is in it (in play order), else it alone. */
+  private draggedIds(id: string): string[] {
+    const sel = this.selectedIds();
+    if (!sel.has(id)) return [id];
+    return (this.project()?.clips ?? []).filter(c => sel.has(c.id)).map(c => c.id);
   }
 
   private showTrimReadout(ev: PointerEvent | MouseEvent, project: CutProject): void {
@@ -734,7 +908,7 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
 
   /** Repaint (the room's playhead moved during playback without an input change). */
   refresh(): void {
-    if (this.playing()) this.followPlayhead();
+    this.followPlayhead();
     this.requestRender();
   }
 }

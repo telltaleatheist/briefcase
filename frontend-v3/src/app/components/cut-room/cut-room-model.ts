@@ -4,7 +4,8 @@
 //
 // A Cut Room belongs to one video (it opens from Scout). It holds:
 //   - projects, in the order the list shows them: each one becomes exactly one exported file, its
-//     clips joined end to end (a fade, a cut or a crossfade between each two);
+//     clips joined end to end (a cut between each two, unless the user put a fade or a
+//     crossfade there);
 //   - which project is open (the timeline shows that one);
 //   - the other videos whose highlights it lists beside its own video's (imported sources);
 //   - what each project held when it was last exported, to say whether it changed since.
@@ -17,9 +18,17 @@
 /** How two clips meet in the joined file. */
 export type JoinKind = 'fade' | 'cut' | 'crossfade';
 
-/** The order the join control cycles through, the default first. */
-export const JOIN_KINDS: readonly JoinKind[] = ['fade', 'cut', 'crossfade'];
-export const DEFAULT_JOIN: JoinKind = 'fade';
+/** The order the join menus list them, the default first. */
+export const JOIN_KINDS: readonly JoinKind[] = ['cut', 'fade', 'crossfade'];
+/**
+ * What every new seam is, and what a seam stored with no join reads as: a plain cut, as in Final
+ * Cut. A fade or crossfade is only ever there because the user put one there (the Transitions
+ * browser, the seam's menu, Between clips); a stored 'fade' stays a fade.
+ */
+export const DEFAULT_JOIN: JoinKind = 'cut';
+
+/** The transitions the Transitions browser offers (every join kind but a plain cut). */
+export const TRANSITION_KINDS: readonly Exclude<JoinKind, 'cut'>[] = ['fade', 'crossfade'];
 
 /** Length of a fade to black (each side) and of a crossfade's overlap, in seconds. */
 export const JOIN_SECONDS = 0.5;
@@ -438,6 +447,154 @@ export function trimClip(project: CutProject, clipId: string, side: 'in' | 'out'
   return { ...project, clips };
 }
 
+/**
+ * Why clip `at` of these clips can't take its joins (a crossfade takes JOIN_SECONDS off the clip
+ * on each side it touches, as the export's own check does), or null when they fit.
+ */
+function joinsProblem(clips: readonly ProjectClip[], at: number): string | null {
+  const clip = clips[at];
+  if (!clip) return null;
+  const overlaps = (at > 0 && clip.join === 'crossfade' ? 1 : 0) + (clips[at + 1]?.join === 'crossfade' ? 1 : 0);
+  if (clipLength(clip) < overlaps * JOIN_SECONDS) {
+    return `"${clip.text || 'This clip'}" is too short for ${overlaps > 1 ? 'two crossfades' : 'a crossfade'} (${JOIN_SECONDS}s each)`;
+  }
+  return null;
+}
+
+/**
+ * Why the join into clip `clipId` can't be `kind`, or null when it can: there is no seam before
+ * a project's first clip, and a crossfade must fit in the clips on both sides of it.
+ */
+export function joinProblem(project: CutProject, clipId: string, kind: JoinKind): string | null {
+  const at = project.clips.findIndex(c => c.id === clipId);
+  if (at < 0) return 'That clip is no longer in the project';
+  if (at === 0) return 'A project\'s first clip has no join before it';
+  const clips = [...project.clips];
+  clips[at] = { ...clips[at], join: kind };
+  return joinsProblem(clips, at - 1) ?? joinsProblem(clips, at);
+}
+
+/**
+ * The seam nearest timeline time `t`, within `maxSeconds` of it: the clip it joins into (seams
+ * are the starts of every clip but the first), or null.
+ */
+export function nearestSeam(layout: TimelineLayout, t: number, maxSeconds: number): PlacedClip | null {
+  let best: PlacedClip | null = null;
+  for (const p of layout.clips) {
+    if (!p.joinBefore) continue;
+    const d = Math.abs(p.start - t);
+    if (d <= maxSeconds && (!best || d < Math.abs(best.start - t))) best = p;
+  }
+  return best;
+}
+
+/**
+ * Why `clipId` can't be split at source time `time` (the Blade), or null when it can: the cut
+ * must be inside the clip, leave both halves at least MIN_CLIP_SECONDS long, and leave the
+ * crossfades on its outer seams room in the halves they now touch.
+ */
+export function splitProblem(project: CutProject, clipId: string, time: number): string | null {
+  const clip = project.clips.find(c => c.id === clipId);
+  if (!clip) return 'That clip is no longer in the project';
+  if (!Number.isFinite(time) || time <= clip.in || time >= clip.out) return 'Split inside the clip';
+  if (time - clip.in < MIN_CLIP_SECONDS || clip.out - time < MIN_CLIP_SECONDS) {
+    return `Both halves of a split need at least ${MIN_CLIP_SECONDS}s: move the blade further from the clip's ends`;
+  }
+  const split = splitClip(project, clipId, time, `${clipId}:split`);
+  const at = split.clips.findIndex(c => c.id === clipId);
+  return joinsProblem(split.clips, at) ?? joinsProblem(split.clips, at + 1);
+}
+
+/**
+ * The Blade: cut a clip in two at source time `time`. The first half keeps the clip's id, its in
+ * and the join into it; the second (id `newClipId`) runs from the cut to the clip's out, meets
+ * the first with a plain cut, and keeps the join out of the clip into the next one. Both halves
+ * keep the clip's video, highlight, text, category and highlight range. Unchanged when the split
+ * can't be made (see splitProblem).
+ */
+export function splitClip(project: CutProject, clipId: string, time: number, newClipId: string): CutProject {
+  const at = project.clips.findIndex(c => c.id === clipId);
+  const clip = project.clips[at];
+  if (!clip || !(time - clip.in >= MIN_CLIP_SECONDS) || !(clip.out - time >= MIN_CLIP_SECONDS)) return project;
+  const first: ProjectClip = { ...clip, out: time };
+  const second: ProjectClip = { ...clip, id: newClipId, in: time, join: 'cut' };
+  return { ...project, clips: [...project.clips.slice(0, at), first, second, ...project.clips.slice(at + 1)] };
+}
+
+// ── Copy, cut, paste, copy to another project ─────────────────────────────
+
+/**
+ * Clips copied out of a project (Cmd-C, Cmd-X, a drag onto another project), in play order, each
+ * its own copy. A join between two copied clips that were next to each other is kept; the first
+ * has none, and one whose neighbour before it was not copied meets the one before it with a cut.
+ */
+export function copyClips(project: CutProject, clipIds: Iterable<string>): ProjectClip[] {
+  const ids = new Set(clipIds);
+  const out: ProjectClip[] = [];
+  project.clips.forEach((c, i) => {
+    if (!ids.has(c.id)) return;
+    const joinsPrev = out.length > 0 && i > 0 && ids.has(project.clips[i - 1].id);
+    out.push({ ...c, join: !out.length ? null : joinsPrev ? c.join ?? DEFAULT_JOIN : 'cut' });
+  });
+  return out;
+}
+
+/**
+ * Put copied clips into a project at the gap before position `gap` of its play order (null: the
+ * end), each with a new id. The first meets the clip before it with a cut; the joins between
+ * them stay as they were copied; the clip after them keeps the join into it.
+ */
+export function pasteClips(project: CutProject, clips: readonly ProjectClip[], gap: number | null = null, makeId: NewId = newId): CutProject {
+  if (!clips.length) return project;
+  const g = gap === null ? project.clips.length : Math.max(0, Math.min(project.clips.length, Math.round(gap)));
+  const pasted = clips.map((c, i) => ({ ...c, id: makeId('clip'), join: i === 0 ? 'cut' as const : c.join ?? DEFAULT_JOIN }));
+  return withClips(project, [...project.clips.slice(0, g), ...pasted, ...project.clips.slice(g)]);
+}
+
+/**
+ * Where Cmd-V pastes, for a playhead at timeline time `t`: after the clip it is inside (a paste
+ * never splits a clip), else at the seam nearest it (the start, a join, or the end).
+ */
+export function pasteGap(layout: TimelineLayout, t: number): number {
+  const EPS = 1e-6;
+  const inside = layout.clips.findIndex(p => t > p.start + EPS && t < p.end - EPS);
+  if (inside >= 0) return inside + 1;
+  let best = layout.clips.length;
+  let bestD = Math.abs(layout.duration - t);
+  layout.clips.forEach((p, i) => {
+    const d = Math.abs(p.start - t);
+    if (d < bestD) {
+      best = i;
+      bestD = d;
+    }
+  });
+  return best;
+}
+
+/**
+ * Copied clips into the open project at `gap` (Cmd-V). A clip from a video the Cut Room doesn't
+ * list yet (copied in another video's Cut Room) lists that video as an imported source, as Import
+ * from another video does.
+ */
+export function pasteIntoOpen(
+  state: CutRoomState, clips: readonly ProjectClip[], gap: number | null, ownVideoId: string, makeId: NewId = newId,
+): CutRoomState {
+  const project = openProject(state);
+  if (!project || !clips.length) return state;
+  let next = replaceProject(state, pasteClips(project, clips, gap, makeId));
+  for (const c of clips) next = addSource(next, c.videoId, ownVideoId);
+  return next;
+}
+
+/** Copy clips of the open project to the end of another project (a drag onto its row). The open project stays as it is. */
+export function copyToProject(state: CutRoomState, projectId: string, clipIds: readonly string[], makeId: NewId = newId): CutRoomState {
+  const from = openProject(state);
+  const to = projectById(state, projectId);
+  if (!from || !to || to.id === from.id) return state;
+  const clips = copyClips(from, clipIds);
+  return clips.length ? replaceProject(state, pasteClips(to, clips, null, makeId)) : state;
+}
+
 /** Set the join into each of these clips (a project's first clip has none: it is skipped). */
 export function setJoins(project: CutProject, clipIds: readonly string[], kind: JoinKind): CutProject {
   const ids = new Set(clipIds);
@@ -448,10 +605,6 @@ export function setJoins(project: CutProject, clipIds: readonly string[], kind: 
     return { ...c, join: kind };
   });
   return changed ? { ...project, clips } : project;
-}
-
-export function nextJoin(kind: JoinKind): JoinKind {
-  return JOIN_KINDS[(JOIN_KINDS.indexOf(kind) + 1) % JOIN_KINDS.length];
 }
 
 /**

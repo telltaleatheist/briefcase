@@ -101,7 +101,30 @@
 }
 
 .projects { border-right: 1px solid var(--pane-edge); }
-.highlights { border-left: 1px solid var(--pane-edge); }
+.side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--pane-edge);
+  background: var(--surface-pane);
+
+  .highlights,
+  .transitions {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  // [hidden] must win over the panels' own display.
+  [hidden] { display: none !important; }
+}
+
+.side-switch {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  padding: 8px 10px 0;
+}
 
 .viewer {
   display: flex;

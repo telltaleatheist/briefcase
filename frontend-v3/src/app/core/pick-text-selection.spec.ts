@@ -5,6 +5,11 @@ describe('picking items never highlights text', () => {
   let input: HTMLInputElement;
 
   beforeEach(() => {
+    // Start clean whatever ran before: a text field left focused owns the selection, so a range
+    // added to the page reads back empty; a marquee lock left on would block selecting at all.
+    (document.activeElement as HTMLElement | null)?.blur();
+    setMarqueeTextLock(false);
+    window.getSelection()?.removeAllRanges();
     row = document.createElement('div');
     row.textContent = 'Transcribe failed: word 5444 starts before the word before it';
     input = document.createElement('input');

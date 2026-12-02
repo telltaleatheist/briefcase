@@ -14,11 +14,14 @@ import { MenuOverlayService } from '../../ui/menu/menu-overlay.service';
 import { MenuEntry } from '../../ui/menu/menu-entry';
 import { UiIconComponent } from '../../ui/icon/ui-icon.component';
 import {
-  CutProject, CutRoomState, EMPTY_CUT_ROOM, JOIN_KINDS, JOIN_NAME, JoinKind, ProjectClip, ProjectExportState, SourcedHighlight,
-  addHighlights, addSource, commonJoin, createProject, deleteProjects, duplicateProjects, joinTargets, layoutProject, markExported,
-  newId, openProject, projectById, projectExportState, projectFromSelection, projectLength, projectsFromEach, removeClips, removeSource,
-  renameProject, replaceProject, setJoins, setOpenProject, videosUsed,
+  CutProject, CutRoomState, EMPTY_CUT_ROOM, JOIN_KINDS, JOIN_LABEL, JOIN_NAME, JoinKind, ProjectClip, ProjectExportState, SourcedHighlight,
+  addHighlights, addSource, commonJoin, copyClips, copyToProject, createProject, deleteProjects, duplicateProjects, joinProblem, joinTargets,
+  layoutProject, markExported, newId, openProject, pasteGap, pasteIntoOpen, projectById, projectExportState, projectFromSelection,
+  projectLength, projectsFromEach, removeClips, removeSource, renameProject, replaceProject, setJoins, setOpenProject, splitClip,
+  splitProblem, videosUsed,
 } from './cut-room-model';
+import { CutRoomClipboard } from './cut-room-clipboard';
+import { TransitionKind, TransitionsPanelComponent } from './transitions-panel/transitions-panel.component';
 import { buildExportJobs, exportProblem } from './cut-room-export';
 import { CutRoomService, SaveStatus } from './cut-room.service';
 import { CutRoomSourcesService, PickableVideo } from './cut-room-sources.service';
@@ -26,7 +29,7 @@ import { WordSnapService, readyWords, snapUnavailableReason } from '../word-snap
 import { SNAP_KEY, WordTimes } from '../word-snap/word-snap';
 import { previewLookAt } from './preview-look';
 import { clipIndexAt, loadPlayThrough, nextClipIndex, playStartTime, savePlayThrough } from './playback';
-import { CutTimelineComponent, ProjectEdit } from './timeline/cut-timeline.component';
+import { CutTimelineComponent, ProjectEdit, TimelineTool } from './timeline/cut-timeline.component';
 import { ProjectRow, ProjectsPanelComponent } from './projects-panel/projects-panel.component';
 import { HighlightsPanelComponent } from './highlights-panel/highlights-panel.component';
 import { HighlightGroup, HighlightRow, pickKeys, rowsOf } from './highlights-panel/highlight-list';
@@ -64,6 +67,27 @@ interface HighlightDrag {
   seam: number | null;
 }
 
+/** A transition dragged from the browser onto a seam of the timeline. */
+interface TransitionDrag {
+  kind: TransitionKind;
+  x0: number;
+  y0: number;
+  x: number;
+  y: number;
+  moved: boolean;
+  /** The clip whose seam it would land on, and why it can't go there (null: it can). */
+  seam: string | null;
+  problem: string | null;
+}
+
+/** Whether keys typed now belong to text: focus in a text field, or text selected on the page (Cmd-C copies that). */
+function textHasKeys(target: EventTarget | null): boolean {
+  const el = (target as HTMLElement | null) ?? null;
+  if (el && (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'INPUT')) return true;
+  const sel = typeof window !== 'undefined' ? window.getSelection() : null;
+  return !!sel && !sel.isCollapsed && sel.toString().length > 0;
+}
+
 /**
  * The Cut Room, Final Cut style: Projects on the left (one open at a time, each one finished
  * video), the viewer in the middle playing the open project, the Highlights on the right (this
@@ -77,7 +101,7 @@ interface HighlightDrag {
 @Component({
   selector: 'app-cut-room',
   standalone: true,
-  imports: [CutTimelineComponent, ProjectsPanelComponent, HighlightsPanelComponent, UiIconComponent],
+  imports: [CutTimelineComponent, ProjectsPanelComponent, HighlightsPanelComponent, TransitionsPanelComponent, UiIconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './cut-room.component.html',
   styleUrls: ['./cut-room.component.scss'],
@@ -93,6 +117,8 @@ export class CutRoomComponent {
   private cutRooms = inject(CutRoomService);
   private sources = inject(CutRoomSourcesService);
   private wordSnap = inject(WordSnapService);
+  private clipboard = inject(CutRoomClipboard);
+  private host = inject(ElementRef<HTMLElement>);
   private readonly API_BASE = getApiBase();
 
   readonly videoId = input<string | null>(null);
@@ -134,6 +160,15 @@ export class CutRoomComponent {
   private pickAnchor: string | null = null;
   readonly renamingId = signal<string | null>(null);
   readonly drag = signal<HighlightDrag | null>(null);
+  /** The selected transition on the timeline: the clip it joins into (FCP selects a clip or a transition, not both). */
+  private readonly selectedJoin = signal<string | null>(null);
+  /** The timeline's tool: Select (A) or Blade (B). */
+  readonly tool = signal<TimelineTool>('select');
+  /** What the right side shows: the Highlights, or the Transitions browser. */
+  readonly sidePane = signal<'highlights' | 'transitions'>('highlights');
+  readonly transitionDrag = signal<TransitionDrag | null>(null);
+  /** The project row clips dragged from the timeline are over (it lights). */
+  readonly dropProjectId = signal<string | null>(null);
 
   /** Timeline seconds. */
   readonly playheadTime = signal(0);
@@ -164,6 +199,13 @@ export class CutRoomComponent {
     const p = this.project();
     const sel = this.selectedClips();
     return new Set(p ? p.clips.filter(c => sel.has(c.id)).map(c => c.id) : []);
+  });
+  /** The selected transition, while that seam still has one. */
+  readonly selectedJoinId = computed(() => {
+    const id = this.selectedJoin();
+    const at = this.project()?.clips.findIndex(c => c.id === id) ?? -1;
+    const clip = at > 0 ? this.project()!.clips[at] : null;
+    return clip && clip.join && clip.join !== 'cut' ? clip.id : null;
   });
 
   /** Every video the room draws on besides its own: the imported ones and those in its projects. */
@@ -303,6 +345,7 @@ export class CutRoomComponent {
   readonly formatHmsHundredths = formatHmsHundredths;
   readonly joinKinds = JOIN_KINDS;
   readonly joinName = JOIN_NAME;
+  readonly joinLabel = JOIN_LABEL;
 
   constructor() {
     const destroyRef = inject(DestroyRef);
@@ -324,6 +367,7 @@ export class CutRoomComponent {
         if (first) return;
         this.pause();
         this.selectedClips.set(new Set());
+        this.selectedJoin.set(null);
         this.playheadTime.set(0);
       });
     }, { allowSignalWrites: true });
@@ -353,6 +397,7 @@ export class CutRoomComponent {
       this.picker.close();
       this.pause();
       this.endDrag();
+      this.endTransitionDrag();
       void this.audio?.ctx.close().catch(error => console.warn('Cut Room preview: audio context did not close:', error));
     });
   }
@@ -609,23 +654,32 @@ export class CutRoomComponent {
   readonly draggingKey = computed(() => (this.drag()?.moved ? this.drag()!.key : null));
 
   // ── The timeline: selection, joins, removal ───────────────────────────────
-  onClipClick(e: { id: string; time: number; additive: boolean; range: boolean }): void {
+  /** A click on a clip selects it (Cmd toggles, Shift ranges); it leaves the playhead where it is, as in Final Cut. */
+  onClipClick(e: { id: string; additive: boolean; range: boolean }): void {
     const order = this.project()?.clips.map(c => c.id) ?? [];
     const next = pickKeys(order, this.selectedIds(), this.clipAnchor, e.id, { additive: e.additive || e.range, range: e.range });
     this.selectedClips.set(next.selected);
     this.clipAnchor = next.anchor;
-    this.seekTo(e.time);
+    this.selectedJoin.set(null);
+  }
+
+  /** A click on a transition's chip selects it (and no clip). */
+  onJoinClick(clipId: string): void {
+    this.selectedClips.set(new Set());
+    this.selectedJoin.set(clipId);
   }
 
   /** A marquee on the timeline: what it selects now (with what it added to, under ⌘ or Shift). */
   onMarqueeSelect(ids: string[]): void {
     this.selectedClips.set(new Set(ids));
+    this.selectedJoin.set(null);
     // Shift-click ranges from a clip of this selection, not from one the marquee left out.
     if (ids.length && (!this.clipAnchor || !ids.includes(this.clipAnchor))) this.clipAnchor = ids[0];
   }
 
   clearSelection(): void {
     this.selectedClips.set(new Set());
+    this.selectedJoin.set(null);
   }
 
   setJoin(kind: JoinKind): void {
@@ -635,7 +689,32 @@ export class CutRoomComponent {
     this.commit(replaceProject(this.state(), setJoins(p, ids, kind)), `Between clips: ${JOIN_NAME[kind]}`);
   }
 
+  /**
+   * Set the join into one clip (a transition dropped on its seam, the seam's menu, or a cut to
+   * take a transition off), refused with the reason when it can't fit.
+   */
+  setSeamJoin(clipId: string, kind: JoinKind): void {
+    const p = this.project();
+    if (!p) return;
+    const problem = joinProblem(p, clipId, kind);
+    if (problem) {
+      this.notifications.info(kind === 'cut' ? "Can't change that join" : `No room for a ${JOIN_NAME[kind].toLowerCase()} there`, problem, true);
+      return;
+    }
+    const next = setJoins(p, [clipId], kind);
+    if (next === p) return;
+    const had = p.clips.find(c => c.id === clipId)?.join ?? 'cut';
+    this.commit(replaceProject(this.state(), next), kind === 'cut' ? `Remove ${JOIN_NAME[had]}` : `Add ${JOIN_LABEL[kind]}`);
+    this.selectedJoin.set(kind === 'cut' ? null : clipId);
+  }
+
+  /** Delete / Backspace: the selected transition goes (the seam is a plain cut again), else the selected clips. */
   removeSelected(): void {
+    const join = this.selectedJoinId();
+    if (join) {
+      this.setSeamJoin(join, 'cut');
+      return;
+    }
     const p = this.project();
     const ids = [...this.selectedIds()];
     if (!p || !ids.length) return;
@@ -643,8 +722,12 @@ export class CutRoomComponent {
     this.selectedClips.set(new Set());
   }
 
-  onTimelineMenu(e: { id: string | null; x: number; y: number }): void {
+  onTimelineMenu(e: { id: string | null; joinId: string | null; x: number; y: number }): void {
     if (!this.ready() || !this.project()) return;
+    if (e.joinId) {
+      this.openSeamMenu(e.joinId, e.x, e.y);
+      return;
+    }
     if (e.id && !this.selectedIds().has(e.id)) {
       this.selectedClips.set(new Set([e.id]));
       this.clipAnchor = e.id;
@@ -670,7 +753,169 @@ export class CutRoomComponent {
     }));
   }
 
+  /** Right-click on a seam: how its two clips meet (Cut takes a transition off). */
+  private openSeamMenu(clipId: string, x: number, y: number): void {
+    const p = this.project();
+    const clip = p?.clips.find(c => c.id === clipId);
+    if (!p || !clip) return;
+    const current = clip.join ?? 'cut';
+    if (current !== 'cut') this.onJoinClick(clipId);
+    const entries: MenuEntry[] = [
+      { kind: 'header', label: 'Between these clips' },
+      ...JOIN_KINDS.map(k => {
+        const reason = joinProblem(p, clipId, k);
+        return {
+          kind: 'item' as const, id: `join:${k}`, label: JOIN_LABEL[k], icon: current === k ? 'check' as const : undefined,
+          disabled: !!reason, reason: reason ?? undefined, shortcut: k === 'cut' && current !== 'cut' ? '⌫' : undefined,
+        };
+      }),
+    ];
+    this.menus.open({ x, y }, entries, choice => this.zone.run(() => {
+      if (choice.startsWith('join:')) this.setSeamJoin(clipId, choice.slice(5) as JoinKind);
+    }));
+  }
+
+  // ── The Blade (B), Blade at playhead (Cmd-B) ──────────────────────────────
+  setTool(tool: TimelineTool): void {
+    this.tool.set(tool);
+  }
+
+  /** Cut a clip in two at source time `time`; the second half is selected. Refused, with why, where it can't be cut. */
+  splitAt(clipId: string, time: number): void {
+    const p = this.project();
+    if (!this.ready() || !p) return;
+    const problem = splitProblem(p, clipId, time);
+    if (problem) {
+      this.notifications.info("Can't split there", problem, true);
+      return;
+    }
+    const id = newId('clip');
+    this.commit(replaceProject(this.state(), splitClip(p, clipId, time, id)), 'Blade');
+    this.selectedClips.set(new Set([id]));
+    this.clipAnchor = id;
+    this.selectedJoin.set(null);
+  }
+
+  /** Cmd-B: cut the clip under the playhead there, whatever the tool. */
+  bladeAtPlayhead(): void {
+    const layout = this.layout();
+    const t = this.playheadTime();
+    const p = layout.clips.find(c => t > c.start && t < c.end);
+    if (!p) {
+      if (layout.clips.length) this.notifications.info("Can't split there", 'Put the playhead inside a clip to cut it there.', true);
+      return;
+    }
+    this.splitAt(p.clip.id, p.clip.in + (t - p.start));
+  }
+
+  // ── Clipboard (Cmd-C, Cmd-X, Cmd-V) and copying to another project ─────────
+  /** Cmd-C: the selected clips, in play order with the joins between them, to the Cut Room's clipboard. */
+  copySelected(): boolean {
+    const p = this.project();
+    const ids = this.selectedIds();
+    if (!p || !ids.size) return false;
+    this.clipboard.set(copyClips(p, ids));
+    return true;
+  }
+
+  /** Cmd-X: copy the selected clips, then take them out of the project (one undo step). */
+  cutSelected(): void {
+    const p = this.project();
+    const n = this.selectedIds().size;
+    if (!p || !this.copySelected()) return;
+    this.commit(replaceProject(this.state(), removeClips(p, [...this.selectedIds()])), n === 1 ? 'Cut clip' : `Cut ${n} clips`);
+    this.selectedClips.set(new Set());
+  }
+
+  /**
+   * Cmd-V: the clipboard's clips into the open project at the playhead (after the clip it is in;
+   * a paste never splits one), selected. A clip from a video this Cut Room doesn't list yet lists
+   * it as an imported source.
+   */
+  paste(): void {
+    const clips = this.clipboard.clips();
+    const own = this.videoId();
+    const p = this.project();
+    if (!this.ready() || !clips.length || !own) return;
+    if (!p) {
+      this.notifications.info('Nothing to paste into', 'Open a project (or make one with ⌘N) to paste clips into it.', true);
+      return;
+    }
+    const gap = pasteGap(this.layout(), this.playheadTime());
+    const next = pasteIntoOpen(this.state(), clips, gap, own);
+    const pasted = openProject(next)!.clips.slice(gap, gap + clips.length).map(c => c.id);
+    this.commit(next, clips.length === 1 ? 'Paste clip' : `Paste ${clips.length} clips`);
+    for (const c of clips) if (c.videoId !== own) this.sources.infoOf(c.videoId);
+    this.selectedClips.set(new Set(pasted));
+    this.clipAnchor = pasted[0] ?? null;
+    this.selectedJoin.set(null);
+  }
+
+  /** Clips dragged from the timeline onto another project's row: copies at its end; the open project stays as it is. */
+  onCopyToProject(e: { projectId: string; clipIds: string[] }): void {
+    const target = projectById(this.state(), e.projectId);
+    if (!target) return;
+    const n = e.clipIds.length;
+    this.commit(copyToProject(this.state(), e.projectId, e.clipIds), `Copy ${n === 1 ? 'clip' : `${n} clips`} to ${target.name}`);
+  }
+
+  /** The project row under a pointer (for clips dragged off the timeline). */
+  readonly projectAt = (clientX: number, clientY: number): string | null => {
+    const el = document.elementFromPoint(clientX, clientY) as HTMLElement | null;
+    const row = el?.closest<HTMLElement>('[data-project-id]');
+    return row && (this.host.nativeElement as HTMLElement).contains(row) ? row.dataset['projectId'] ?? null : null;
+  };
+
+  // ── Dragging a transition onto a seam ─────────────────────────────────────
+  onTransitionPress(e: { kind: TransitionKind; event: PointerEvent }): void {
+    if (!this.ready()) return;
+    const ev = e.event;
+    this.transitionDrag.set({ kind: e.kind, x0: ev.clientX, y0: ev.clientY, x: ev.clientX, y: ev.clientY, moved: false, seam: null, problem: null });
+    this.zone.runOutsideAngular(() => {
+      window.addEventListener('pointermove', this.onTransitionMove);
+      window.addEventListener('pointerup', this.onTransitionUp);
+      window.addEventListener('pointercancel', this.onTransitionCancel);
+    });
+  }
+
+  private readonly onTransitionMove = (ev: PointerEvent) => {
+    const d = this.transitionDrag();
+    if (!d) return;
+    if (!d.moved && Math.hypot(ev.clientX - d.x0, ev.clientY - d.y0) < DRAG_THRESHOLD_PX) return;
+    ev.preventDefault();
+    const seam = this.timeline?.seamTargetAt(ev.clientX, ev.clientY) ?? null;
+    const p = this.project();
+    const problem = seam && p ? joinProblem(p, seam, d.kind) : null;
+    this.zone.run(() => this.transitionDrag.set({ ...d, moved: true, x: ev.clientX, y: ev.clientY, seam, problem }));
+  };
+
+  private readonly onTransitionUp = () => {
+    const d = this.transitionDrag();
+    this.zone.run(() => {
+      this.endTransitionDrag();
+      if (d?.moved && d.seam) this.setSeamJoin(d.seam, d.kind);
+    });
+  };
+
+  private readonly onTransitionCancel = () => this.zone.run(() => this.endTransitionDrag());
+
+  private endTransitionDrag(): void {
+    this.transitionDrag.set(null);
+    window.removeEventListener('pointermove', this.onTransitionMove);
+    window.removeEventListener('pointerup', this.onTransitionUp);
+    window.removeEventListener('pointercancel', this.onTransitionCancel);
+  }
+
+  /** The seam a dragged transition would land on, lit on the timeline (dim where it can't go). */
+  readonly dropSeam = computed(() => {
+    const d = this.transitionDrag();
+    return d?.moved && d.seam ? { clipId: d.seam, ok: !d.problem } : null;
+  });
+
+  readonly draggingTransition = computed(() => (this.transitionDrag()?.moved ? this.transitionDrag()!.kind : null));
+
   private selectAll(): void {
+    this.selectedJoin.set(null);
     this.selectedClips.set(new Set(this.project()?.clips.map(c => c.id) ?? []));
   }
 
@@ -759,7 +1004,9 @@ export class CutRoomComponent {
     this.jumpTo(next ? next.start : layout.duration);
   }
 
+  /** The playhead moved by a key or a button: the timeline follows it again. */
   private jumpTo(t: number): void {
+    this.timeline?.setFollow('seek');
     const wasPlaying = this.playing();
     if (wasPlaying) this.pause();
     this.seekTo(t);
@@ -848,6 +1095,8 @@ export class CutRoomComponent {
     this.ensureAudio();
     void this.audio?.ctx.resume().catch(error => console.warn('Cut Room preview: audio did not resume:', error));
     this.playing.set(true);
+    // Playing again: the timeline follows the playhead again, wherever the user scrolled it.
+    this.timeline?.setFollow('play');
     const p = layout.clips[this.piece];
     this.cue(p.clip.videoId, p.clip.in + (this.playheadTime() - p.start), true);
     this.applyLook();
@@ -940,6 +1189,18 @@ export class CutRoomComponent {
     if (this.menus.isOpen) return;
     const meta = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
+    // Cmd-C / X / V are the Cut Room's only for clips: with focus in a text field, text selected
+    // on the page, or nothing to copy or paste, they are left alone for the Edit menu to do.
+    if (meta && !event.altKey && !event.shiftKey && (key === 'c' || key === 'x' || key === 'v')) {
+      if (textHasKeys(event.target)) return;
+      const has = key === 'v' ? this.clipboard.clips().length > 0 && !!this.project() : this.selectedIds().size > 0;
+      if (!has) return;
+      event.preventDefault();
+      if (key === 'c') this.copySelected();
+      else if (key === 'x') this.cutSelected();
+      else this.paste();
+      return;
+    }
     if (meta && (key === '=' || key === '+')) {
       event.preventDefault();
       this.timeline?.zoomBy(1.25);
@@ -956,6 +1217,12 @@ export class CutRoomComponent {
       // Also the File menu's Export… accelerator: in Electron a key the page handles never reaches the menu.
       event.preventDefault();
       void this.export();
+    } else if (meta && key === 'n' && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      this.newProject();
+    } else if (meta && key === 'b' && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      this.bladeAtPlayhead();
     } else if (meta && key === 'd') {
       event.preventDefault();
       this.duplicate(this.projectsFor(this.pickedIds().size ? [...this.pickedIds()][0] : this.state().openProjectId));
@@ -970,6 +1237,12 @@ export class CutRoomComponent {
     } else if (key === 'e') {
       event.preventDefault();
       this.addRows(this.selectedRows());
+    } else if (key === 'b' && !event.altKey) {
+      event.preventDefault();
+      this.setTool('blade');
+    } else if (key === 'a' && !event.altKey) {
+      event.preventDefault();
+      this.setTool('select');
     } else if (key === 'p') {
       event.preventDefault();
       this.togglePlayThrough();
@@ -1007,6 +1280,7 @@ export class CutRoomComponent {
       event.preventDefault();
       this.removeSelected();
     } else if (event.key === 'Escape') {
+      this.endTransitionDrag();
       this.clearSelection();
       this.selectedKeys.set(new Set());
       this.pickedIds.set(new Set());

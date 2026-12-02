@@ -7,6 +7,7 @@
 // Angular, no DOM refs, no component methods.
 
 import { JoinKind } from '../cut-room-model';
+import { StorylineGeometry } from './timeline-metrics';
 
 /** One clip as drawn: where it sits on the timeline and what it shows. */
 export interface SceneClip {
@@ -24,9 +25,11 @@ export interface SceneClip {
   label: string;
   /** The category's colour (#rrggbb), tinting the clip. */
   color: string;
-  /** The join into this clip, drawn at its left seam; null for the first. */
+  /** The join into this clip, drawn at its left seam (a plain cut draws nothing); null for the first. */
   joinBefore: JoinKind | null;
   selected: boolean;
+  /** The transition into this clip is selected (drawn with the orange border). */
+  joinSelected: boolean;
   /** Being dragged along the timeline: drawn faint where it was. */
   lifted: boolean;
 }
@@ -36,13 +39,16 @@ export interface TimelineScene {
   scrollOffset: number;
   pxPerSec: number;
   playheadTime: number;
-  /** The clip lane's top and height (CSS px). */
-  laneTop: number;
-  laneHeight: number;
+  /** Where the clip row sits (CSS px): see storylineGeometry. */
+  lane: StorylineGeometry;
   /** What an empty lane says. */
   emptyText: string;
   /** Where a drag would drop (timeline seconds of the insertion seam), or null. */
   dropAt: number | null;
+  /** A transition dragged from the browser: the seam it would land on (timeline seconds), and whether it fits there. */
+  dropSeam: { time: number; ok: boolean } | null;
+  /** The Blade under the pointer: where it would cut (timeline seconds), dim where it can't. */
+  blade: { time: number; ok: boolean } | null;
   /** The clip side being trimmed or under the pointer, drawn lit. */
   activeEdge: { clipId: string; side: 'in' | 'out' } | null;
   /** Where a trimmed edge has snapped to a word (timeline seconds): the snap line. Null: none. */

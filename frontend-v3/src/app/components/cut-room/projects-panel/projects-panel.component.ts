@@ -47,6 +47,8 @@ export class ProjectsPanelComponent {
   /** The project whose name is being edited in place. */
   readonly renamingId = input<string | null>(null);
   readonly ready = input(false);
+  /** The row clips dragged from the timeline would be copied to (lit while they are over it). */
+  readonly dropTargetId = input<string | null>(null);
 
   readonly newProject = output<void>();
   readonly open = output<string>();

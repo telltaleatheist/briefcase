@@ -4,7 +4,8 @@ import {
   joinTargets, keptSectionIds, keptSpans, layoutProject, markExported, moveClip, nameFromText, openProject, parseCutRoomState,
   projectById, projectExportState, projectFromSelection, projectLength, projectsFromEach, projectsUsing, removeClips,
   removeHighlightEverywhere, removeSource, renameProject, replaceProject, setJoins, setOpenProject, toStored, trimClip,
-  usageLabel, videosUsed, withExportsOf,
+  usageLabel, videosUsed, withExportsOf, DEFAULT_JOIN, JOIN_SECONDS, copyClips, copyToProject, joinProblem, nearestSeam, pasteClips,
+  pasteGap, pasteIntoOpen, splitClip, splitProblem,
 } from './cut-room-model';
 
 /** Ids p1, p2, ... and c1, c2, ... in the order they are made (after `prefix`, for a second series). */
@@ -96,7 +97,7 @@ describe('Cut Room projects', () => {
       const p = openProject(s)!;
       expect(order(p)).toEqual(['a', 'b', 'c']);
       expect(p.clips[0]).toEqual({ id: 'c1', videoId: 'v1', sectionId: 'a', in: 100, out: 200, text: 'Text a', category: 'hate', boxStart: 100, boxEnd: 200, join: null });
-      expect(p.clips.slice(1).map(c => c.join)).toEqual(['fade', 'fade']);
+      expect(p.clips.slice(1).map(c => c.join)).toEqual(['cut', 'cut']);
     });
 
     it('the same highlight goes into as many projects as you like, and twice into one', () => {
@@ -168,10 +169,10 @@ describe('Cut Room projects', () => {
       expect(removeClips(p(), ['nope'])).toEqual(p());
     });
 
-    it('reorders: a clip moved first loses its join, one moved off the front gets the default', () => {
+    it('reorders: a clip moved first loses its join, one moved off the front gets a cut', () => {
       const moved = moveClip(p(), 'c3', 0);
       expect(order(moved)).toEqual(['c', 'a', 'b']);
-      expect(moved.clips.map(c => c.join)).toEqual([null, 'fade', 'fade']);
+      expect(moved.clips.map(c => c.join)).toEqual([null, 'cut', 'cut']);
       expect(order(moveClip(p(), 'c1', 2))).toEqual(['b', 'c', 'a']);
       const same = p();
       expect(moveClip(same, 'c2', 1)).toBe(same);
@@ -189,7 +190,7 @@ describe('Cut Room projects', () => {
     it('sets joins: never on the first clip; Between clips picks what it sets', () => {
       const project = p();
       const set = setJoins(project, ['c1', 'c2'], 'crossfade');
-      expect(set.clips.map(c => c.join)).toEqual([null, 'crossfade', 'fade']);
+      expect(set.clips.map(c => c.join)).toEqual([null, 'crossfade', 'cut']);
       expect(projectLength(set)).toBe(100 + 60 + 60 - 0.5);
       expect(joinTargets(project, new Set())).toEqual(['c2', 'c3']);
       expect(joinTargets(project, new Set(['c2']))).toEqual(['c2']);
@@ -202,7 +203,7 @@ describe('Cut Room projects', () => {
 
     it('lays the clips end to end, each its own piece', () => {
       const layout = layoutProject(p());
-      expect(layout.clips.map(c => [c.start, c.end, c.joinBefore])).toEqual([[0, 100, null], [100, 160, 'fade'], [160, 220, 'fade']]);
+      expect(layout.clips.map(c => [c.start, c.end, c.joinBefore])).toEqual([[0, 100, null], [100, 160, 'cut'], [160, 220, 'cut']]);
       expect(layout.duration).toBe(220);
       expect(layoutProject(null).clips).toEqual([]);
     });
@@ -210,7 +211,7 @@ describe('Cut Room projects', () => {
     it('inserts at a gap', () => {
       const out = insertClips(p(), [clipFromHighlight(X, DUR, 'k')], 0);
       expect(order(out)).toEqual(['x', 'a', 'b', 'c']);
-      expect(out.clips[1].join).toBe('fade');
+      expect(out.clips[1].join).toBe('cut');
     });
   });
 
@@ -303,6 +304,126 @@ describe('Cut Room projects', () => {
       expect(parseCutRoomState({ version: 2, clips: {}, items: [], files: [] })).toBe(EMPTY_CUT_ROOM);
       expect(parseCutRoomState(null)).toBe(EMPTY_CUT_ROOM);
       expect(parseCutRoomState('x')).toBe(EMPTY_CUT_ROOM);
+    });
+  });
+
+  describe('joins: cuts unless the user puts a transition there', () => {
+    const p = () => openProject(coldOpen())!;
+
+    it('every new seam is a plain cut', () => {
+      expect(DEFAULT_JOIN).toBe('cut');
+      expect(p().clips.map(c => c.join)).toEqual([null, 'cut', 'cut']);
+    });
+
+    it('a stored fade stays a fade; a stored seam with no join reads as a cut, not a fade', () => {
+      const raw = toStored(coldOpen());
+      raw.projects[0].clips[1].join = 'fade';
+      raw.projects[0].clips[2].join = null;
+      const s = parseCutRoomState(JSON.parse(JSON.stringify(raw)));
+      expect(s.projects[0].clips.map(c => c.join)).toEqual([null, 'fade', 'cut']);
+    });
+
+    it('says why a join can\'t be: the first clip, a gone clip, a crossfade with no room', () => {
+      const project = p();
+      expect(joinProblem(project, 'c2', 'fade')).toBeNull();
+      expect(joinProblem(project, 'c2', 'crossfade')).toBeNull();
+      expect(joinProblem(project, 'c1', 'fade')).toContain('first clip');
+      expect(joinProblem(project, 'nope', 'fade')).toContain('no longer');
+      // A clip shorter than its crossfades (a video under a second long).
+      const tiny: CutProject = { ...project, clips: project.clips.map((c, i) => (i === 1 ? { ...c, in: 0, out: JOIN_SECONDS / 2 } : c)) };
+      expect(joinProblem(tiny, 'c2', 'crossfade')).toContain('too short');
+      expect(joinProblem(tiny, 'c3', 'crossfade')).toContain('too short');
+      expect(joinProblem(tiny, 'c2', 'fade')).toBeNull();
+    });
+
+    it('finds the seam nearest the pointer, within reach', () => {
+      const layout = layoutProject(p());
+      expect(nearestSeam(layout, 103, 5)?.clip.id).toBe('c2');
+      expect(nearestSeam(layout, 150, 5)).toBeNull();
+      expect(nearestSeam(layout, 158, 5)?.clip.id).toBe('c3');
+      // Never before the first clip.
+      expect(nearestSeam(layout, 0, 5)).toBeNull();
+    });
+  });
+
+  describe('the Blade', () => {
+    const p = () => setJoins(setJoins(openProject(coldOpen())!, ['c2'], 'fade'), ['c3'], 'crossfade');
+
+    it('cuts a clip in two: the first keeps its id and the join in, the second a new id, a cut, and the join out', () => {
+      const project = p();
+      const out = splitClip(project, 'c2', 520, 'k');
+      expect(out.clips.map(c => [c.id, c.in, c.out, c.join])).toEqual([
+        ['c1', 100, 200, null], ['c2', 500, 520, 'fade'], ['k', 520, 560, 'cut'], ['c3', 900, 960, 'crossfade'],
+      ]);
+      const [first, second] = [out.clips[1], out.clips[2]];
+      for (const half of [first, second]) {
+        expect([half.videoId, half.sectionId, half.text, half.category, half.boxStart, half.boxEnd])
+          .toEqual(['v1', 'b', 'Globalists poison the water', 'conspiracy', 500, 560]);
+      }
+      expect(projectLength(out)).toBe(projectLength(project));
+      expect(splitProblem(project, 'c2', 520)).toBeNull();
+    });
+
+    it('refuses a half under the minimum, a cut outside the clip, a gone clip', () => {
+      const project = p();
+      expect(splitProblem(project, 'c2', 500.5)).toContain('at least');
+      expect(splitProblem(project, 'c2', 559.5)).toContain('at least');
+      expect(splitProblem(project, 'c2', 600)).toContain('inside');
+      expect(splitProblem(project, 'nope', 520)).toContain('no longer');
+      expect(splitClip(project, 'c2', 500.5, 'k')).toBe(project);
+      expect(splitClip(project, 'nope', 520, 'k')).toBe(project);
+    });
+  });
+
+  describe('copy, cut, paste, copy to another project', () => {
+    const p = () => setJoins(openProject(coldOpen())!, ['c2', 'c3'], 'crossfade');
+
+    it('copies in play order: joins between neighbours kept, the first none, a gap a cut', () => {
+      const project = p();
+      expect(copyClips(project, ['c3', 'c2']).map(c => [c.id, c.join])).toEqual([['c2', null], ['c3', 'crossfade']]);
+      expect(copyClips(project, ['c1', 'c3']).map(c => [c.id, c.join])).toEqual([['c1', null], ['c3', 'cut']]);
+      expect(copyClips(project, [])).toEqual([]);
+    });
+
+    it('pastes with new ids, a cut into the first, the joins between kept, the next clip\'s join kept', () => {
+      const project = p();
+      const copied = copyClips(project, ['c2', 'c3']);
+      const out = pasteClips(project, copied, 1, ids('n'));
+      expect(out.clips.map(c => [c.id, c.join])).toEqual([
+        ['c1', null], ['nc1', 'cut'], ['nc2', 'crossfade'], ['c2', 'crossfade'], ['c3', 'crossfade'],
+      ]);
+      expect(pasteClips(project, copied, 0, ids('n')).clips.map(c => c.join)).toEqual([null, 'crossfade', 'cut', 'crossfade', 'crossfade']);
+      expect(pasteClips(project, [], 0)).toBe(project);
+    });
+
+    it('pastes after the clip the playhead is in, else at the nearest seam', () => {
+      const layout = layoutProject(p());
+      expect(pasteGap(layout, 50)).toBe(1);
+      expect(pasteGap(layout, 100)).toBe(1);
+      expect(pasteGap(layout, 0)).toBe(0);
+      expect(pasteGap(layout, 219.9)).toBe(3);
+      expect(pasteGap(layout, 220)).toBe(3);
+      expect(pasteGap(layoutProject(null), 5)).toBe(0);
+    });
+
+    it('a paste from another video\'s Cut Room lists that video as a source', () => {
+      const s = coldOpen();
+      const other = clipFromHighlight(X, DUR, 'x1');
+      const next = pasteIntoOpen(s, [other], null, 'v1', ids('n'));
+      expect(order(openProject(next))).toEqual(['a', 'b', 'c', 'x']);
+      expect(next.sources).toEqual(['v2']);
+      expect(pasteIntoOpen(s, [], null, 'v1')).toBe(s);
+    });
+
+    it('copies to the end of another project, leaving the open one as it is', () => {
+      let s = createProject(coldOpen(), 'p2', 'Short');
+      s = setOpenProject(s, 'p1');
+      const before = openProject(s)!;
+      const next = copyToProject(s, 'p2', ['c3', 'c2'], ids('n'));
+      expect(openProject(next)).toBe(before);
+      expect(projectById(next, 'p2')!.clips.map(c => [c.id, c.sectionId, c.join])).toEqual([['nc1', 'b', null], ['nc2', 'c', 'cut']]);
+      expect(copyToProject(s, 'p1', ['c1'])).toBe(s);
+      expect(copyToProject(s, 'gone', ['c1'])).toBe(s);
     });
   });
 });

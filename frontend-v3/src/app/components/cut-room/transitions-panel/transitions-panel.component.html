@@ -1,0 +1,15 @@
+<p class="note">Drag a transition onto the seam between two clips. Clips meet with a plain cut until you do.</p>
+<div class="tiles" role="list" aria-label="Transitions">
+  @for (kind of kinds; track kind) {
+    <div class="tile" role="listitem"
+         [class.lifted]="dragging() === kind"
+         [class.off]="!ready()"
+         [title]="hint[kind] + '. Drag it onto a seam on the timeline.'"
+         (pointerdown)="onPointerDown(kind, $event)">
+      <span [class]="'preview ' + kind" aria-hidden="true">
+        <i class="a"></i><i class="b"></i>
+      </span>
+      <span class="name">{{ label[kind] }}</span>
+    </div>
+  }
+</div>

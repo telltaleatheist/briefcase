@@ -22,6 +22,7 @@
       [rows]="projectRows()"
       [renamingId]="renamingId()"
       [ready]="ready()"
+      [dropTargetId]="dropProjectId()"
       (newProject)="newProject()"
       (open)="openProjectById($event)"
       (pick)="onProjectPick($event)"
@@ -73,8 +74,19 @@
       </div>
     </section>
 
+    <!-- The right side, as in Final Cut's browsers: the Highlights, or the Transitions to drag onto seams -->
+    <div class="side">
+    <div class="side-switch">
+      <span class="seg" role="tablist" aria-label="Right side">
+        <button type="button" role="tab" [class.on]="sidePane() === 'highlights'" [attr.aria-selected]="sidePane() === 'highlights'"
+                (click)="sidePane.set('highlights')">Highlights</button>
+        <button type="button" role="tab" [class.on]="sidePane() === 'transitions'" [attr.aria-selected]="sidePane() === 'transitions'"
+                (click)="sidePane.set('transitions')">Transitions</button>
+      </span>
+    </div>
     <app-highlights-panel
       class="highlights"
+      [hidden]="sidePane() !== 'highlights'"
       [groups]="highlightGroups()"
       [selectedKeys]="selectedKeys()"
       [projectName]="project()?.name ?? null"
@@ -87,13 +99,26 @@
       (rowMenu)="onHighlightMenu($event)"
       (importClick)="openImportPicker($event)"
       (removeSource)="removeSourceVideo($event)" />
+    <app-transitions-panel
+      class="transitions"
+      [hidden]="sidePane() !== 'transitions'"
+      [ready]="ready() && !!project()"
+      [dragging]="draggingTransition()"
+      (tilePress)="onTransitionPress($event)" />
+    </div>
   </div>
 
   <!-- The open project's timeline -->
   <div class="tl-tools">
-    <button type="button" class="tb icon on" aria-pressed="true" aria-label="Select tool"
-            title="Select: click a clip, ⌘-click for more, drag across empty space for several. Drag a side to trim, a clip to move it, off the timeline to remove it.">
+    <button type="button" class="tb icon" [class.on]="tool() === 'select'" [attr.aria-pressed]="tool() === 'select'" aria-label="Select tool"
+            (click)="setTool('select')"
+            title="Select (A): click a clip, ⌘-click for more, drag across empty space for several. Drag a side to trim, a clip to move it, off the timeline to remove it, onto a project to copy it there.">
       <ui-icon name="arrow" [size]="16" />
+    </button>
+    <button type="button" class="tb icon" [class.on]="tool() === 'blade'" [attr.aria-pressed]="tool() === 'blade'" aria-label="Blade tool"
+            (click)="setTool('blade')"
+            title="Blade (B): click a clip to cut it in two there. ⌘B cuts the clip under the playhead with any tool.">
+      <ui-icon name="blade" [size]="16" />
     </button>
     <span class="sep"></span>
     <!-- Snap to words: trimmed edges land on the transcript's words (N; hold ⌥ to invert while trimming) -->
@@ -154,6 +179,10 @@
     [snapToWords]="snapToWords()"
     [colorOf]="clipColor()"
     [selectedIds]="selectedIds()"
+    [selectedJoinId]="selectedJoinId()"
+    [tool]="tool()"
+    [dropSeam]="dropSeam()"
+    [projectAt]="projectAt"
     [playheadTime]="playheadTime()"
     [playing]="playing()"
     [externalDropAt]="externalDropAt()"
@@ -161,10 +190,27 @@
     (edit)="onProjectEdit($event)"
     (seek)="seekTo($event)"
     (clipClick)="onClipClick($event)"
+    (joinClick)="onJoinClick($event)"
+    (blade)="splitAt($event.clipId, $event.time)"
+    (projectDragOver)="dropProjectId.set($event)"
+    (copyToProject)="onCopyToProject($event)"
     (contextMenu)="onTimelineMenu($event)"
     (emptyClick)="clearSelection()"
     (marqueeSelect)="onMarqueeSelect($event)" />
 
+  @if (transitionDrag(); as t) {
+    @if (t.moved) {
+      <div class="drag-ghost" [class.out]="!t.seam || t.problem" [style.left.px]="t.x + 12" [style.top.px]="t.y + 12">
+        @if (!t.seam) {
+          Drop it on a seam between two clips
+        } @else if (t.problem) {
+          {{ t.problem }}
+        } @else {
+          {{ joinLabel[t.kind] }}
+        }
+      </div>
+    }
+  }
   @if (drag(); as d) {
     @if (d.moved) {
       <div class="drag-ghost" [class.out]="d.gap === null" [style.left.px]="d.x + 12" [style.top.px]="d.y + 12">

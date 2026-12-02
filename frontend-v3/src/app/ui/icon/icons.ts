@@ -78,6 +78,8 @@ export const ICONS = {
   prev: p('M4 3.5v9M12 3.5 6 8l6 4.5z'),
   next: p('M12 3.5v9M4 3.5 10 8l-6 4.5z'),
   arrow: p('M4 2.5v10l3-2.6 1.8 3.8 1.8-.8-1.8-3.8H13z'),
+  /** The timeline's Blade tool: a razor blade on the line it cuts. */
+  blade: p(rect(3, 5, 10, 6, 1), 'M6.5 8h3', 'M8 1.5v3.5M8 11v3.5'),
   range: p('M2.5 4v8M13.5 4v8M5 8h6M5 8l2-2M5 8l2 2M11 8 9 6M11 8l-2 2'),
 
   // ── Controls & chrome ────────────────────────────────────────────────────

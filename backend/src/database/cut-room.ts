@@ -275,7 +275,7 @@ export function writeCutRoom(db: Database, videoId: string, state: unknown, now:
       upsertProject.run(p.id, videoId, position, p.name.trim(), p.id === s.openProjectId ? 1 : 0, p.exported ?? null, updatedAt);
       clearClips.run(p.id);
       p.clips.forEach((c, k) => {
-        insertClip.run(p.id, c.id, k, c.videoId, c.sectionId, c.in, c.out, c.text, c.category, c.boxStart, c.boxEnd, k === 0 ? null : (c.join ?? 'fade'));
+        insertClip.run(p.id, c.id, k, c.videoId, c.sectionId, c.in, c.out, c.text, c.category, c.boxStart, c.boxEnd, k === 0 ? null : (c.join ?? 'cut'));
       });
     });
     db.prepare('DELETE FROM cut_room_sources WHERE video_id = ?').run(videoId);

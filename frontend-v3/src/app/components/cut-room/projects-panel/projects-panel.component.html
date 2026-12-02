@@ -9,6 +9,8 @@
 <div class="list" role="listbox" aria-label="Projects" aria-multiselectable="true">
   @for (row of rows(); track row.id) {
     <div class="row" role="option"
+         [attr.data-project-id]="row.id"
+         [class.drop-target]="dropTargetId() === row.id && !row.open"
          [class.open]="row.open"
          [class.picked]="row.picked"
          [attr.aria-selected]="row.open || row.picked"

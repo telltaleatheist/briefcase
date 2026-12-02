@@ -5,8 +5,9 @@
 //
 // Adapted to the Cut Room: one clip lane holding the open project (each clip is a piece of its
 // video with its audio, tinted by its category instead of FCP's fixed video violet / audio
-// green), clips laid end to end in play order, footage trimmed in past the highlight's range
-// hatched, and the join control drawn at each seam.
+// green), clips laid end to end in play order mid-height (Final Cut's primary storyline),
+// footage trimmed in past the highlight's range hatched, a transition's chip over the seams that
+// have one (a plain cut shows nothing), and the Blade's line.
 //
 // The look itself (palette, clip body, waveform envelope, ellipsis) is shared with Scout's main
 // timeline: components/fcp-look.
@@ -18,9 +19,9 @@
 import { JoinKind } from '../cut-room-model';
 import { rulerTicks } from '../../../core/ruler-ticks';
 import { TimelineScene, SceneClip } from './timeline-scene';
-import { RULER_H, JOIN_W, JOIN_H } from './timeline-metrics';
+import { RULER_H, JOIN_W, CUT_CLIP_LABEL_BASELINE, Rect, joinChipRect } from './timeline-metrics';
 import {
-  CLIP_INSET_Y, CLIP_RADIUS, CLIP_LABEL_H, MIN_WAVEFORM_PX, FCP_BG, FCP_LANE_BG, FCP_LABEL, FCP_LABEL_FONT, FCP_ORANGE as ORANGE,
+  CLIP_RADIUS, MIN_WAVEFORM_PX, FCP_BG, FCP_LANE_BG, FCP_LABEL, FCP_LABEL_FONT, FCP_ORANGE as ORANGE,
   clipWave,
 } from '../../fcp-look/fcp-look';
 import { drawWaveEnvelope, drawWaveMessage, ellipsize, fillClipBody, roundRectPath, strokeClipBorder } from '../../fcp-look/fcp-canvas';
@@ -56,14 +57,17 @@ export class TimelineRenderer {
     ctx.fillStyle = FCP_BG;
     ctx.fillRect(0, 0, W, H);
 
-    // The clip lane's background (gaps read as dark track), with a faint separator.
+    // The clip row's lane (gaps read as dark track), with a faint line along each side.
+    const lane = scene.lane;
     ctx.fillStyle = FCP_LANE_BG;
-    ctx.fillRect(0, scene.laneTop, W, scene.laneHeight);
+    ctx.fillRect(0, lane.laneTop, W, lane.laneHeight);
     ctx.strokeStyle = '#000';
     ctx.globalAlpha = 0.35;
     ctx.beginPath();
-    ctx.moveTo(0, scene.laneTop + 0.5);
-    ctx.lineTo(W, scene.laneTop + 0.5);
+    ctx.moveTo(0, lane.laneTop + 0.5);
+    ctx.lineTo(W, lane.laneTop + 0.5);
+    ctx.moveTo(0, lane.laneTop + lane.laneHeight - 0.5);
+    ctx.lineTo(W, lane.laneTop + lane.laneHeight - 0.5);
     ctx.stroke();
     ctx.globalAlpha = 1;
 
@@ -72,7 +76,7 @@ export class TimelineRenderer {
       ctx.font = '12px -apple-system, "Segoe UI", sans-serif';
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'center';
-      ctx.fillText(scene.emptyText, W / 2, scene.laneTop + scene.laneHeight / 2);
+      ctx.fillText(scene.emptyText, W / 2, lane.laneTop + lane.laneHeight / 2);
       ctx.textAlign = 'start';
     }
 
@@ -86,8 +90,16 @@ export class TimelineRenderer {
       this.drawClip(ctx, scene, clip, x0, x1, x0, x1, W);
     });
     scene.clips.forEach((clip, i) => {
-      if (clip.joinBefore && i > 0) this.drawJoin(ctx, scene, clip.joinBefore, scene.clips[i - 1].color, clip.color, this.timeToX(scene, clip.start), W);
+      if (!clip.joinBefore || i === 0) return;
+      const before = scene.clips[i - 1];
+      const x = this.timeToX(scene, clip.start);
+      const rect = joinChipRect(lane, clip.joinBefore, x, scene.pxPerSec,
+        (before.end - before.start) * scene.pxPerSec, (clip.end - clip.start) * scene.pxPerSec);
+      if (rect) this.drawJoin(ctx, rect, clip.joinBefore, before.color, clip.color, clip.joinSelected, W);
     });
+
+    // A transition dragged from the browser: the seam it would land on.
+    this.drawDropSeam(ctx, scene, W);
 
     // Ruler last-but-one so clips never bleed over it.
     this.drawRuler(ctx, scene, W);
@@ -103,6 +115,9 @@ export class TimelineRenderer {
 
     // ...but a trimmed edge snapped to a word, only while it is trimmed: the snap line.
     this.drawSnapLine(ctx, scene, W, H);
+
+    // The Blade: where a click would cut.
+    this.drawBlade(ctx, scene, W);
   }
 
   /**
@@ -112,8 +127,9 @@ export class TimelineRenderer {
    */
   private drawClip(ctx: CanvasRenderingContext2D, scene: TimelineScene, clip: SceneClip,
                    x0: number, x1: number, wx0: number, wx1: number, W: number): void {
-    const top = scene.laneTop + CLIP_INSET_Y;
-    const h = scene.laneHeight - 2 * CLIP_INSET_Y;
+    const lane = scene.lane;
+    const top = lane.clipTop;
+    const h = lane.clipHeight;
     const w = x1 - x0;
 
     ctx.save();
@@ -121,7 +137,7 @@ export class TimelineRenderer {
     fillClipBody(ctx, x0, top, w, h, clip.color);
     // The label band.
     ctx.fillStyle = 'rgba(0,0,0,0.22)';
-    ctx.fillRect(x0, top, w, CLIP_LABEL_H);
+    ctx.fillRect(x0, top, w, lane.labelH);
 
     // Footage trimmed in past the analysis box: hatched, at its place in the clip.
     const pps = scene.pxPerSec;
@@ -131,7 +147,7 @@ export class TimelineRenderer {
     if (addedOut > 0) this.drawHatch(ctx, Math.max(x0, x1 - addedOut * pps), top, Math.min(w, addedOut * pps), h);
 
     // Waveform inside the clip, under the label band, clipped to its rounded rect.
-    this.drawWaveInside(ctx, clip, x0, x1, wx0, wx1, top + CLIP_LABEL_H, h - CLIP_LABEL_H, W, clipWave(clip.color));
+    this.drawWaveInside(ctx, clip, x0, x1, wx0, wx1, lane.waveTop, lane.waveHeight, W, clipWave(clip.color));
     ctx.restore();
 
     ctx.save();
@@ -184,7 +200,7 @@ export class TimelineRenderer {
     ctx.textBaseline = 'alphabetic';
     ctx.globalAlpha = faint ? 0.4 : 0.95;
     const lx = Math.max(x0, 0) + 6;
-    ctx.fillText(ellipsize(ctx, label, x0 + w - lx - 6), lx, top + 13);
+    ctx.fillText(ellipsize(ctx, label, x0 + w - lx - 6), lx, top + CUT_CLIP_LABEL_BASELINE);
     ctx.restore();
   }
 
@@ -208,48 +224,79 @@ export class TimelineRenderer {
   }
 
   /**
-   * The join control on a seam between two clips: a small pill showing how they meet.
-   * Fade to black dips through black, a cut is a hard line, a crossfade blends the two colours.
+   * A transition's chip over its seam (`rect`, from joinChipRect): Final Cut's dark box with a
+   * bow tie. A fade to black dips through black between the two clips' colours; a crossfade
+   * blends them. Selected: the orange border.
    */
-  private drawJoin(ctx: CanvasRenderingContext2D, scene: TimelineScene, kind: JoinKind,
-                   fromColor: string, toColor: string, x: number, W: number): void {
-    if (x < -JOIN_W || x > W + JOIN_W) return;
-    const y = scene.laneTop + scene.laneHeight / 2 - JOIN_H / 2 + CLIP_LABEL_H / 2;
-    const x0 = x - JOIN_W / 2;
+  private drawJoin(ctx: CanvasRenderingContext2D, rect: Rect, kind: JoinKind,
+                   fromColor: string, toColor: string, selected: boolean, W: number): void {
+    const { x: x0, y, w, h } = rect;
+    if (x0 + w < 0 || x0 > W) return;
     ctx.save();
-    roundRectPath(ctx, x0, y, JOIN_W, JOIN_H, 4);
+    roundRectPath(ctx, x0, y, w, h, 3);
+    const g = ctx.createLinearGradient(x0, 0, x0 + w, 0);
     if (kind === 'fade') {
-      const g = ctx.createLinearGradient(0, y, 0, y + JOIN_H);
       g.addColorStop(0, fromColor);
-      g.addColorStop(0.35, '#000000');
-      g.addColorStop(0.65, '#000000');
+      g.addColorStop(0.4, '#000000');
+      g.addColorStop(0.6, '#000000');
       g.addColorStop(1, toColor);
-      ctx.fillStyle = g;
-    } else if (kind === 'crossfade') {
-      const g = ctx.createLinearGradient(x0, 0, x0 + JOIN_W, 0);
-      g.addColorStop(0, fromColor);
-      g.addColorStop(1, toColor);
-      ctx.fillStyle = g;
     } else {
-      ctx.fillStyle = '#141416';
+      g.addColorStop(0, fromColor);
+      g.addColorStop(1, toColor);
     }
+    ctx.fillStyle = g;
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.7)';
-    ctx.lineWidth = 1;
+    // Darken it toward Final Cut's transition grey, so it reads over the clips.
+    ctx.fillStyle = 'rgba(20,20,22,0.45)';
+    ctx.fill();
+    ctx.strokeStyle = selected ? ORANGE : 'rgba(255,255,255,0.7)';
+    ctx.lineWidth = selected ? 2 : 1;
     ctx.stroke();
     ctx.clip();
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    if (kind === 'cut') {
-      ctx.moveTo(x, y + 5);
-      ctx.lineTo(x, y + JOIN_H - 5);
-    } else if (kind === 'crossfade') {
-      ctx.moveTo(x0 + 3, y + 8);
-      ctx.lineTo(x0 + JOIN_W - 3, y + JOIN_H - 8);
-      ctx.moveTo(x0 + JOIN_W - 3, y + 8);
-      ctx.lineTo(x0 + 3, y + JOIN_H - 8);
+    // The bow tie: two triangles meeting at the seam.
+    const cx = x0 + w / 2, cy = y + h / 2;
+    const bw = Math.min(w / 2 - 2, 6), bh = Math.min(h / 2 - 2, 5);
+    if (bw > 1 && bh > 1) {
+      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      ctx.beginPath();
+      ctx.moveTo(cx - bw, cy - bh); ctx.lineTo(cx, cy); ctx.lineTo(cx - bw, cy + bh); ctx.closePath();
+      ctx.moveTo(cx + bw, cy - bh); ctx.lineTo(cx, cy); ctx.lineTo(cx + bw, cy + bh); ctx.closePath();
+      ctx.fill();
     }
+    ctx.restore();
+  }
+
+  /** The seam a dragged transition would land on: a lit bar over both clips' edges (dim where it can't go). */
+  private drawDropSeam(ctx: CanvasRenderingContext2D, scene: TimelineScene, W: number): void {
+    const seam = scene.dropSeam;
+    if (!seam) return;
+    const x = this.timeToX(scene, seam.time);
+    if (x < -JOIN_W || x > W + JOIN_W) return;
+    const lane = scene.lane;
+    ctx.save();
+    ctx.globalAlpha = seam.ok ? 1 : 0.45;
+    ctx.fillStyle = seam.ok ? 'rgba(255,107,53,0.28)' : 'rgba(255,255,255,0.12)';
+    ctx.fillRect(x - JOIN_W, lane.clipTop, 2 * JOIN_W, lane.clipHeight);
+    ctx.strokeStyle = seam.ok ? ORANGE : '#8a8a90';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x - JOIN_W + 1, lane.clipTop + 1, 2 * JOIN_W - 2, lane.clipHeight - 2);
+    ctx.restore();
+  }
+
+  /** The Blade's line through the clip row where a click would cut (dim where it can't). */
+  private drawBlade(ctx: CanvasRenderingContext2D, scene: TimelineScene, W: number): void {
+    const b = scene.blade;
+    if (!b) return;
+    const x = Math.round(this.timeToX(scene, b.time)) + 0.5;
+    if (x < -1 || x > W + 1) return;
+    const lane = scene.lane;
+    ctx.save();
+    ctx.strokeStyle = b.ok ? '#ffffff' : 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = 1;
+    if (!b.ok) ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(x, lane.clipTop - 3);
+    ctx.lineTo(x, lane.clipBottom + 3);
     ctx.stroke();
     ctx.restore();
   }
@@ -302,8 +349,8 @@ export class TimelineRenderer {
   private drawWordMarks(ctx: CanvasRenderingContext2D, scene: TimelineScene, W: number): void {
     const marks = scene.wordMarks;
     if (!marks.length) return;
-    const top = scene.laneTop + CLIP_INSET_Y + CLIP_LABEL_H;
-    const bottom = scene.laneTop + scene.laneHeight - CLIP_INSET_Y;
+    const top = scene.lane.waveTop;
+    const bottom = scene.lane.clipBottom;
     ctx.save();
     ctx.font = '10px -apple-system, "Segoe UI", sans-serif';
     ctx.textBaseline = 'alphabetic';
@@ -337,7 +384,7 @@ export class TimelineRenderer {
     // Caps at the clip lane's top and bottom, so it reads beside the playhead too.
     ctx.shadowBlur = 0;
     ctx.fillStyle = '#ffd60a';
-    const top = scene.laneTop, bottom = scene.laneTop + scene.laneHeight;
+    const top = scene.lane.laneTop, bottom = scene.lane.laneTop + scene.lane.laneHeight;
     ctx.beginPath(); ctx.moveTo(x - 5, top); ctx.lineTo(x + 5, top); ctx.lineTo(x, top + 7); ctx.closePath(); ctx.fill();
     ctx.beginPath(); ctx.moveTo(x - 5, bottom); ctx.lineTo(x + 5, bottom); ctx.lineTo(x, bottom - 7); ctx.closePath(); ctx.fill();
     ctx.restore();
