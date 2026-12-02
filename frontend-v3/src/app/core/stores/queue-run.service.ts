@@ -37,9 +37,12 @@ export class QueueRunService {
       const n = unresolved().length;
       this.notifications.info('Building titles', `Waiting for ${n} ${n === 1 ? 'title' : 'titles'} before starting…`);
       try {
+        // pending$ replays its last value, which can predate the jobs just
+        // staged (the Add sheet stages and starts in one go), so each emission
+        // is only a cue: the queue as it is now decides.
         await firstValueFrom(
           this.pending$.pipe(
-            filter(jobs => !jobs.some(j => ids.includes(j.id) && j.titleResolved === false)),
+            filter(() => unresolved().length === 0),
             take(1),
             timeout(TITLE_WAIT_MS),
           ),
