@@ -104,15 +104,42 @@
 @keyframes spin { to { transform: rotate(360deg); } }
 
 .sub {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
   margin-top: 2px;
   font-size: var(--text-sm);
   color: var(--ink-faint);
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 
   &.error { color: var(--status-bad); }
   &.warn { color: var(--status-warn); }
+}
+
+.sub-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+// Edit beside a suggested title: always there, quiet until hovered.
+.sub-edit {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-faint);
+  font: inherit;
+  font-size: var(--text-xs);
+  line-height: 16px;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--ink);
+    border-color: var(--accent);
+  }
 }
 
 .tags {

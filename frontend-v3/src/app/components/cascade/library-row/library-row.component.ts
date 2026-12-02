@@ -1,12 +1,16 @@
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { VideoItem } from '../../../models/video.model';
 import { rowStage, StatusTag } from '../../../core/library-status';
 import { classifyItemKind } from '../../../core/item-kind';
 import { formatBytes, formatHms } from '../../../core/format';
 import { UiIconComponent } from '../../../ui';
 
-/** What a library row says under its title: a problem first, else the suggestion, else where it came from. */
-export function rowSubline(video: VideoItem): { text: string; tone: 'error' | 'warn' | 'plain' } {
+/**
+ * What a library row says under its title: a problem first, else the
+ * suggestion, else where it came from. `editable` when it is the AI's
+ * suggested title, which the row offers to edit (the rename box).
+ */
+export function rowSubline(video: VideoItem): { text: string; tone: 'error' | 'warn' | 'plain'; editable?: true } {
   const failed = video.tags?.includes('download-failed') || video.tags?.includes('status:failed');
   if (video.errorMessage && failed) return { text: video.errorMessage, tone: 'error' };
   if (video.warnings?.length) {
@@ -14,7 +18,11 @@ export function rowSubline(video: VideoItem): { text: string; tone: 'error' | 'w
     return { text: video.warnings[0] + more, tone: 'warn' };
   }
   if (video.statusNote) return { text: video.statusNote, tone: 'plain' };
-  if (video.suggestedTitle) return { text: `Suggested title: ${video.suggestedTitle}`, tone: 'plain' };
+  if (video.suggestedTitle) {
+    // A duplicate warning rides in the same field; it is said, not offered as a title.
+    if (video.suggestedTitle.startsWith('⚠️')) return { text: video.suggestedTitle.substring(2).trim(), tone: 'warn' };
+    return { text: `Suggested title: ${video.suggestedTitle}`, tone: 'plain', editable: true };
+  }
   if (video.webPageTitle) return { text: video.webPageTitle, tone: 'plain' };
   const site = siteOf(video.sourceUrl);
   if (site) return { text: site, tone: 'plain' };
@@ -53,6 +61,8 @@ export class LibraryRowComponent {
   readonly tags = input<StatusTag[]>([]);
   /** The last column: the size (library), or the download date (search results). */
   readonly lastCell = input<'size' | 'downloaded'>('size');
+  /** Edit beside a suggested title: open the rename box with it. */
+  readonly editTitle = output<void>();
 
   protected readonly kind = computed(() => classifyItemKind(this.video()));
   protected readonly length = computed(() => {
@@ -74,6 +84,11 @@ export class LibraryRowComponent {
   protected readonly stage = computed(() => rowStage(this.video()));
 
   protected thumbFailed = false;
+
+  protected onEditTitle(event: MouseEvent): void {
+    event.stopPropagation(); // the row's click would select it instead
+    this.editTitle.emit();
+  }
 
   protected onThumbError(): void {
     this.thumbFailed = true;

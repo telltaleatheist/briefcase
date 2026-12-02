@@ -168,7 +168,8 @@
                   [title]="getDisplayTitle(item.video.name) || item.video.name"
                   [uploaded]="getDateBadge(item.video.name) || ''"
                   [tags]="statusTags(item.video)"
-                  [lastCell]="columnSort() ? 'downloaded' : 'size'" />
+                  [lastCell]="columnSort() ? 'downloaded' : 'size'"
+                  (editTitle)="openSuggestedTitleModal(item.video)" />
               } @else {
               <!-- Processing Status Indicator -->
               @if (showStatusIndicator) {

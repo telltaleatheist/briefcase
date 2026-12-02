@@ -23,8 +23,11 @@
       <ui-icon class="linked" name="link" [size]="12" title="Has connections" />
     }
   </div>
-  <div class="sub" [class.error]="subline().tone === 'error'" [class.warn]="subline().tone === 'warn'" [title]="subline().text">
-    {{ subline().text }}
+  <div class="sub" [class.error]="subline().tone === 'error'" [class.warn]="subline().tone === 'warn'">
+    <span class="sub-text" [title]="subline().text">{{ subline().text }}</span>
+    @if (subline().editable) {
+      <button type="button" class="sub-edit" (click)="onEditTitle($event)" (dblclick)="$event.stopPropagation()">Edit</button>
+    }
   </div>
 </div>
 
