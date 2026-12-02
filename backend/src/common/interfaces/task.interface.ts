@@ -170,6 +170,22 @@ export interface ExportStoryTask extends BaseTask {
     }>;
     /** joins[i] is between pieces[i] and pieces[i + 1]. */
     joins: Array<'fade' | 'cut' | 'crossfade'>;
+    /**
+     * Connected clips (Final Cut's lanes): each from `videoId` (default the
+     * project's video), starting `at` seconds into the file; lane > 0 lays its
+     * picture over the storyline's and mixes its sound in, lane < 0 mixes in
+     * its sound only. Cut off at the storyline's end.
+     */
+    overlays?: Array<{
+      videoId?: string;
+      /** Source seconds. */
+      startTime: number;
+      endTime: number;
+      /** File seconds. */
+      at: number;
+      lane: number;
+      muteSections?: Array<{ startSeconds: number; endSeconds: number }>;
+    }>;
     quality?: 'high' | 'medium' | 'low';
     /** Default: this week's folder in the library's clips folder, as export-clip. */
     customDirectory?: string;

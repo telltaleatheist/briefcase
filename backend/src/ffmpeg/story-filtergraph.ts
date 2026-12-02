@@ -25,6 +25,23 @@
  * its frame rate) and to sound alike (48 kHz stereo), since the joins need
  * both sides the same. A piece from a video with no sound gets silence for
  * its length, so the file still has sound where the other pieces do.
+ *
+ * Connected clips (OVERLAYS, Final Cut's clips in lanes above and below the
+ * primary storyline): each is its own seeked input too, placed at its own
+ * time in the file (`at`, file seconds) after the storyline is joined.
+ *   lane > 0  - its picture, fitted to the file's picture as a piece from
+ *               another video is, covers the storyline's for its length
+ *               (overlay, eof_action=pass: before and after it the storyline
+ *               shows); higher lanes are laid on last, so they cover lower
+ *               ones. Its sound is mixed in.
+ *   lane < 0  - its sound only, mixed in (music, a second voice).
+ * The mix is a plain sum at unity gain (amix normalize=0), as Final Cut mixes:
+ * the storyline's level never drops because a lane clip starts or stops. A
+ * connected clip that hangs past the storyline's end is cut off there: the
+ * file is as long as the storyline (storyDuration). A connected clip from a
+ * video with no sound adds nothing to the mix; when the storyline has no
+ * sound but a connected clip does, the mix is laid over silence the length
+ * of the file.
  */
 
 export type StoryJoin = 'fade' | 'cut' | 'crossfade';
@@ -66,6 +83,21 @@ export interface StorySource {
   height?: number;
 }
 
+/** A connected clip: a stretch of a source placed at its own time in the file, in a lane. */
+export interface StoryOverlay {
+  /** Source seconds. */
+  startTime: number;
+  endTime: number;
+  /** Which of the render's sources it is from (default 0). */
+  source?: number;
+  /** Where it starts in the file (file seconds, as storyDuration counts them). */
+  at: number;
+  /** Above the storyline (> 0: picture and sound; higher covers lower) or below it (< 0: sound only). Never 0. */
+  lane: number;
+  /** Parts of its source to silence (source seconds). */
+  muteSections?: StoryMute[];
+}
+
 export interface StoryRender {
   /** The videos the pieces are from; the first sets the file's picture. */
   sources: StorySource[];
@@ -73,6 +105,8 @@ export interface StoryRender {
   pieces: StoryPiece[];
   /** joins[i] is between pieces[i] and pieces[i + 1]. */
   joins: StoryJoin[];
+  /** Connected clips, in any order (none: the storyline alone). */
+  overlays?: StoryOverlay[];
   /** x264 CRF (18 / 23 / 28 for high / medium / low, as export-clip). */
   crf: number;
 }
@@ -110,6 +144,48 @@ export function storyProblem(pieces: StoryPiece[], joins: StoryJoin[]): string |
   return null;
 }
 
+/** A connected clip shorter than this in the file (once cut off at the storyline's end) is left out. */
+export const MIN_OVERLAY_SECONDS = 0.05;
+
+/**
+ * Why these connected clips can't go over this storyline, or null when they
+ * can: each needs a length, a place inside the file and a lane other than the
+ * storyline's own (0).
+ */
+export function overlayProblem(overlays: StoryOverlay[] | undefined, pieces: StoryPiece[], joins: StoryJoin[]): string | null {
+  if (overlays === undefined) return null;
+  if (!Array.isArray(overlays)) return 'Connected clips must be a list';
+  const total = storyDuration(pieces, joins);
+  for (const [i, o] of overlays.entries()) {
+    const where = `Connected clip ${i + 1}`;
+    if (!Number.isFinite(o?.startTime) || !Number.isFinite(o?.endTime) || o.startTime < 0 || o.endTime <= o.startTime) {
+      return `${where} has no length (${o?.startTime} - ${o?.endTime})`;
+    }
+    if (!Number.isFinite(o.at) || o.at < 0 || o.at >= total) return `${where} starts outside the project (${o.at}s of ${total}s)`;
+    if (!Number.isInteger(o.lane) || o.lane === 0) return `${where} is in no lane (${String(o.lane)})`;
+  }
+  return null;
+}
+
+/** How long a connected clip runs in the file: its length, cut off at the storyline's end. */
+export function overlayLength(o: StoryOverlay, total: number): number {
+  return Math.min(o.endTime - o.startTime, total - o.at);
+}
+
+/**
+ * The connected clips that make it into the file, in the order they are laid
+ * on (lowest lane first, so a higher lane covers a lower one; within a lane,
+ * as given): each with its length in the file.
+ */
+function placedOverlays(render: StoryRender): Array<{ overlay: StoryOverlay; length: number }> {
+  const total = storyDuration(render.pieces, render.joins);
+  return (render.overlays ?? [])
+    .map((overlay, i) => ({ overlay, length: overlayLength(overlay, total), i }))
+    .filter((o) => o.length >= MIN_OVERLAY_SECONDS)
+    .sort((a, b) => a.overlay.lane - b.overlay.lane || a.i - b.i)
+    .map(({ overlay, length }) => ({ overlay, length }));
+}
+
 /** Seconds as ffmpeg reads them: fixed decimals, never an exponent. */
 const sec = (t: number) => (Math.round(t * 1000) / 1000).toFixed(3);
 
@@ -129,9 +205,35 @@ function sourceOf(render: StoryRender, piece: StoryPiece): StorySource {
   return render.sources[piece.source ?? 0];
 }
 
-/** More than one video: the pieces are made alike before they are joined. */
+/**
+ * More than one video (among the pieces and the connected clips), or any
+ * connected clip at all: everything is made alike (the first source's picture,
+ * 48 kHz stereo) before it is joined, laid over or mixed.
+ */
 function isMixed(render: StoryRender): boolean {
+  if (placedOverlays(render).length > 0) return true;
   return new Set(render.pieces.map((p) => p.source ?? 0)).size > 1;
+}
+
+/** The connected clips whose sound is mixed in (those whose video has any). */
+function audibleOverlays(render: StoryRender): Array<{ overlay: StoryOverlay; length: number }> {
+  return placedOverlays(render).filter(({ overlay }) => render.sources[overlay.source ?? 0]?.hasAudio);
+}
+
+/** The file has sound when the storyline or any connected clip does. */
+export function fileHasAudio(render: StoryRender): boolean {
+  return storyHasAudio(render) || audibleOverlays(render).length > 0;
+}
+
+/**
+ * The inputs after the pieces' and their silences': one per connected clip
+ * in the file (placedOverlays' order), then, when the storyline has no sound
+ * but a connected clip does, the silence the mix is laid over.
+ */
+function overlayInputs(render: StoryRender): { first: number; base: number | null } {
+  const first = render.pieces.length + silentInputs(render).size;
+  const needsBase = !storyHasAudio(render) && audibleOverlays(render).length > 0;
+  return { first, base: needsBase ? first + placedOverlays(render).length : null };
 }
 
 /** The file has sound when any piece's source does. */
@@ -154,12 +256,88 @@ function silentInputs(render: StoryRender): Map<number, number> {
 
 /** The -filter_complex graph, and the labels of its picture and sound outputs. */
 export function buildStoryFiltergraph(render: StoryRender): { graph: string; video: string; audio: string | null } {
+  const story = buildStorylineGraph(render);
+  const overlays = placedOverlays(render);
+  if (!overlays.length) return story;
+  return layOverlays(render, story, overlays);
+}
+
+/** The picture and sound chain every source's footage goes through to look and sound like the file. */
+function fitPicture(render: StoryRender): string[] {
+  const first = render.sources[0];
+  const size = isMixed(render) && first?.width && first?.height ? { w: even(first.width), h: even(first.height) } : null;
+  const v: string[] = [];
+  if (size) {
+    v.push(
+      `scale=${size.w}:${size.h}:force_original_aspect_ratio=decrease`,
+      `pad=${size.w}:${size.h}:(ow-iw)/2:(oh-ih)/2`,
+      'setsar=1',
+    );
+  }
+  if (first?.fps) v.push(`fps=${first.fps}`);
+  return v;
+}
+
+/**
+ * The connected clips over the joined storyline (`story`): each lane-above
+ * clip's picture laid over it at its time, lowest lane first, and every
+ * connected clip's sound delayed to its time and summed with the storyline's.
+ */
+function layOverlays(
+  render: StoryRender,
+  story: { graph: string; video: string; audio: string | null },
+  overlays: Array<{ overlay: StoryOverlay; length: number }>,
+): { graph: string; video: string; audio: string | null } {
+  const chains = [story.graph];
+  const { first, base } = overlayInputs(render);
+  let video = story.video;
+  const mix: string[] = [];
+  if (story.audio) mix.push(story.audio);
+  else if (base !== null) {
+    chains.push(`[${base}:a]aformat=sample_fmts=fltp:sample_rates=${MIXED_AUDIO.rate}:channel_layouts=${MIXED_AUDIO.layout},asetpts=PTS-STARTPTS[obase]`);
+    mix.push('obase');
+  }
+
+  overlays.forEach(({ overlay, length }, k) => {
+    const input = first + k;
+    const at = sec(overlay.at);
+    if (overlay.lane > 0) {
+      // Fitted like a piece, held to its length, then moved to its time in the file.
+      const v = ['setpts=PTS-STARTPTS', ...fitPicture(render), `trim=duration=${sec(length)}`, `setpts=PTS-STARTPTS+${at}/TB`, 'format=yuv420p', 'settb=AVTB'];
+      chains.push(`[${input}:v]${v.join(',')}[ov${k}]`);
+      chains.push(`[${video}][ov${k}]overlay=eof_action=pass:repeatlast=0[ob${k}]`);
+      video = `ob${k}`;
+    }
+    if (render.sources[overlay.source ?? 0]?.hasAudio) {
+      const a = [
+        'asetpts=PTS-STARTPTS',
+        `aformat=sample_fmts=fltp:sample_rates=${MIXED_AUDIO.rate}:channel_layouts=${MIXED_AUDIO.layout}`,
+        'apad',
+        `atrim=duration=${sec(length)}`,
+        'asetpts=PTS-STARTPTS',
+      ];
+      const mutes = mutesInPiece(overlay, overlay.muteSections);
+      if (mutes.length > 0) {
+        a.push(`volume=enable='${mutes.map(([x, y]) => `between(t,${sec(x)},${sec(y)})`).join('+')}':volume=0`);
+      }
+      a.push(`adelay=delays=${Math.round(overlay.at * 1000)}:all=1`);
+      chains.push(`[${input}:a]${a.join(',')}[oa${k}]`);
+      mix.push(`oa${k}`);
+    }
+  });
+
+  if (mix.length <= 1) return { graph: chains.join(';'), video, audio: mix[0] ?? null };
+  // The storyline's length (its sound, or the silence under the mix) is the file's; unity gain.
+  chains.push(`${mix.map((m) => `[${m}]`).join('')}amix=inputs=${mix.length}:duration=first:dropout_transition=0:normalize=0[omix]`);
+  return { graph: chains.join(';'), video, audio: 'omix' };
+}
+
+/** The storyline alone: its pieces with their joins. */
+function buildStorylineGraph(render: StoryRender): { graph: string; video: string; audio: string | null } {
   const { pieces, joins } = render;
   const hasAudio = storyHasAudio(render);
   const mixed = isMixed(render);
-  const first = render.sources[0];
-  const fps = first?.fps;
-  const size = mixed && first?.width && first?.height ? { w: even(first.width), h: even(first.height) } : null;
+  const fit = fitPicture(render);
   const silences = silentInputs(render);
   const chains: string[] = [];
 
@@ -175,15 +353,7 @@ export function buildStoryFiltergraph(render: StoryRender): { graph: string; vid
     // Cut Room's length is only right when each piece is as long as it says.
     // settb last, so every link the joins meet has the same timebase (fps
     // leaves 1/fps, concat and xfade refuse to mix them).
-    const v = ['setpts=PTS-STARTPTS'];
-    if (size) {
-      v.push(
-        `scale=${size.w}:${size.h}:force_original_aspect_ratio=decrease`,
-        `pad=${size.w}:${size.h}:(ow-iw)/2:(oh-ih)/2`,
-        'setsar=1',
-      );
-    }
-    if (fps) v.push(`fps=${fps}`);
+    const v = ['setpts=PTS-STARTPTS', ...fit];
     v.push(`trim=duration=${sec(len)}`, 'setpts=PTS-STARTPTS', 'format=yuv420p');
     if (fadeIn) v.push(`fade=t=in:st=0:d=${JOIN_SECONDS}`);
     if (fadeOut) v.push(`fade=t=out:st=${fadeOutAt}:d=${JOIN_SECONDS}`);
@@ -242,11 +412,14 @@ const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
 
 /** The whole ffmpeg argument list for a project (without the binary). */
 export function buildStoryArgs(render: StoryRender): string[] {
-  const problem = storyProblem(render.pieces, render.joins);
+  const problem = storyProblem(render.pieces, render.joins) ?? overlayProblem(render.overlays, render.pieces, render.joins);
   if (problem) throw new Error(problem);
   if (!render.sources.length) throw new Error('A project needs the video its clips are from');
   render.pieces.forEach((p, i) => {
     if (!sourceOf(render, p)) throw new Error(`Piece ${i + 1} names no source video`);
+  });
+  (render.overlays ?? []).forEach((o, i) => {
+    if (!render.sources[o.source ?? 0]) throw new Error(`Connected clip ${i + 1} names no source video`);
   });
   const args: string[] = ['-y'];
   for (const piece of render.pieces) {
@@ -255,6 +428,13 @@ export function buildStoryArgs(render: StoryRender): string[] {
   const silences = silentInputs(render);
   for (const i of silences.keys()) {
     args.push('-f', 'lavfi', '-t', sec(pieceLength(render.pieces[i])), '-i', `anullsrc=r=${MIXED_AUDIO.rate}:cl=${MIXED_AUDIO.layout}`);
+  }
+  for (const { overlay, length } of placedOverlays(render)) {
+    args.push('-ss', sec(overlay.startTime), '-t', sec(length), '-i', render.sources[overlay.source ?? 0].path);
+  }
+  if (overlayInputs(render).base !== null) {
+    const total = storyDuration(render.pieces, render.joins);
+    args.push('-f', 'lavfi', '-t', sec(total), '-i', `anullsrc=r=${MIXED_AUDIO.rate}:cl=${MIXED_AUDIO.layout}`);
   }
   const { graph, video, audio } = buildStoryFiltergraph(render);
   args.push('-filter_complex', graph, '-map', `[${video}]`);

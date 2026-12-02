@@ -13,6 +13,12 @@
  *                      from, its own copy of the trims, text and category, and
  *                      the join into it from the clip before.
  *   cut_room_sources   the other videos whose highlights a Cut Room lists.
+ *   cut_room_connected (migration 37) a project's connected clips, Final
+ *                      Cut's clips in lanes above and below the storyline:
+ *                      each its own copy of a highlight like a clip, its lane
+ *                      (> 0 above: picture and sound; < 0 below: sound only),
+ *                      the storyline clip it is attached to and how far into
+ *                      that clip it starts (seconds).
  *
  * Scout's Cut Room (frontend-v3 components/cut-room) reads and writes it whole
  * on every change (debounced). A clip's source video has no foreign key: a
@@ -26,7 +32,12 @@
  */
 import type { Database } from 'better-sqlite3';
 
-export const CUT_ROOM_VERSION = 3;
+/**
+ * The document's version: 4 has connected clips. A version 3 document (an
+ * older Cut Room, still open) is stored too, as having none.
+ */
+export const CUT_ROOM_VERSION = 4;
+const VERSIONS_STORED: readonly unknown[] = [3, 4];
 export const CUT_ROOM_JOINS: readonly string[] = ['fade', 'cut', 'crossfade'];
 
 export interface StoredClip {
@@ -43,10 +54,22 @@ export interface StoredClip {
   join: 'fade' | 'cut' | 'crossfade' | null;
 }
 
+/** A connected clip: a clip in a lane, attached to a storyline clip. */
+export interface StoredConnectedClip extends Omit<StoredClip, 'join'> {
+  /** Non-zero: above the storyline (> 0) or below it (< 0). */
+  lane: number;
+  /** The storyline clip (of the same project) it is attached to. */
+  anchorId: string;
+  /** Seconds from that clip's start on the timeline to its own. */
+  offset: number;
+}
+
 export interface StoredProject {
   id: string;
   name: string;
   clips: StoredClip[];
+  /** Absent in a version 3 document: none. */
+  connected?: StoredConnectedClip[];
   /** What it held when it was last exported (the Cut Room's fingerprint), or null. */
   exported: string | null;
   /** The file its last export made, once the export job has finished; read-only here. */
@@ -54,7 +77,7 @@ export interface StoredProject {
 }
 
 export interface StoredCutRoomState {
-  version: 3;
+  version: 3 | 4;
   projects: StoredProject[];
   openProjectId: string | null;
   sources: string[];
@@ -63,6 +86,38 @@ export interface StoredCutRoomState {
 export interface StoredCutRoom {
   state: StoredCutRoomState;
   updatedAt: string;
+}
+
+/** Migration 37's table: connected clips. */
+export const CUT_ROOM_CONNECTED_DDL = `
+  CREATE TABLE IF NOT EXISTS cut_room_connected (
+    project_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    anchor_id TEXT NOT NULL,
+    lane INTEGER NOT NULL,
+    offset_seconds REAL NOT NULL,
+    source_video_id TEXT NOT NULL,
+    section_id TEXT NOT NULL,
+    in_seconds REAL NOT NULL,
+    out_seconds REAL NOT NULL,
+    text TEXT NOT NULL,
+    category TEXT NOT NULL,
+    box_start REAL NOT NULL,
+    box_end REAL NOT NULL,
+    PRIMARY KEY (project_id, id),
+    FOREIGN KEY (project_id) REFERENCES cut_room_projects(id) ON DELETE CASCADE
+  );
+`;
+
+/**
+ * Migration 37: connected clips get their table (after migration 36's). True
+ * when it was made.
+ */
+export function migrateCutRoomConnected(db: Database): boolean {
+  if (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'cut_room_connected'").get()) return false;
+  db.exec(CUT_ROOM_CONNECTED_DDL);
+  return true;
 }
 
 /** The tables, as migration 36 makes them. */
@@ -126,11 +181,23 @@ const isStr = (v: unknown): v is string => typeof v === 'string';
 const isId = (v: unknown): v is string => isStr(v) && v.length > 0;
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
+/** What is wrong with a clip's (or a connected clip's) own fields, or null. */
+function clipShapeError(clip: Record<string, unknown> | null, where: string): string | null {
+  if (!clip || typeof clip !== 'object') return `${where} must be an object`;
+  if (!isId(clip['id'])) return `${where} has no id of its own`;
+  if (!isId(clip['videoId'])) return `${where} names no video`;
+  if (!isStr(clip['sectionId'])) return `${where} names no highlight`;
+  if (!isNum(clip['in']) || !isNum(clip['out']) || clip['in'] < 0 || clip['out'] <= clip['in']) return `${where} has no length`;
+  if (!isNum(clip['boxStart']) || !isNum(clip['boxEnd'])) return `${where} has no highlight range`;
+  if (!isStr(clip['text']) || !isStr(clip['category'])) return `${where} has no text or category`;
+  return null;
+}
+
 /** Why `state` can't be stored, or null when it can. */
 export function cutRoomStateError(state: unknown): string | null {
   if (!state || typeof state !== 'object' || Array.isArray(state)) return 'state must be an object';
   const s = state as Record<string, unknown>;
-  if (s['version'] !== CUT_ROOM_VERSION) return `state.version must be ${CUT_ROOM_VERSION}`;
+  if (!VERSIONS_STORED.includes(s['version'])) return `state.version must be ${CUT_ROOM_VERSION}`;
   if (!Array.isArray(s['projects'])) return 'state.projects must be a list';
   if (!Array.isArray(s['sources']) || !(s['sources'] as unknown[]).every(isId)) return 'state.sources must be a list of video ids';
   if (new Set(s['sources'] as string[]).size !== (s['sources'] as string[]).length) return 'state.sources lists a video twice';
@@ -151,16 +218,28 @@ export function cutRoomStateError(state: unknown): string | null {
     for (const [k, c] of (project['clips'] as unknown[]).entries()) {
       const clip = c as Record<string, unknown> | null;
       const where = `project ${project['id']}, clip ${k + 1}`;
-      if (!clip || typeof clip !== 'object') return `${where} must be an object`;
-      if (!isId(clip['id']) || clipIds.has(clip['id'])) return `${where} has no id of its own`;
-      clipIds.add(clip['id']);
-      if (!isId(clip['videoId'])) return `${where} names no video`;
-      if (!isStr(clip['sectionId'])) return `${where} names no highlight`;
-      if (!isNum(clip['in']) || !isNum(clip['out']) || clip['in'] < 0 || clip['out'] <= clip['in']) return `${where} has no length`;
-      if (!isNum(clip['boxStart']) || !isNum(clip['boxEnd'])) return `${where} has no highlight range`;
-      if (!isStr(clip['text']) || !isStr(clip['category'])) return `${where} has no text or category`;
-      const join = clip['join'];
+      const error = clipShapeError(clip, where);
+      if (error) return error;
+      if (clipIds.has(clip!['id'] as string)) return `${where} has no id of its own`;
+      clipIds.add(clip!['id'] as string);
+      const join = clip!['join'];
       if (join !== null && join !== undefined && !CUT_ROOM_JOINS.includes(join as string)) return `${where} has an unknown join: ${String(join)}`;
+    }
+    const connected = project['connected'];
+    if (connected === undefined) continue;
+    if (!Array.isArray(connected)) return `project ${project['id']}: connected must be a list`;
+    for (const [k, c] of (connected as unknown[]).entries()) {
+      const clip = c as Record<string, unknown> | null;
+      const where = `project ${project['id']}, connected clip ${k + 1}`;
+      const error = clipShapeError(clip, where);
+      if (error) return error;
+      if (clipIds.has(clip!['id'] as string)) return `${where} has no id of its own`;
+      clipIds.add(clip!['id'] as string);
+      if (!Number.isInteger(clip!['lane']) || clip!['lane'] === 0) return `${where} is in no lane (a lane is a whole number other than 0)`;
+      if (!isId(clip!['anchorId']) || !(project['clips'] as Array<{ id: unknown }>).some((s) => s && s.id === clip!['anchorId'])) {
+        return `${where} is attached to no clip of the project`;
+      }
+      if (!isNum(clip!['offset']) || clip!['offset'] < 0) return `${where} has no place on its clip`;
     }
   }
   if (s['openProjectId'] !== null && !ids.has(s['openProjectId'] as string)) return 'state.openProjectId names no project here';
@@ -188,6 +267,12 @@ interface ClipRow {
   box_start: number;
   box_end: number;
   join_before: string | null;
+}
+
+interface ConnectedRow extends Omit<ClipRow, 'join_before'> {
+  anchor_id: string;
+  lane: number;
+  offset_seconds: number;
 }
 
 /** The video's Cut Room, or null when it has none (no projects and no sources). */
@@ -222,14 +307,40 @@ export function readCutRoom(db: Database, videoId: string): StoredCutRoom | null
     });
     byProject.set(c.project_id, list);
   }
+  const connectedRows = db
+    .prepare(
+      `SELECT c.* FROM cut_room_connected c JOIN cut_room_projects p ON p.id = c.project_id
+       WHERE p.video_id = ? ORDER BY c.project_id, c.position`,
+    )
+    .all(videoId) as ConnectedRow[];
+  const connectedByProject = new Map<string, StoredConnectedClip[]>();
+  for (const c of connectedRows) {
+    const list = connectedByProject.get(c.project_id) ?? [];
+    list.push({
+      id: c.id,
+      videoId: c.source_video_id,
+      sectionId: c.section_id,
+      in: c.in_seconds,
+      out: c.out_seconds,
+      text: c.text,
+      category: c.category,
+      boxStart: c.box_start,
+      boxEnd: c.box_end,
+      lane: c.lane,
+      anchorId: c.anchor_id,
+      offset: c.offset_seconds,
+    });
+    connectedByProject.set(c.project_id, list);
+  }
   const updatedAt = projects.reduce((latest, p) => (p.updated_at > latest ? p.updated_at : latest), '');
   return {
     state: {
-      version: 3,
+      version: 4,
       projects: projects.map((p) => ({
         id: p.id,
         name: p.name,
         clips: byProject.get(p.id) ?? [],
+        connected: connectedByProject.get(p.id) ?? [],
         exported: p.exported_fingerprint,
         exportedPath: p.exported_path,
       })),
@@ -264,6 +375,11 @@ export function writeCutRoom(db: Database, videoId: string, state: unknown, now:
        text, category, box_start, box_end, join_before)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
+  const insertConnected = db.prepare(
+    `INSERT INTO cut_room_connected (project_id, id, position, anchor_id, lane, offset_seconds, source_video_id, section_id,
+       in_seconds, out_seconds, text, category, box_start, box_end)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
   const insertSource = db.prepare('INSERT INTO cut_room_sources (video_id, source_video_id, position) VALUES (?, ?, ?)');
   db.transaction(() => {
     const keep = new Set(s.projects.map((p) => p.id));
@@ -271,11 +387,16 @@ export function writeCutRoom(db: Database, videoId: string, state: unknown, now:
     const drop = db.prepare('DELETE FROM cut_room_projects WHERE id = ?');
     for (const { id } of existing) if (!keep.has(id)) drop.run(id);
     const clearClips = db.prepare('DELETE FROM cut_room_clips WHERE project_id = ?');
+    const clearConnected = db.prepare('DELETE FROM cut_room_connected WHERE project_id = ?');
     s.projects.forEach((p, position) => {
       upsertProject.run(p.id, videoId, position, p.name.trim(), p.id === s.openProjectId ? 1 : 0, p.exported ?? null, updatedAt);
       clearClips.run(p.id);
       p.clips.forEach((c, k) => {
         insertClip.run(p.id, c.id, k, c.videoId, c.sectionId, c.in, c.out, c.text, c.category, c.boxStart, c.boxEnd, k === 0 ? null : (c.join ?? 'cut'));
+      });
+      clearConnected.run(p.id);
+      (p.connected ?? []).forEach((c, k) => {
+        insertConnected.run(p.id, c.id, k, c.anchorId, c.lane, c.offset, c.videoId, c.sectionId, c.in, c.out, c.text, c.category, c.boxStart, c.boxEnd);
       });
     });
     db.prepare('DELETE FROM cut_room_sources WHERE video_id = ?').run(videoId);

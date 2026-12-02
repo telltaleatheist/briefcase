@@ -75,4 +75,15 @@ describe('Cut Room timeline marquee', () => {
   it('scrolls the same pixels whatever the zoom: fewer seconds zoomed in', () => {
     expect(marqueeAutoScroll(drag(0, 30, 1060, 100), view(0, 100))).toBeCloseTo(marqueeAutoScroll(drag(0, 30, 1060, 100), view(0, 10)) / 10, 9);
   });
+
+  it('takes clips of every row it reaches, each by its own row', () => {
+    const rows = [
+      { id: 'up', start: 0, end: 10, top: 0, bottom: 40 },
+      { id: 'story', start: 0, end: 10, top: 52, bottom: 148 },
+      { id: 'down', start: 5, end: 25, top: 160, bottom: 200 },
+    ];
+    expect(clipsInMarquee(rows, drag(1, 20, 80, 100), view(0, 10))).toEqual(['up', 'story']);
+    expect(clipsInMarquee(rows, drag(1, 150, 80, 180), view(0, 10))).toEqual(['down']);
+    expect(clipsInMarquee(rows, drag(12, 10, 200, 190), view(0, 10))).toEqual(['down']);
+  });
 });

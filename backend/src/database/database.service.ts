@@ -9,7 +9,7 @@ import { migrateAnalysisSectionsRanker } from './ranker-migration';
 import { migrateChaptersOutline } from './chapter-outline';
 import { removeEditorRows, restoreEditorRows, updateSectionText, type EditorRowIds, type EditorRows } from './editor-rows';
 import { sweepOrphans } from './orphan-sweep';
-import { migrateCutRoomProjects, readCutRoom, readCutRoomExport, recordCutRoomExport, writeCutRoom, type StoredCutRoom } from './cut-room';
+import { migrateCutRoomConnected, migrateCutRoomProjects, readCutRoom, readCutRoomExport, recordCutRoomExport, writeCutRoom, type StoredCutRoom } from './cut-room';
 import { deleteTranscriptWords, ensureTranscriptWordsTable, readTranscriptWords, writeTranscriptWords, type StoredWords, type TimedWord, type WordSource } from './transcript-words';
 import { FilenameDateUtil } from '../common/utils/filename-date.util';
 import {
@@ -2161,6 +2161,22 @@ export class DatabaseService {
       if (migrateCutRoomProjects(db)) {
         this.saveDatabase();
         this.logger.log('Migration complete: Cut Room projects tables ready (the old cut_rooms table is gone)');
+      }
+    } catch (migrationError: any) {
+      throw new Error(
+        `Library database migration failed: ${migrationError?.message || 'Unknown error'}. ` +
+        `Loading was aborted because continuing with an out-of-date schema would corrupt data. ` +
+        `Check that the library volume is mounted and writable, then reopen the library.`,
+      );
+    }
+
+    // Migration 37: the Cut Room's connected clips (database/cut-room.ts),
+    // Final Cut's clips in lanes above and below a project's storyline, in
+    // cut_room_connected. Runs on a new library too.
+    try {
+      if (migrateCutRoomConnected(db)) {
+        this.saveDatabase();
+        this.logger.log('Migration complete: cut_room_connected table created');
       }
     } catch (migrationError: any) {
       throw new Error(

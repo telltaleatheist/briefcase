@@ -195,6 +195,14 @@
   &.idle { visibility: hidden; }
 }
 
+// Connected clips above the storyline: their pictures cover it (the videos in it are made and
+// styled by the component's syncLanes).
+.lanes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
 // The fade to black at a join, as the export will have it.
 .fade-overlay {
   position: absolute;
@@ -322,6 +330,10 @@
 }
 
 // ── A highlight being dragged onto the timeline ────────────────────────────
+.drag-ghost .where {
+  color: var(--ink-dim);
+}
+
 .drag-ghost {
   position: fixed;
   z-index: 1000;

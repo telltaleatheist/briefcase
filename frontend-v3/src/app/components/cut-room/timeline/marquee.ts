@@ -31,11 +31,13 @@ export interface MarqueeBox {
   height: number;
 }
 
-/** A clip as the marquee sees it: where it sits on the timeline (seconds). */
+/** A clip as the marquee sees it: where it sits on the timeline (seconds), and its row (canvas CSS px) when it has its own. */
 export interface MarqueeClip {
   id: string;
   start: number;
   end: number;
+  top?: number;
+  bottom?: number;
 }
 
 /** The most the view scrolls in a frame while marqueeing past a side (CSS px). */
@@ -58,19 +60,22 @@ export function marqueeBox(drag: MarqueeDrag, view: MarqueeView): MarqueeBox {
 
 /**
  * The clips the marquee touches, in the order given: those whose span overlaps the marquee's
- * across, when the marquee reaches the clip lane (`laneTop`..`laneBottom`, canvas CSS px) at all.
- * The anchor's side counts where it is on the timeline, even when it has scrolled out of view.
+ * across, and whose row (its own `top`..`bottom`, else `laneTop`..`laneBottom`, canvas CSS px) it
+ * reaches down or up to, so one marquee can take clips of several lanes. The anchor's side counts
+ * where it is on the timeline, even when it has scrolled out of view.
  */
 export function clipsInMarquee(
-  clips: readonly MarqueeClip[], drag: MarqueeDrag, view: MarqueeView, laneTop: number, laneBottom: number,
+  clips: readonly MarqueeClip[], drag: MarqueeDrag, view: MarqueeView, laneTop = 0, laneBottom = 0,
 ): string[] {
   const top = Math.min(drag.anchorY, drag.y);
   const bottom = Math.max(drag.anchorY, drag.y);
-  if (bottom < laneTop || top > laneBottom) return [];
   const pointerTime = view.scrollOffset + pointerX(drag, view) / view.pxPerSec;
   const t0 = Math.min(drag.anchorTime, pointerTime);
   const t1 = Math.max(drag.anchorTime, pointerTime);
-  return clips.filter(c => c.end > t0 && c.start < t1).map(c => c.id);
+  return clips
+    .filter(c => !(bottom < (c.top ?? laneTop) || top > (c.bottom ?? laneBottom)))
+    .filter(c => c.end > t0 && c.start < t1)
+    .map(c => c.id);
 }
 
 /**

@@ -28,7 +28,9 @@ import {
   buildStoryArgs,
   storyDuration,
   storyProblem,
+  overlayProblem,
   type StoryJoin,
+  type StoryOverlay,
   type StoryPiece,
   type StorySource,
 } from './story-filtergraph';
@@ -1215,12 +1217,14 @@ export class FfmpegService {
     outputPath: string;
     pieces: StoryPiece[];
     joins: StoryJoin[];
+    /** Connected clips (lanes above and below the storyline); a `source` is an index into sourcePaths. */
+    overlays?: StoryOverlay[];
     crf: number;
     jobId?: string;
     onProgress?: (percent: number) => void;
   }): Promise<{ duration: number; fileSize: number }> {
     this.ensureFfmpegReady();
-    const problem = storyProblem(request.pieces, request.joins);
+    const problem = storyProblem(request.pieces, request.joins) ?? overlayProblem(request.overlays, request.pieces, request.joins);
     if (problem) throw new Error(problem);
 
     const sources: StorySource[] = [];
@@ -1245,6 +1249,7 @@ export class FfmpegService {
       outputPath: request.outputPath,
       pieces: request.pieces,
       joins: request.joins,
+      overlays: request.overlays,
       crf: request.crf,
     });
     const duration = storyDuration(request.pieces, request.joins);

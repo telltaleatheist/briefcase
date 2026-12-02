@@ -14,11 +14,11 @@ import { MenuOverlayService } from '../../ui/menu/menu-overlay.service';
 import { MenuEntry } from '../../ui/menu/menu-entry';
 import { UiIconComponent } from '../../ui/icon/ui-icon.component';
 import {
-  CutProject, CutRoomState, EMPTY_CUT_ROOM, JOIN_KINDS, JOIN_LABEL, JOIN_NAME, JoinKind, ProjectClip, ProjectExportState, SourcedHighlight,
-  addHighlights, addSource, commonJoin, copyClips, copyToProject, createProject, deleteProjects, duplicateProjects, joinProblem, joinTargets,
-  layoutProject, markExported, newId, openProject, pasteGap, pasteIntoOpen, projectById, projectExportState, projectFromSelection,
-  projectLength, projectsFromEach, removeClips, removeSource, renameProject, replaceProject, setJoins, setOpenProject, splitClip,
-  splitProblem, videosUsed,
+  CutProject, CutRoomState, EMPTY_CUT_ROOM, JOIN_KINDS, JOIN_LABEL, JOIN_NAME, JoinKind, MIN_CLIP_SECONDS, PlacedConnected, ProjectClip,
+  ProjectExportState, SourcedHighlight, addHighlights, addSource, allClips, bladeTargets, clipOrder, commonJoin, connectHighlights, connectedAt,
+  copySelection, copyToProject, createProject, deleteProjects, duplicateProjects, hasCopied, joinProblem, joinTargets, layoutProject,
+  markExported, newId, openProject, pasteGap, pasteIntoOpen, projectById, projectExportState, projectFromSelection, projectLength,
+  projectsFromEach, removeClips, removeSource, renameProject, replaceProject, setJoins, setOpenProject, splitClip, splitProblem, videosUsed,
 } from './cut-room-model';
 import { CutRoomClipboard } from './cut-room-clipboard';
 import { TransitionKind, TransitionsPanelComponent } from './transitions-panel/transitions-panel.component';
@@ -29,7 +29,7 @@ import { WordSnapService, readyWords, snapUnavailableReason } from '../word-snap
 import { SNAP_KEY, WordTimes } from '../word-snap/word-snap';
 import { previewLookAt } from './preview-look';
 import { clipIndexAt, loadPlayThrough, nextClipIndex, playStartTime, savePlayThrough } from './playback';
-import { CutTimelineComponent, ProjectEdit, TimelineTool } from './timeline/cut-timeline.component';
+import { CutTimelineComponent, ProjectEdit, TimelineDrop, TimelineTool } from './timeline/cut-timeline.component';
 import { ProjectRow, ProjectsPanelComponent } from './projects-panel/projects-panel.component';
 import { HighlightsPanelComponent } from './highlights-panel/highlights-panel.component';
 import { HighlightGroup, HighlightRow, pickKeys, rowsOf } from './highlights-panel/highlight-list';
@@ -51,6 +51,10 @@ const L_RATES = [1, 2, 4];
 const DRAG_THRESHOLD_PX = 5;
 /** How many clip colours a project's mini strip shows. */
 const STRIP_CLIPS = 6;
+/** A connected clip this soon after the playhead has its media loaded and cued, ready to start on time. */
+const LANE_PREROLL_SECONDS = 2;
+/** While playing, a lane's media this far from where it should be is put back (a smaller drift is left: a seek stalls it). */
+const LANE_DRIFT_SECONDS = 0.3;
 
 const EXPORT_NOTE: Record<ProjectExportState, string> = { new: 'Not exported yet', exported: 'Exported', changed: 'Changed since export' };
 
@@ -63,8 +67,18 @@ interface HighlightDrag {
   x: number;
   y: number;
   moved: boolean;
-  gap: number | null;
-  seam: number | null;
+  /** Where they would land: into the storyline, or connected in a lane (null: not over the timeline). */
+  target: TimelineDrop | null;
+}
+
+/** The media playing a connected clip in the preview (see syncLanes). */
+interface LaneMedia {
+  el: HTMLVideoElement;
+  videoId: string;
+  /** Its sound's route into the preview's Web Audio graph, once there is one. */
+  routed: boolean;
+  /** A seek waiting for it to load (source seconds). */
+  pending: number | null;
 }
 
 /** A transition dragged from the browser onto a seam of the timeline. */
@@ -186,8 +200,12 @@ export class CutRoomComponent {
   /** The video the preview element is loaded with, and a seek waiting for it to load. */
   private previewSource: string | null = null;
   private pendingCue: { time: number; play: boolean } | null = null;
-  // Web Audio: the preview's volume can go past 100% like Scout's, and fades ramp it.
-  private audio?: { ctx: AudioContext; gain: GainNode };
+  // Web Audio: the preview's volume can go past 100% like Scout's, and fades ramp it. Connected
+  // clips' sound goes through `lanes` (the volume only: the storyline's fades are not theirs).
+  private audio?: { ctx: AudioContext; gain: GainNode; lanes: GainNode };
+  /** The connected clips' media in the preview, by clip id. */
+  private readonly laneMedia = new Map<string, LaneMedia>();
+  @ViewChild('lanes') private lanesRef?: ElementRef<HTMLDivElement>;
   /** The import picker's last list, for the step's name. */
   private pickable: PickableVideo[] = [];
 
@@ -198,7 +216,7 @@ export class CutRoomComponent {
   readonly selectedIds = computed<ReadonlySet<string>>(() => {
     const p = this.project();
     const sel = this.selectedClips();
-    return new Set(p ? p.clips.filter(c => sel.has(c.id)).map(c => c.id) : []);
+    return new Set(p ? allClips(p).filter(c => sel.has(c.id)).map(c => c.id) : []);
   });
   /** The selected transition, while that seam still has one. */
   readonly selectedJoinId = computed(() => {
@@ -333,7 +351,8 @@ export class CutRoomComponent {
   /** The snap toggle (shared with Scout), and why it can't work for the open project's videos. */
   readonly snapToWords = this.wordSnap.enabled;
   readonly snapUnavailable = computed(() => {
-    const ids = new Set(this.project()?.clips.map(c => c.videoId) ?? []);
+    const p = this.project();
+    const ids = new Set(p ? allClips(p).map(c => c.videoId) : []);
     const own = this.videoId();
     if (!ids.size && own) ids.add(own);
     const reasons = [...ids].map(id => snapUnavailableReason(this.wordSnap.wordsOf(id)()));
@@ -366,6 +385,7 @@ export class CutRoomComponent {
       untracked(() => {
         if (first) return;
         this.pause();
+        this.clearLanes();
         this.selectedClips.set(new Set());
         this.selectedJoin.set(null);
         this.playheadTime.set(0);
@@ -398,6 +418,7 @@ export class CutRoomComponent {
       this.pause();
       this.endDrag();
       this.endTransitionDrag();
+      this.clearLanes();
       void this.audio?.ctx.close().catch(error => console.warn('Cut Room preview: audio context did not close:', error));
     });
   }
@@ -537,6 +558,24 @@ export class CutRoomComponent {
     this.commit(next, this.addLabel(rows.length));
   }
 
+  /** Highlights dropped above or below the storyline: connected clips in that lane from `start` (selected). */
+  connectRows(rows: readonly HighlightRow[], lane: number, start: number): void {
+    if (!this.ready() || !rows.length) return;
+    const before = this.project();
+    const known = new Set(before ? allClips(before).map(c => c.id) : []);
+    const next = connectHighlights(this.state(), this.highlightsOf(rows), this.durationOf, lane, start);
+    const n = rows.length;
+    const where = lane > 0 ? 'above' : 'below';
+    this.commit(next, `Connect ${n === 1 ? 'highlight' : `${n} highlights`} ${where} the storyline`);
+    const after = openProject(next);
+    const added = after ? allClips(after).filter(c => !known.has(c.id)).map(c => c.id) : [];
+    if (added.length) {
+      this.selectedClips.set(new Set(added));
+      this.clipAnchor = added[0];
+      this.selectedJoin.set(null);
+    }
+  }
+
   onHighlightPick(e: { key: string; additive: boolean; range: boolean; order: string[] }): void {
     const next = pickKeys(e.order, this.selectedKeys(), this.keyAnchor, e.key, e);
     this.selectedKeys.set(next.selected);
@@ -612,7 +651,7 @@ export class CutRoomComponent {
     const ev = e.event;
     // Dragging a selected row takes the whole selection; another row goes alone.
     const rows = this.selectedKeys().has(e.row.key) ? this.selectedRows() : [e.row];
-    this.drag.set({ rows, key: e.row.key, x0: ev.clientX, y0: ev.clientY, x: ev.clientX, y: ev.clientY, moved: false, gap: null, seam: null });
+    this.drag.set({ rows, key: e.row.key, x0: ev.clientX, y0: ev.clientY, x: ev.clientX, y: ev.clientY, moved: false, target: null });
     this.zone.runOutsideAngular(() => {
       window.addEventListener('pointermove', this.onDragMove);
       window.addEventListener('pointerup', this.onDragUp);
@@ -625,15 +664,23 @@ export class CutRoomComponent {
     if (!d) return;
     if (!d.moved && Math.hypot(ev.clientX - d.x0, ev.clientY - d.y0) < DRAG_THRESHOLD_PX) return;
     ev.preventDefault();
-    const target = this.timeline?.dropTargetAt(ev.clientX, ev.clientY) ?? null;
-    this.zone.run(() => this.drag.set({ ...d, moved: true, x: ev.clientX, y: ev.clientY, gap: target?.gap ?? null, seam: target?.seam ?? null }));
+    const target = this.timeline?.dropTargetAt(ev.clientX, ev.clientY, this.rowsLength(d.rows)) ?? null;
+    this.zone.run(() => this.drag.set({ ...d, moved: true, x: ev.clientX, y: ev.clientY, target }));
   };
+
+  /** How long these highlights run end to end as clips (each at least the shortest clip). */
+  private rowsLength(rows: readonly HighlightRow[]): number {
+    return rows.reduce((t, r) => t + Math.max(MIN_CLIP_SECONDS, Math.abs(r.highlight.endTime - r.highlight.startTime)), 0);
+  }
 
   private readonly onDragUp = () => {
     const d = this.drag();
     this.zone.run(() => {
       this.endDrag();
-      if (d?.moved && d.gap !== null) this.addRows(d.rows, d.gap);
+      const target = d?.moved ? d.target : null;
+      if (!d || !target) return;
+      if ('gap' in target) this.addRows(d.rows, target.gap);
+      else this.connectRows(d.rows, target.lane, target.start);
     });
   };
 
@@ -646,9 +693,17 @@ export class CutRoomComponent {
     window.removeEventListener('pointercancel', this.onDragCancel);
   }
 
-  readonly externalDropAt = computed(() => {
+  readonly externalDrop = computed<TimelineDrop | null>(() => {
     const d = this.drag();
-    return d?.moved ? d.seam : null;
+    return d?.moved ? d.target : null;
+  });
+
+  readonly dragActive = computed(() => !!this.drag()?.moved);
+
+  /** What the drag's ghost says about where the highlights would go. */
+  readonly dragWhere = computed(() => {
+    const t = this.drag()?.target;
+    return t && 'lane' in t ? (t.lane > 0 ? 'connected above: picture and sound' : 'connected below: sound only') : null;
   });
 
   readonly draggingKey = computed(() => (this.drag()?.moved ? this.drag()!.key : null));
@@ -656,7 +711,7 @@ export class CutRoomComponent {
   // ── The timeline: selection, joins, removal ───────────────────────────────
   /** A click on a clip selects it (Cmd toggles, Shift ranges); it leaves the playhead where it is, as in Final Cut. */
   onClipClick(e: { id: string; additive: boolean; range: boolean }): void {
-    const order = this.project()?.clips.map(c => c.id) ?? [];
+    const order = clipOrder(this.project());
     const next = pickKeys(order, this.selectedIds(), this.clipAnchor, e.id, { additive: e.additive || e.range, range: e.range });
     this.selectedClips.set(next.selected);
     this.clipAnchor = next.anchor;
@@ -745,7 +800,7 @@ export class CutRoomComponent {
             disabled: !joins, reason: 'A project\'s first clip has no join before it',
           })),
         ]
-      : [{ kind: 'item', id: 'all', label: 'Select All', shortcut: '⌘A', disabled: !this.project()?.clips.length }];
+      : [{ kind: 'item', id: 'all', label: 'Select All', shortcut: '⌘A', disabled: !clipOrder(this.project()).length }];
     this.menus.open({ x: e.x, y: e.y }, entries, choice => this.zone.run(() => {
       if (choice === 'remove') this.removeSelected();
       else if (choice === 'all') this.selectAll();
@@ -796,25 +851,55 @@ export class CutRoomComponent {
     this.selectedJoin.set(null);
   }
 
-  /** Cmd-B: cut the clip under the playhead there, whatever the tool. */
+  /**
+   * Cmd-B, whatever the tool, as in Final Cut: cut the selected clips under the playhead there (in
+   * any lane), or with none of them under it, the storyline clip under it. One step; the second
+   * halves are selected. Those that can't be cut there are left whole, and said.
+   */
   bladeAtPlayhead(): void {
     const layout = this.layout();
-    const t = this.playheadTime();
-    const p = layout.clips.find(c => t > c.start && t < c.end);
-    if (!p) {
+    const p = this.project();
+    if (!this.ready() || !p) return;
+    const targets = bladeTargets(layout, this.selectedIds(), this.playheadTime());
+    if (!targets.length) {
       if (layout.clips.length) this.notifications.info("Can't split there", 'Put the playhead inside a clip to cut it there.', true);
       return;
     }
-    this.splitAt(p.clip.id, p.clip.in + (t - p.start));
+    if (targets.length === 1) {
+      this.splitAt(targets[0].id, targets[0].time);
+      return;
+    }
+    let next = p;
+    const halves: string[] = [];
+    const problems: string[] = [];
+    for (const t of targets) {
+      const problem = splitProblem(next, t.id, t.time);
+      if (problem) {
+        problems.push(problem);
+        continue;
+      }
+      const id = newId('clip');
+      next = splitClip(next, t.id, t.time, id);
+      halves.push(id);
+    }
+    if (problems.length) this.notifications.info(halves.length ? 'Some clips were not split' : "Can't split there", problems[0], true);
+    if (!halves.length) return;
+    this.commit(replaceProject(this.state(), next), 'Blade');
+    this.selectedClips.set(new Set(halves));
+    this.clipAnchor = halves[0];
+    this.selectedJoin.set(null);
   }
 
   // ── Clipboard (Cmd-C, Cmd-X, Cmd-V) and copying to another project ─────────
-  /** Cmd-C: the selected clips, in play order with the joins between them, to the Cut Room's clipboard. */
+  /**
+   * Cmd-C: the selected clips to the Cut Room's clipboard: storyline clips in play order with the
+   * joins between them and the clips connected to them, and connected clips on their own.
+   */
   copySelected(): boolean {
     const p = this.project();
     const ids = this.selectedIds();
     if (!p || !ids.size) return false;
-    this.clipboard.set(copyClips(p, ids));
+    this.clipboard.set(copySelection(p, ids));
     return true;
   }
 
@@ -833,19 +918,19 @@ export class CutRoomComponent {
    * it as an imported source.
    */
   paste(): void {
-    const clips = this.clipboard.clips();
+    const copied = this.clipboard.clips();
     const own = this.videoId();
     const p = this.project();
-    if (!this.ready() || !clips.length || !own) return;
+    if (!this.ready() || !hasCopied(copied) || !own) return;
     if (!p) {
       this.notifications.info('Nothing to paste into', 'Open a project (or make one with ⌘N) to paste clips into it.', true);
       return;
     }
     const gap = pasteGap(this.layout(), this.playheadTime());
-    const next = pasteIntoOpen(this.state(), clips, gap, own);
-    const pasted = openProject(next)!.clips.slice(gap, gap + clips.length).map(c => c.id);
-    this.commit(next, clips.length === 1 ? 'Paste clip' : `Paste ${clips.length} clips`);
-    for (const c of clips) if (c.videoId !== own) this.sources.infoOf(c.videoId);
+    const { state: next, ids: pasted } = pasteIntoOpen(this.state(), copied, gap, this.playheadTime(), own);
+    const n = copied.clips.length + copied.connected.length;
+    this.commit(next, n === 1 ? 'Paste clip' : `Paste ${n} clips`);
+    for (const c of [...copied.clips, ...copied.connected]) if (c.videoId !== own) this.sources.infoOf(c.videoId);
     this.selectedClips.set(new Set(pasted));
     this.clipAnchor = pasted[0] ?? null;
     this.selectedJoin.set(null);
@@ -916,7 +1001,7 @@ export class CutRoomComponent {
 
   private selectAll(): void {
     this.selectedJoin.set(null);
-    this.selectedClips.set(new Set(this.project()?.clips.map(c => c.id) ?? []));
+    this.selectedClips.set(new Set(clipOrder(this.project())));
   }
 
   // ── Export ────────────────────────────────────────────────────────────────
@@ -968,7 +1053,7 @@ export class CutRoomComponent {
     const own = this.videoId();
     const out = new Map<string, Array<{ startSeconds: number; endSeconds: number }>>();
     out.set(own ?? '', this.muteSections().map(m => ({ startSeconds: m.startSeconds, endSeconds: m.endSeconds })));
-    for (const id of new Set(projects.flatMap(p => p.clips.map(c => c.videoId)))) {
+    for (const id of new Set(projects.flatMap(p => allClips(p).map(c => c.videoId)))) {
       if (id === own) continue;
       const info = this.sources.infoOf(id)();
       if (info.status === 'loading') return 'Still reading the other videos these clips come from; try again in a moment.';
@@ -1079,6 +1164,7 @@ export class CutRoomComponent {
     const p = layout.clips[clipIndexAt(layout, t)];
     if (p) this.cue(p.clip.videoId, p.clip.in + Math.max(0, Math.min(p.end, t) - p.start), false);
     this.applyLook();
+    this.syncLanes();
   }
 
   togglePlay(): void {
@@ -1100,6 +1186,7 @@ export class CutRoomComponent {
     const p = layout.clips[this.piece];
     this.cue(p.clip.videoId, p.clip.in + (this.playheadTime() - p.start), true);
     this.applyLook();
+    this.syncLanes();
     this.timeline?.refresh();
     cancelAnimationFrame(this.raf);
     this.zone.runOutsideAngular(() => { this.raf = requestAnimationFrame(this.tick); });
@@ -1110,6 +1197,7 @@ export class CutRoomComponent {
     this.rateIndex = 0;
     cancelAnimationFrame(this.raf);
     this.previewRef?.nativeElement.pause();
+    for (const m of this.laneMedia.values()) m.el.pause();
   }
 
   /** P: Play through on or off (it applies at once, also while playing). Remembered for next time. */
@@ -1146,6 +1234,7 @@ export class CutRoomComponent {
           this.playheadTime.set(Math.max(p.start, Math.min(p.end, p.start + (src - p.clip.in))));
         }
         this.applyLook();
+        this.syncLanes();
         this.timeline?.refresh();
       });
     }
@@ -1158,6 +1247,9 @@ export class CutRoomComponent {
     const level = Math.max(0, this.volume()) * look.gain;
     if (this.audio) this.audio.gain.gain.value = level;
     else if (this.previewRef) this.previewRef.nativeElement.volume = Math.min(1, level);
+    // Connected clips: the volume, never the storyline's fades (the export mixes them in after its joins).
+    if (this.audio) this.audio.lanes.gain.value = Math.max(0, this.volume());
+    for (const m of this.laneMedia.values()) if (!m.routed) m.el.volume = Math.min(1, Math.max(0, this.volume()));
   }
 
   /** Route the preview through a gain node, so it can be louder than 100% like Scout. */
@@ -1169,12 +1261,109 @@ export class CutRoomComponent {
       const gain = ctx.createGain();
       ctx.createMediaElementSource(video).connect(gain);
       gain.connect(ctx.destination);
+      const lanes = ctx.createGain();
+      lanes.connect(ctx.destination);
       video.volume = 1;
-      this.audio = { ctx, gain };
+      this.audio = { ctx, gain, lanes };
+      for (const m of this.laneMedia.values()) this.routeLane(m);
     } catch (error) {
       // The element still plays at up to 100% through its own volume.
       console.warn('Cut Room preview: no Web Audio, volume capped at 100%:', error);
     }
+  }
+
+  // ── Connected clips in the preview ────────────────────────────────────────
+  /**
+   * Put the connected clips' media where the playhead is: one video element per connected clip
+   * playing now (or starting within LANE_PREROLL_SECONDS, loaded and cued at its in point so it
+   * starts on time), layered over the storyline's picture. The highest lane above the storyline
+   * playing now shows (it covers the rest, as in the export); every one plays its sound (lanes
+   * below are sound only). Paused or scrubbing: each is put on the frame under the playhead.
+   * Playing: each plays along, put back when it drifts more than LANE_DRIFT_SECONDS.
+   */
+  private syncLanes(): void {
+    const layout = this.layout();
+    const t = this.playheadTime();
+    const playing = this.playing();
+    const now = connectedAt(layout, t);
+    const soon = layout.connected.filter(p => p.start > t && p.start - t <= LANE_PREROLL_SECONDS && p.start < layout.duration);
+    const top = now.filter(p => p.lane > 0).reduce<PlacedConnected | null>((best, p) => (!best || p.lane > best.lane ? p : best), null);
+    const wanted = new Set([...now, ...soon].map(p => p.clip.id));
+    for (const [id, m] of this.laneMedia) {
+      const placed = layout.connected.find(p => p.clip.id === id);
+      if (!wanted.has(id) || placed?.clip.videoId !== m.videoId) this.dropLane(id);
+    }
+    for (const p of [...now, ...soon]) {
+      const m = this.laneMedia.get(p.clip.id) ?? this.makeLane(p);
+      if (!m) continue;
+      const active = t >= p.start;
+      const at = active ? p.clip.in + (t - p.start) : p.clip.in;
+      m.el.style.visibility = top && p.clip.id === top.clip.id ? 'visible' : 'hidden';
+      m.el.style.zIndex = String(Math.max(0, p.lane));
+      if (m.el.readyState < 1) {
+        m.pending = at;
+        continue;
+      }
+      const drift = Math.abs(m.el.currentTime - at);
+      if (!(active && playing) ? drift > 0.04 : drift > LANE_DRIFT_SECONDS) m.el.currentTime = at;
+      if (active && playing) {
+        m.el.playbackRate = L_RATES[this.rateIndex];
+        if (m.el.paused) m.el.play().catch(error => {
+          if ((error as DOMException)?.name !== 'AbortError') console.warn('Cut Room preview: a connected clip did not play:', error);
+        });
+      } else if (!m.el.paused) m.el.pause();
+    }
+  }
+
+  /** A video element for a connected clip, over the storyline's picture (null when its video can't be streamed). */
+  private makeLane(p: PlacedConnected): LaneMedia | null {
+    const host = this.lanesRef?.nativeElement;
+    const url = this.urlOf(p.clip.videoId);
+    if (!host || !url) return null;
+    const el = document.createElement('video');
+    el.preload = 'auto';
+    el.playsInline = true;
+    // Made here, not by the template, so styled here: the full frame, fitted, on black (it covers).
+    Object.assign(el.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', objectFit: 'contain', background: '#000', visibility: 'hidden' });
+    const m: LaneMedia = { el, videoId: p.clip.videoId, routed: false, pending: null };
+    el.addEventListener('loadedmetadata', () => {
+      if (m.pending !== null) el.currentTime = m.pending;
+      m.pending = null;
+      this.zone.run(() => this.syncLanes());
+    });
+    el.addEventListener('error', () => console.warn(`Cut Room preview: a connected clip's video did not load (${el.error?.message || el.error?.code})`));
+    el.src = url;
+    host.appendChild(el);
+    this.laneMedia.set(p.clip.id, m);
+    this.routeLane(m);
+    el.volume = m.routed ? 1 : Math.min(1, Math.max(0, this.volume()));
+    return m;
+  }
+
+  /** Send a connected clip's sound through the preview's Web Audio graph (once there is one). */
+  private routeLane(m: LaneMedia): void {
+    if (!this.audio || m.routed) return;
+    try {
+      this.audio.ctx.createMediaElementSource(m.el).connect(this.audio.lanes);
+      m.el.volume = 1;
+      m.routed = true;
+    } catch (error) {
+      console.warn('Cut Room preview: a connected clip plays at up to 100%:', error);
+    }
+  }
+
+  private dropLane(id: string): void {
+    const m = this.laneMedia.get(id);
+    if (!m) return;
+    this.laneMedia.delete(id);
+    m.el.pause();
+    m.el.removeAttribute('src');
+    m.el.load();
+    m.el.remove();
+  }
+
+  private clearLanes(): void {
+    for (const id of [...this.laneMedia.keys()]) this.dropLane(id);
   }
 
   // ── Snap to words (N): trims land on the transcript's words; Scout shares the toggle ──
@@ -1193,7 +1382,7 @@ export class CutRoomComponent {
     // on the page, or nothing to copy or paste, they are left alone for the Edit menu to do.
     if (meta && !event.altKey && !event.shiftKey && (key === 'c' || key === 'x' || key === 'v')) {
       if (textHasKeys(event.target)) return;
-      const has = key === 'v' ? this.clipboard.clips().length > 0 && !!this.project() : this.selectedIds().size > 0;
+      const has = key === 'v' ? hasCopied(this.clipboard.clips()) && !!this.project() : this.selectedIds().size > 0;
       if (!has) return;
       event.preventDefault();
       if (key === 'c') this.copySelected();
@@ -1258,6 +1447,7 @@ export class CutRoomComponent {
         this.rateIndex = Math.min(L_RATES.length - 1, this.rateIndex + 1);
         const video = this.previewRef?.nativeElement;
         if (video) video.playbackRate = L_RATES[this.rateIndex];
+        for (const m of this.laneMedia.values()) m.el.playbackRate = L_RATES[this.rateIndex];
       } else {
         this.play();
       }

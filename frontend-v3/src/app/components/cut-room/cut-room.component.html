@@ -51,6 +51,8 @@
           <video #preview class="viewer-video" [class.idle]="!layout().clips.length" preload="auto" playsinline
                  (loadedmetadata)="onPreviewLoaded()" (error)="onPreviewError()" (click)="togglePlay()"></video>
           <div class="fade-overlay" [style.opacity]="black()"></div>
+          <!-- Connected clips above the storyline cover its picture here (made by syncLanes); over the fade, as in the export -->
+          <div #lanes class="lanes"></div>
           @if (!layout().clips.length) {
             <div class="viewer-empty">{{ project() ? 'This project is empty' : 'Nothing to preview yet' }}</div>
           }
@@ -112,12 +114,12 @@
   <div class="tl-tools">
     <button type="button" class="tb icon" [class.on]="tool() === 'select'" [attr.aria-pressed]="tool() === 'select'" aria-label="Select tool"
             (click)="setTool('select')"
-            title="Select (A): click a clip, ⌘-click for more, drag across empty space for several. Drag a side to trim, a clip to move it, off the timeline to remove it, onto a project to copy it there.">
+            title="Select (A): click a clip, ⌘-click for more, drag across empty space for several. Drag a side to trim, a clip to move it (up or down out of the storyline to connect it above or below, back down onto it to put it in), off the timeline to remove it, onto a project to copy it there.">
       <ui-icon name="arrow" [size]="16" />
     </button>
     <button type="button" class="tb icon" [class.on]="tool() === 'blade'" [attr.aria-pressed]="tool() === 'blade'" aria-label="Blade tool"
             (click)="setTool('blade')"
-            title="Blade (B): click a clip to cut it in two there. ⌘B cuts the clip under the playhead with any tool.">
+            title="Blade (B): click a clip to cut it in two there. ⌘B cuts the selected clips under the playhead, else the storyline clip under it, with any tool.">
       <ui-icon name="blade" [size]="16" />
     </button>
     <span class="sep"></span>
@@ -185,7 +187,8 @@
     [projectAt]="projectAt"
     [playheadTime]="playheadTime()"
     [playing]="playing()"
-    [externalDropAt]="externalDropAt()"
+    [externalDrop]="externalDrop()"
+    [dragActive]="dragActive()"
     [emptyText]="emptyText()"
     (edit)="onProjectEdit($event)"
     (seek)="seekTo($event)"
@@ -213,13 +216,16 @@
   }
   @if (drag(); as d) {
     @if (d.moved) {
-      <div class="drag-ghost" [class.out]="d.gap === null" [style.left.px]="d.x + 12" [style.top.px]="d.y + 12">
-        @if (d.gap === null) {
+      <div class="drag-ghost" [class.out]="d.target === null" [style.left.px]="d.x + 12" [style.top.px]="d.y + 12">
+        @if (d.target === null) {
           Drop it on the timeline
         } @else if (d.rows.length > 1) {
           {{ d.rows.length }} highlights
         } @else {
           {{ d.rows[0].highlight.description }}
+        }
+        @if (dragWhere(); as where) {
+          <span class="where">· {{ where }}</span>
         }
       </div>
     }

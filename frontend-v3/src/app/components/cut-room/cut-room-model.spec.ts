@@ -5,7 +5,8 @@ import {
   projectById, projectExportState, projectFromSelection, projectLength, projectsFromEach, projectsUsing, removeClips,
   removeHighlightEverywhere, removeSource, renameProject, replaceProject, setJoins, setOpenProject, toStored, trimClip,
   usageLabel, videosUsed, withExportsOf, DEFAULT_JOIN, JOIN_SECONDS, copyClips, copyToProject, joinProblem, nearestSeam, pasteClips,
-  pasteGap, pasteIntoOpen, splitClip, splitProblem,
+  pasteGap, pasteIntoOpen, splitClip, splitProblem, CutRoomState as State, MIN_CLIP_SECONDS, bladeTargets, clipOrder, connectHighlights,
+  connectedAt, copySelection, laneMove, liftClip, lowerClip, moveConnected, pasteCopied, projectFingerprint, settleConnected, trimConnected,
 } from './cut-room-model';
 
 /** Ids p1, p2, ... and c1, c2, ... in the order they are made (after `prefix`, for a second series). */
@@ -300,6 +301,15 @@ describe('Cut Room projects', () => {
       expect(s.sources).toEqual(['v2']);
     });
 
+    it('a version 3 Cut Room (before connected clips) reads as having none', () => {
+      const raw = { ...toStored(coldOpen()), version: 3 } as any;
+      for (const p of raw.projects) delete p.connected;
+      const s = parseCutRoomState(JSON.parse(JSON.stringify(raw)));
+      expect(order(openProject(s))).toEqual(['a', 'b', 'c']);
+      expect(openProject(s)!.connected).toEqual([]);
+      expect(s.version).toBe(4);
+    });
+
     it('an older Cut Room, null or garbage reads as empty', () => {
       expect(parseCutRoomState({ version: 2, clips: {}, items: [], files: [] })).toBe(EMPTY_CUT_ROOM);
       expect(parseCutRoomState(null)).toBe(EMPTY_CUT_ROOM);
@@ -409,10 +419,11 @@ describe('Cut Room projects', () => {
     it('a paste from another video\'s Cut Room lists that video as a source', () => {
       const s = coldOpen();
       const other = clipFromHighlight(X, DUR, 'x1');
-      const next = pasteIntoOpen(s, [other], null, 'v1', ids('n'));
+      const { state: next, ids: pasted } = pasteIntoOpen(s, { clips: [other], connected: [] }, null, 0, 'v1', ids('n'));
       expect(order(openProject(next))).toEqual(['a', 'b', 'c', 'x']);
+      expect(pasted).toEqual(['nc1']);
       expect(next.sources).toEqual(['v2']);
-      expect(pasteIntoOpen(s, [], null, 'v1')).toBe(s);
+      expect(pasteIntoOpen(s, { clips: [], connected: [] }, null, 0, 'v1').state).toBe(s);
     });
 
     it('copies to the end of another project, leaving the open one as it is', () => {
@@ -424,6 +435,256 @@ describe('Cut Room projects', () => {
       expect(projectById(next, 'p2')!.clips.map(c => [c.id, c.sectionId, c.join])).toEqual([['nc1', 'b', null], ['nc2', 'c', 'cut']]);
       expect(copyToProject(s, 'p1', ['c1'])).toBe(s);
       expect(copyToProject(s, 'gone', ['c1'])).toBe(s);
+    });
+  });
+
+  // ── Connected clips: lanes above and below the storyline ──────────────────
+  // coldOpen's storyline: a (c1) 0-100, b (c2) 100-160, c (c3) 160-220. X is 30 s of v2.
+  describe('connected clips', () => {
+    /** Each connected clip of the open project: [id, lane, start, end, anchor]. */
+    const lanes = (s: State) => layoutProject(openProject(s)).connected.map(p => [p.clip.id, p.lane, p.start, p.end, p.clip.anchorId]);
+    const Y = hl('y', 10, 20, 'v2', 'Music');
+    /** coldOpen with X connected above a at 50 (k1: 50-80). */
+    const withX = (lane = 1, t = 50) => connectHighlights(coldOpen(), [X], durationOf, lane, t, ids('k'));
+    const p = (s: State) => openProject(s)!;
+
+    describe('placing', () => {
+      it('a highlight dropped above or below connects to the storyline clip it starts over, at its place on it', () => {
+        expect(lanes(withX())).toEqual([['kc1', 1, 50, 80, 'c1']]);
+        expect(lanes(withX(-1, 130))).toEqual([['kc1', -1, 130, 160, 'c2']]);
+        expect(p(withX()).connected[0]).toEqual(jasmine.objectContaining({ videoId: 'v2', sectionId: 'x', in: 40, out: 70, offset: 50 }));
+        // The storyline is as it was.
+        expect(order(p(withX()))).toEqual(['a', 'b', 'c']);
+      });
+
+      it('several go one after another from the drop', () => {
+        const s = connectHighlights(coldOpen(), [X, Y], durationOf, 2, 90, ids('k'));
+        expect(lanes(s)).toEqual([['kc1', 2, 90, 120, 'c1'], ['kc2', 2, 120, 130, 'c2']]);
+      });
+
+      it('starts inside the storyline: a drop past its end is held a second before it (the clip may hang past)', () => {
+        expect(lanes(withX(1, 500))).toEqual([['kc1', 1, 219, 249, 'c3']]);
+        expect(lanes(withX(1, -20))).toEqual([['kc1', 1, 0, 30, 'c1']]);
+      });
+
+      it('with nothing to connect to (no storyline, no project, lane 0) they go onto the storyline', () => {
+        const empty = createProject(EMPTY_CUT_ROOM, 'p1');
+        expect(p(connectHighlights(empty, [X], durationOf, 1, 0, ids('k'))).clips.map(c => c.sectionId)).toEqual(['x']);
+        expect(openProject(connectHighlights(EMPTY_CUT_ROOM, [X], durationOf, 1, 0, ids('k')))!.clips.length).toBe(1);
+        expect(order(p(connectHighlights(coldOpen(), [X], durationOf, 0, 0, ids('k'))))).toEqual(['a', 'b', 'c', 'x']);
+      });
+    });
+
+    describe('lanes', () => {
+      it('a clip dropped onto an occupied spot goes to the next free lane outward; edge to edge shares the lane', () => {
+        let s = withX();
+        s = connectHighlights(s, [X], durationOf, 1, 60, ids('m'));
+        s = connectHighlights(s, [X], durationOf, 1, 80, ids('n'));
+        s = connectHighlights(s, [X], durationOf, -1, 60, ids('o'));
+        s = connectHighlights(s, [X], durationOf, -1, 70, ids('q'));
+        expect(lanes(s).map(([id, lane]) => [id, lane])).toEqual([['kc1', 1], ['mc1', 2], ['nc1', 1], ['oc1', -1], ['qc1', -2]]);
+      });
+
+      it('laneMove steps over the storyline', () => {
+        expect(laneMove(1, 1)).toBe(2);
+        expect(laneMove(1, -1)).toBe(-1);
+        expect(laneMove(-1, 1)).toBe(1);
+        expect(laneMove(-2, 3)).toBe(2);
+        expect(laneMove(3, 0)).toBe(3);
+      });
+    });
+
+    describe('connected to their storyline clip', () => {
+      it('move with it when it moves, keeping their place on it', () => {
+        const s = withX();
+        const moved = moveClip(p(s), 'c1', 2);
+        expect(moved.clips.map(c => c.sectionId)).toEqual(['b', 'c', 'a']);
+        expect(lanes(replaceProject(s, moved))).toEqual([['kc1', 1, 170, 200, 'c1']]);
+      });
+
+      it('move when a clip before it is trimmed, and stay put when their own is trimmed at its start', () => {
+        const s = connectHighlights(coldOpen(), [X], durationOf, 1, 110, ids('k')); // over b, 10 s in
+        expect(lanes(replaceProject(s, trimClip(p(s), 'c1', 'out', 150, DUR)))).toEqual([['kc1', 1, 60, 90, 'c2']]);
+        expect(lanes(replaceProject(s, trimClip(p(s), 'c2', 'in', 520, DUR)))).toEqual([['kc1', 1, 110, 140, 'c2']]);
+      });
+
+      it('go to the clip they now start over when theirs is trimmed out from under them', () => {
+        const s = withX(); // 50 s into a
+        expect(lanes(replaceProject(s, trimClip(p(s), 'c1', 'out', 130, DUR)))).toEqual([['kc1', 1, 50, 80, 'c2']]);
+        expect(p(replaceProject(s, trimClip(p(s), 'c1', 'out', 130, DUR))).connected[0].offset).toBe(20);
+      });
+
+      it('are deleted with it; deleting one of them leaves the storyline alone', () => {
+        const s = withX();
+        expect(removeClips(p(s), ['c1']).connected).toEqual([]);
+        expect(removeClips(p(s), ['c2']).connected.length).toBe(1);
+        const gone = removeClips(p(s), ['kc1']);
+        expect(gone.connected).toEqual([]);
+        expect(gone.clips).toBe(p(s).clips);
+        // Scout's untick takes them too.
+        expect(openProject(removeHighlightEverywhere(s, 'v2', 'x'))!.connected).toEqual([]);
+      });
+
+      it('a blade through their clip leaves them on the half they are over', () => {
+        const s = withX(); // 50 s into a (100-200 source)
+        const cut = splitClip(p(s), 'c1', 140, 'h');
+        expect(lanes(replaceProject(s, cut))).toEqual([['kc1', 1, 50, 80, 'h']]);
+        expect(cut.connected[0].offset).toBe(10);
+        expect(lanes(replaceProject(s, splitClip(p(s), 'c1', 160, 'h')))).toEqual([['kc1', 1, 50, 80, 'c1']]);
+      });
+
+      it('settling with nothing to change changes nothing', () => {
+        const project = p(withX());
+        expect(settleConnected(project)).toBe(project);
+      });
+    });
+
+    describe('moving and trimming them', () => {
+      it('slide along a lane and up or down lanes, stepping over the storyline; where they land on one, they move outward', () => {
+        const s = connectHighlights(withX(), [Y], durationOf, 1, 100, ids('m')); // mc1: 100-110, lane 1
+        expect(lanes(replaceProject(s, moveConnected(p(s), ['kc1'], 10, 0)))).toEqual([['mc1', 1, 100, 110, 'c2'], ['kc1', 1, 60, 90, 'c1']]);
+        expect(lanes(replaceProject(s, moveConnected(p(s), ['kc1'], 0, -1)))).toEqual([['mc1', 1, 100, 110, 'c2'], ['kc1', -1, 50, 80, 'c1']]);
+        // Onto mc1: the moved one gives way.
+        expect(lanes(replaceProject(s, moveConnected(p(s), ['kc1'], 45, 0)))).toEqual([['mc1', 1, 100, 110, 'c2'], ['kc1', 2, 95, 125, 'c1']]);
+        // Several at once keep their spacing.
+        expect(lanes(replaceProject(s, moveConnected(p(s), ['kc1', 'mc1'], 20, 1))).map(([id, lane, start]) => [id, lane, start]))
+          .toEqual([['kc1', 2, 70], ['mc1', 2, 120]]);
+        expect(moveConnected(p(s), ['kc1'], 0, 0)).toBe(p(s));
+      });
+
+      it('trimming the start moves where it starts (its end stays); neither side runs over a clip beside it in its lane', () => {
+        const s = connectHighlights(withX(), [Y], durationOf, 1, 100, ids('m')); // kc1 50-80 (40-70 source), mc1 100-110
+        expect(lanes(replaceProject(s, trimConnected(p(s), 'kc1', 'in', 50, DUR)))[0]).toEqual(['kc1', 1, 60, 80, 'c1']);
+        expect(lanes(replaceProject(s, trimConnected(p(s), 'kc1', 'in', 0, DUR)))[0]).toEqual(['kc1', 1, 10, 80, 'c1']);
+        // Out: stops at mc1's start (20 s more).
+        expect(lanes(replaceProject(s, trimConnected(p(s), 'kc1', 'out', 200, DUR)))[0]).toEqual(['kc1', 1, 50, 100, 'c1']);
+        // mc1's start: as far back as its footage goes (source 0: 10 s earlier) ...
+        expect(lanes(replaceProject(s, trimConnected(p(s), 'mc1', 'in', 0, DUR)))[1]).toEqual(['mc1', 1, 90, 110, 'c1']);
+        // ... and no further than kc1's end, once kc1 is longer.
+        const longer = trimConnected(p(s), 'kc1', 'out', 85, DUR); // kc1 now ends at 95
+        expect(lanes(replaceProject(s, trimConnected(longer, 'mc1', 'in', 0, DUR)))[1]).toEqual(['mc1', 1, 95, 110, 'c1']);
+        // Never under the minimum length; trimClip trims them too.
+        expect(trimConnected(p(s), 'kc1', 'out', 0, DUR).connected[0].out).toBe(40 + MIN_CLIP_SECONDS);
+        expect(trimClip(p(s), 'kc1', 'out', 60, DUR)).toEqual(trimConnected(p(s), 'kc1', 'out', 60, DUR));
+      });
+    });
+
+    describe('in and out of the storyline', () => {
+      it('a storyline clip lifted out closes the gap and connects where it was dropped, its own connected clips going with it', () => {
+        const s = connectHighlights(coldOpen(), [Y], durationOf, 1, 110, ids('k')); // kc1 over b, 10 s in
+        const lifted = liftClip(p(s), 'c2', 1, 100);
+        expect(lifted.clips.map(c => c.sectionId)).toEqual(['a', 'c']);
+        expect(lanes(replaceProject(s, lifted))).toEqual([['c2', 1, 100, 160, 'c3'], ['kc1', 2, 110, 120, 'c3']]);
+        // A drop after the clip lands where that footage is once the gap closes.
+        expect(lanes(replaceProject(s, liftClip(p(s), 'c2', -1, 200)))[0]).toEqual(['c2', -1, 140, 200, 'c3']);
+        // The storyline's only clip stays.
+        const one = replaceProject(s, removeClips(p(s), ['c1', 'c3']));
+        expect(liftClip(p(one), 'c2', 1, 0)).toBe(p(one));
+      });
+
+      it('a connected clip put into the storyline goes in at the seam, meeting the clip before with a cut', () => {
+        const s = connectHighlights(withX(), [Y], durationOf, 1, 170, ids('m')); // mc1 over c
+        const lowered = lowerClip(p(s), 'kc1', 1);
+        expect(lowered.clips.map(c => [c.sectionId, c.join])).toEqual([['a', null], ['x', 'cut'], ['b', 'cut'], ['c', 'cut']]);
+        expect(lowered.clips[1]).toEqual(jasmine.objectContaining({ id: 'kc1', in: 40, out: 70 }));
+        // What was connected after it moves right with its clip.
+        expect(lanes(replaceProject(s, lowered))).toEqual([['mc1', 1, 200, 210, 'c3']]);
+      });
+    });
+
+    describe('blade at the playhead', () => {
+      it('cuts the selected clips under it in any lane, else the storyline clip under it', () => {
+        const layout = layoutProject(p(withX()));
+        expect(bladeTargets(layout, new Set(), 60)).toEqual([{ id: 'c1', time: 160 }]);
+        expect(bladeTargets(layout, new Set(['kc1']), 60)).toEqual([{ id: 'kc1', time: 50 }]);
+        expect(bladeTargets(layout, new Set(['kc1', 'c1']), 60)).toEqual([{ id: 'c1', time: 160 }, { id: 'kc1', time: 50 }]);
+        // Selected but not under the playhead: the storyline's.
+        expect(bladeTargets(layout, new Set(['kc1']), 90)).toEqual([{ id: 'c1', time: 190 }]);
+      });
+
+      it('splits a connected clip into two in its lane, the second starting at the cut', () => {
+        const s = withX();
+        expect(splitProblem(p(s), 'kc1', 50)).toBeNull();
+        expect(splitProblem(p(s), 'kc1', 40.5)).toContain('at least');
+        const cut = splitClip(p(s), 'kc1', 50, 'h');
+        expect(lanes(replaceProject(s, cut))).toEqual([['kc1', 1, 50, 60, 'c1'], ['h', 1, 60, 80, 'c1']]);
+      });
+    });
+
+    describe('copy and paste', () => {
+      it('copying a storyline clip takes its connected clips; a connected clip alone is loose, keeping its spacing', () => {
+        const s = connectHighlights(withX(), [Y], durationOf, -1, 120, ids('m')); // mc1 over b
+        const both = copySelection(p(s), ['c1']);
+        expect(both.clips.map(c => c.id)).toEqual(['c1']);
+        expect(both.connected.map(c => [c.id, c.anchorId, c.offset])).toEqual([['kc1', 'c1', 50]]);
+        const loose = copySelection(p(s), ['mc1', 'kc1']);
+        expect(loose.clips).toEqual([]);
+        expect(loose.connected.map(c => [c.id, c.anchorId, c.offset, c.lane])).toEqual([['kc1', '', 0, 1], ['mc1', '', 70, -1]]);
+      });
+
+      it('pastes storyline clips at the gap with their connected clips, and loose ones at the playhead in their lanes', () => {
+        const s = withX();
+        const copied = copySelection(p(s), ['c1']);
+        const out = pasteCopied(p(s), copied, 3, 0, ids('n'));
+        expect(out.ids).toEqual(['nc1', 'nc2']);
+        expect(lanes(replaceProject(s, out.project))).toEqual([['kc1', 1, 50, 80, 'c1'], ['nc2', 1, 270, 300, 'nc1']]);
+        const loose = pasteCopied(p(s), copySelection(p(s), ['kc1']), null, 150, ids('n'));
+        expect(lanes(replaceProject(s, loose.project))[1]).toEqual(['nc1', 1, 150, 180, 'c2']);
+        // Into an empty project there is nothing to connect to: onto the storyline.
+        const blank = { id: 'e', name: 'E', clips: [], connected: [] };
+        expect(pasteCopied(blank, copySelection(p(s), ['kc1']), null, 0, ids('n')).project.clips.map(c => c.sectionId)).toEqual(['x']);
+      });
+
+      it('copies to another project with the connected clips', () => {
+        let s = createProject(withX(), 'p2', 'Short');
+        s = setOpenProject(s, 'p1');
+        const next = copyToProject(s, 'p2', ['c1'], ids('n'));
+        const target = projectById(next, 'p2')!;
+        expect(target.clips.map(c => c.id)).toEqual(['nc1']);
+        expect(target.connected.map(c => [c.id, c.anchorId, c.offset])).toEqual([['nc2', 'nc1', 50]]);
+      });
+    });
+
+    describe('the rest of the Cut Room sees them', () => {
+      it('selection order: the storyline, then connected clips by start', () => {
+        const s = connectHighlights(withX(), [Y], durationOf, 2, 10, ids('m'));
+        expect(clipOrder(p(s))).toEqual(['c1', 'c2', 'c3', 'mc1', 'kc1']);
+        expect(clipOrder(null)).toEqual([]);
+      });
+
+      it('what plays at a time: none past the storyline\'s end', () => {
+        const layout = layoutProject(p(withX(1, 500)));
+        expect(connectedAt(layout, 219.5).map(c => c.clip.id)).toEqual(['kc1']);
+        expect(connectedAt(layout, 220)).toEqual([]);
+        expect(connectedAt(layout, 218)).toEqual([]);
+      });
+
+      it('kept, used and exported: they count like clips', () => {
+        const s = withX();
+        expect(keptSectionIds(s, 'v2')).toEqual(new Set(['x']));
+        expect(videosUsed(s, 'v1')).toEqual(['v2']);
+        expect(projectFingerprint(p(coldOpen()))).toBe(JSON.stringify(['Cold open', ['cut', 'cut'], p(coldOpen()).clips.map(c => [c.videoId, c.in, c.out])]));
+        expect(projectFingerprint(p(s))).not.toBe(projectFingerprint(p(coldOpen())));
+        expect(projectFingerprint(moveConnected(p(s), ['kc1'], 5, 0))).not.toBe(projectFingerprint(p(s)));
+      });
+
+      it('a duplicate project has its own connected clips, attached to its own clips', () => {
+        const s = duplicateProjects(withX(), ['p1'], ids('d'));
+        const copy = s.projects[1];
+        expect(copy.connected.map(c => [c.id, c.anchorId])).toEqual([['dc4', 'dc1']]);
+      });
+
+      it('round-trip through the stored form; what is malformed is dropped', () => {
+        const s = withX();
+        expect(parseCutRoomState(JSON.parse(JSON.stringify(toStored(s))))).toEqual(s);
+        const raw = toStored(s) as any;
+        raw.projects[0].connected.push(
+          { ...raw.projects[0].connected[0], id: 'bad1', lane: 0 },
+          { ...raw.projects[0].connected[0], id: 'bad2', anchorId: 'nope' },
+          { ...raw.projects[0].connected[0], id: 'c2' },
+        );
+        expect(openProject(parseCutRoomState(raw))!.connected.map(c => c.id)).toEqual(['kc1']);
+      });
     });
   });
 });

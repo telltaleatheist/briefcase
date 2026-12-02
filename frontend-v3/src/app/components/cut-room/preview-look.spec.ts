@@ -6,7 +6,7 @@ const clip = (id: string, start: number, end: number): ProjectClip =>
 
 describe('Cut Room preview look', () => {
   // a (0-10), b (10-20) after a fade, c (20-30) after a cut.
-  const project: CutProject = { id: 'p', name: 'P', clips: [clip('a', 0, 10), { ...clip('b', 100, 110), join: 'fade' }, { ...clip('c', 200, 210), join: 'cut' }] };
+  const project: CutProject = { id: 'p', name: 'P', clips: [clip('a', 0, 10), { ...clip('b', 100, 110), join: 'fade' }, { ...clip('c', 200, 210), join: 'cut' }], connected: [] };
   const layout = layoutProject(project);
 
   it('plays normally away from a join', () => {

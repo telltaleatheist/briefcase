@@ -7,7 +7,9 @@
 // video with its audio, tinted by its category instead of FCP's fixed video violet / audio
 // green), clips laid end to end in play order mid-height (Final Cut's primary storyline),
 // footage trimmed in past the highlight's range hatched, a transition's chip over the seams that
-// have one (a plain cut shows nothing), and the Blade's line.
+// have one (a plain cut shows nothing), and the Blade's line. Connected clips sit in their lanes'
+// rows above (drawn as the storyline's clips are: picture and sound) and below (Final Cut's audio
+// look: green, all waveform), each with its connection line down or up to the storyline at its start.
 //
 // The look itself (palette, clip body, waveform envelope, ellipsis) is shared with Scout's main
 // timeline: components/fcp-look.
@@ -21,7 +23,7 @@ import { rulerTicks } from '../../../core/ruler-ticks';
 import { TimelineScene, SceneClip } from './timeline-scene';
 import { RULER_H, JOIN_W, CUT_CLIP_LABEL_BASELINE, Rect, joinChipRect } from './timeline-metrics';
 import {
-  CLIP_RADIUS, MIN_WAVEFORM_PX, FCP_BG, FCP_LANE_BG, FCP_LABEL, FCP_LABEL_FONT, FCP_ORANGE as ORANGE,
+  CLIP_RADIUS, MIN_WAVEFORM_PX, FCP_AUDIO_GREEN, FCP_BG, FCP_LANE_BG, FCP_LABEL, FCP_LABEL_FONT, FCP_ORANGE as ORANGE,
   clipWave,
 } from '../../fcp-look/fcp-look';
 import { drawWaveEnvelope, drawWaveMessage, ellipsize, fillClipBody, roundRectPath, strokeClipBorder } from '../../fcp-look/fcp-canvas';
@@ -80,15 +82,21 @@ export class TimelineRenderer {
       ctx.textAlign = 'start';
     }
 
+    // Where a drag would put a connected clip: its row, lit, and the clip's span in it.
+    this.drawGhost(ctx, scene, W);
+
+    // The connection lines, under the clips: from each connected clip's start to the storyline.
+    this.drawConnections(ctx, scene, W);
+
     // Clips, then the joins on their seams (a join sits over both clips' edges).
     // A project's clips touch: it is one joined file.
-    scene.clips.forEach(clip => {
+    for (const clip of [...scene.clips, ...scene.connected]) {
       const x0 = this.timeToX(scene, clip.start);
       let x1 = this.timeToX(scene, clip.end);
-      if (x1 < 0 || x0 > W) return; // off-screen
+      if (x1 < 0 || x0 > W) continue; // off-screen
       if (x1 - x0 < 1) x1 = x0 + 1;
       this.drawClip(ctx, scene, clip, x0, x1, x0, x1, W);
-    });
+    }
     scene.clips.forEach((clip, i) => {
       if (!clip.joinBefore || i === 0) return;
       const before = scene.clips[i - 1];
@@ -127,14 +135,16 @@ export class TimelineRenderer {
    */
   private drawClip(ctx: CanvasRenderingContext2D, scene: TimelineScene, clip: SceneClip,
                    x0: number, x1: number, wx0: number, wx1: number, W: number): void {
-    const lane = scene.lane;
+    const lane = clip.geo;
     const top = lane.clipTop;
     const h = lane.clipHeight;
     const w = x1 - x0;
+    // Below the storyline: Final Cut's audio clip, green, whatever its category.
+    const color = clip.audioOnly ? FCP_AUDIO_GREEN : clip.color;
 
     ctx.save();
     if (clip.lifted) ctx.globalAlpha = 0.35;
-    fillClipBody(ctx, x0, top, w, h, clip.color);
+    fillClipBody(ctx, x0, top, w, h, color);
     // The label band.
     ctx.fillStyle = 'rgba(0,0,0,0.22)';
     ctx.fillRect(x0, top, w, lane.labelH);
@@ -147,12 +157,19 @@ export class TimelineRenderer {
     if (addedOut > 0) this.drawHatch(ctx, Math.max(x0, x1 - addedOut * pps), top, Math.min(w, addedOut * pps), h);
 
     // Waveform inside the clip, under the label band, clipped to its rounded rect.
-    this.drawWaveInside(ctx, clip, x0, x1, wx0, wx1, lane.waveTop, lane.waveHeight, W, clipWave(clip.color));
+    this.drawWaveInside(ctx, clip, x0, x1, wx0, wx1, lane.waveTop, lane.waveHeight, W, clipWave(color));
+
+    // Past the storyline's end: not in the file (the export ends with the storyline).
+    if (clip.lane !== 0 && clip.end > scene.storylineEnd) {
+      const cut = Math.max(x0, this.timeToX(scene, scene.storylineEnd));
+      ctx.fillStyle = 'rgba(0,0,0,0.5)';
+      ctx.fillRect(cut, top, x1 - cut, h);
+    }
     ctx.restore();
 
     ctx.save();
     if (clip.lifted) ctx.globalAlpha = 0.35;
-    strokeClipBorder(ctx, x0, top, w, h, clip.color, clip.selected);
+    strokeClipBorder(ctx, x0, top, w, h, color, clip.selected);
     ctx.restore();
 
     this.drawClipLabel(ctx, clip.label, x0, top, w, h, FCP_LABEL, clip.lifted);
@@ -166,6 +183,53 @@ export class TimelineRenderer {
       ctx.fillRect(ex, top, 3, h);
       ctx.restore();
     }
+  }
+
+  /**
+   * Final Cut's connection: a thin line at each connected clip's start from its row to the
+   * storyline's clips, with a dot where it meets them.
+   */
+  private drawConnections(ctx: CanvasRenderingContext2D, scene: TimelineScene, W: number): void {
+    if (!scene.connected.length) return;
+    const story = scene.lane;
+    ctx.save();
+    for (const clip of scene.connected) {
+      const x = Math.round(this.timeToX(scene, clip.start)) + 1.5;
+      if (x < -2 || x > W + 2) continue;
+      const above = clip.lane > 0;
+      const from = above ? clip.geo.clipBottom : clip.geo.clipTop;
+      const to = above ? story.clipTop : story.clipBottom;
+      ctx.globalAlpha = clip.lifted ? 0.35 : 1;
+      ctx.strokeStyle = clip.selected ? ORANGE : 'rgba(255,255,255,0.75)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x, from);
+      ctx.lineTo(x, to);
+      ctx.stroke();
+      ctx.fillStyle = ctx.strokeStyle;
+      ctx.beginPath();
+      ctx.arc(x, to + (above ? 2 : -2), 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /** A connected clip being dragged or dropped: where it would land, as an outlined box in its row. */
+  private drawGhost(ctx: CanvasRenderingContext2D, scene: TimelineScene, W: number): void {
+    const g = scene.ghost;
+    if (!g) return;
+    ctx.save();
+    ctx.fillStyle = 'rgba(74,158,255,0.06)';
+    ctx.fillRect(0, g.geo.laneTop, W, g.geo.laneHeight);
+    const x0 = this.timeToX(scene, g.start);
+    const x1 = Math.max(x0 + 2, this.timeToX(scene, g.end));
+    roundRectPath(ctx, x0, g.geo.clipTop, x1 - x0, g.geo.clipHeight, CLIP_RADIUS);
+    ctx.fillStyle = 'rgba(74,158,255,0.22)';
+    ctx.fill();
+    ctx.strokeStyle = '#4a9eff';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
   }
 
   /** Diagonal hatching over [x, x+w]: footage outside the analysis box. */
@@ -283,13 +347,13 @@ export class TimelineRenderer {
     ctx.restore();
   }
 
-  /** The Blade's line through the clip row where a click would cut (dim where it can't). */
+  /** The Blade's line through the row of the clip it would cut, where a click would cut (dim where it can't). */
   private drawBlade(ctx: CanvasRenderingContext2D, scene: TimelineScene, W: number): void {
     const b = scene.blade;
     if (!b) return;
     const x = Math.round(this.timeToX(scene, b.time)) + 0.5;
     if (x < -1 || x > W + 1) return;
-    const lane = scene.lane;
+    const lane = b.geo ?? scene.lane;
     ctx.save();
     ctx.strokeStyle = b.ok ? '#ffffff' : 'rgba(255,255,255,0.35)';
     ctx.lineWidth = 1;
@@ -349,19 +413,18 @@ export class TimelineRenderer {
   private drawWordMarks(ctx: CanvasRenderingContext2D, scene: TimelineScene, W: number): void {
     const marks = scene.wordMarks;
     if (!marks.length) return;
-    const top = scene.lane.waveTop;
-    const bottom = scene.lane.clipBottom;
     ctx.save();
     ctx.font = '10px -apple-system, "Segoe UI", sans-serif';
     ctx.textBaseline = 'alphabetic';
     marks.forEach((m, i) => {
       const x = Math.round(this.timeToX(scene, m.t)) + 0.5;
       if (x < -1 || x > W + 1) return;
+      const { top, bottom } = m;
       ctx.strokeStyle = 'rgba(255,255,255,0.4)';
       ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bottom); ctx.stroke();
       if (!m.text) return;
-      const next = marks[i + 1];
+      const next = marks[i + 1]?.top === top ? marks[i + 1] : undefined;
       const room = (next ? this.timeToX(scene, next.t) : W) - x - 5;
       if (room < 8) return;
       ctx.fillStyle = 'rgba(255,255,255,0.75)';

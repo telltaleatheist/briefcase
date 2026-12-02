@@ -6,7 +6,7 @@ const clip = (id: string, start: number, end: number): ProjectClip =>
 
 describe('Cut Room playback', () => {
   // A project of four clips: a (0-10), b (10-20), c (20-30), d (30-40).
-  const project: CutProject = { id: 'p', name: 'P', clips: [clip('a', 0, 10), clip('b', 100, 110), clip('c', 200, 210), clip('d', 300, 310)] };
+  const project: CutProject = { id: 'p', name: 'P', clips: [clip('a', 0, 10), clip('b', 100, 110), clip('c', 200, 210), clip('d', 300, 310)], connected: [] };
   const layout = layoutProject(project);
   const ids = (from: number, playThrough: boolean) => {
     const out = [layout.clips[from].clip.id];

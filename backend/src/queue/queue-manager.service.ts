@@ -10,7 +10,7 @@ import { DatabaseService } from '../database/database.service';
 import { FileScannerService } from '../database/file-scanner.service';
 import { ClipExtractorService } from '../library/clip-extractor.service';
 import { FfmpegService } from '../ffmpeg/ffmpeg.service';
-import { storyProblem, type StoryPiece } from '../ffmpeg/story-filtergraph';
+import { overlayProblem, storyProblem, type StoryOverlay, type StoryPiece } from '../ffmpeg/story-filtergraph';
 import { LibraryService } from '../library/library.service';
 import {
   QueueJob,
@@ -2293,7 +2293,7 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
     if (!opts.videoId && job.videoId) opts.videoId = job.videoId;
     if (!opts.videoPath && job.videoPath) opts.videoPath = job.videoPath;
 
-    const problem = storyProblem(opts.pieces, opts.joins);
+    const problem = storyProblem(opts.pieces, opts.joins) ?? overlayProblem(opts.overlays, opts.pieces, opts.joins);
     if (problem) return { success: false, error: problem };
 
     // The library is the truth for where a video lives (see executeExportClip).
@@ -2305,26 +2305,36 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
     const sourcePaths: string[] = [];
     const sourceIndex = new Map<string, number>();
     const pieces: StoryPiece[] = [];
-    for (const [i, piece] of opts.pieces.entries()) {
-      const pieceVideoId = piece.videoId || opts.videoId;
-      let piecePath: string | undefined;
-      if (!pieceVideoId || pieceVideoId === opts.videoId) piecePath = opts.videoPath;
+    // A clip's video's source index (added on first use), or why it can't be read.
+    const sourceFor = (clipVideoId: string | undefined, what: string): number | string => {
+      const id = clipVideoId || opts.videoId;
+      let clipPath: string | undefined;
+      if (!id || id === opts.videoId) clipPath = opts.videoPath;
       else {
-        const video = this.databaseService.getVideoById(pieceVideoId);
-        if (!video?.current_path) {
-          return { success: false, error: `Clip ${i + 1} is from a video that is no longer in the library (${pieceVideoId})` };
-        }
-        piecePath = path.normalize(String(video.current_path));
+        const video = this.databaseService.getVideoById(id);
+        if (!video?.current_path) return `${what} is from a video that is no longer in the library (${id})`;
+        clipPath = path.normalize(String(video.current_path));
       }
-      if (!fs.existsSync(piecePath)) return { success: false, error: `Video file not found: ${piecePath}` };
-      if (!sourceIndex.has(piecePath)) {
-        sourceIndex.set(piecePath, sourcePaths.length);
-        sourcePaths.push(piecePath);
+      if (!clipPath || !fs.existsSync(clipPath)) return `Video file not found: ${clipPath}`;
+      if (!sourceIndex.has(clipPath)) {
+        sourceIndex.set(clipPath, sourcePaths.length);
+        sourcePaths.push(clipPath);
       }
-      pieces.push({ startTime: piece.startTime, endTime: piece.endTime, source: sourceIndex.get(piecePath), muteSections: piece.muteSections });
+      return sourceIndex.get(clipPath)!;
+    };
+    for (const [i, piece] of opts.pieces.entries()) {
+      const source = sourceFor(piece.videoId, `Clip ${i + 1}`);
+      if (typeof source === 'string') return { success: false, error: source };
+      pieces.push({ startTime: piece.startTime, endTime: piece.endTime, source, muteSections: piece.muteSections });
+    }
+    const overlays: StoryOverlay[] = [];
+    for (const [i, o] of (opts.overlays ?? []).entries()) {
+      const source = sourceFor(o.videoId, `Connected clip ${i + 1}`);
+      if (typeof source === 'string') return { success: false, error: source };
+      overlays.push({ startTime: o.startTime, endTime: o.endTime, at: o.at, lane: o.lane, source, muteSections: o.muteSections });
     }
 
-    this.logger.log(`[EXPORT-STORY] "${opts.name}": ${pieces.length} pieces of ${sourcePaths.length} video(s), joins ${opts.joins.join(', ') || 'none'}`);
+    this.logger.log(`[EXPORT-STORY] "${opts.name}": ${pieces.length} pieces and ${overlays.length} connected clips of ${sourcePaths.length} video(s), joins ${opts.joins.join(', ') || 'none'}`);
     try {
       const parentVideoId = this.exportParentId(sourceVideo, opts.videoPath, 'EXPORT-STORY', exportWarnings);
       const parentVideo = parentVideoId ? this.databaseService.getVideoById(parentVideoId) : null;
@@ -2353,6 +2363,7 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
         outputPath,
         pieces,
         joins: opts.joins,
+        overlays,
         crf,
         jobId: job.id,
         onProgress: (progress) => {

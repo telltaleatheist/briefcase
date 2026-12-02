@@ -3,7 +3,10 @@ import {
   JOIN_SECONDS,
   buildStoryArgs,
   buildStoryFiltergraph,
+  fileHasAudio,
   mutesInPiece,
+  overlayLength,
+  overlayProblem,
   storyDuration,
   storyHasAudio,
   storyProblem,
@@ -229,5 +232,108 @@ describe('a project of clips from more than one video', () => {
 
   it('runs as long as the Cut Room says, whichever videos the pieces are from', () => {
     expect(storyDuration(mixed(['crossfade', 'cut']).pieces, ['crossfade', 'cut'])).toBe(34.5);
+  });
+});
+
+describe('connected clips (lanes above and below the storyline)', () => {
+  const OTHER = { path: '/v/broll.mp4', hasAudio: true, fps: '25', width: 1280, height: 720 };
+  /** Two pieces of the stream (10 s + 20 s, a cut: 30 s), with these connected clips. */
+  const withLanes = (overlays: StoryRender['overlays'], over: Partial<StoryRender> = {}): StoryRender =>
+    render(['cut'], { sources: [SOURCE, OTHER], overlays, ...over });
+  const above = { startTime: 5, endTime: 9, source: 1, at: 12, lane: 1 };
+  const below = { startTime: 60, endTime: 80, source: 1, at: 2, lane: -1 };
+
+  it('overlayProblem refuses a connected clip with no length, outside the file or in no lane', () => {
+    const pieces = [P(100, 110), P(500, 520)];
+    expect(overlayProblem(undefined, pieces, ['cut'])).toBeNull();
+    expect(overlayProblem([above, below], pieces, ['cut'])).toBeNull();
+    expect(overlayProblem([{ ...above, endTime: 5 }], pieces, ['cut'])).toMatch(/Connected clip 1 has no length/);
+    expect(overlayProblem([above, { ...below, at: 30 }], pieces, ['cut'])).toMatch(/Connected clip 2 starts outside the project/);
+    expect(overlayProblem([{ ...above, at: -1 }], pieces, ['cut'])).toMatch(/starts outside/);
+    expect(overlayProblem([{ ...above, lane: 0 }], pieces, ['cut'])).toMatch(/in no lane/);
+    expect(overlayProblem([{ ...above, lane: 1.5 }], pieces, ['cut'])).toMatch(/in no lane/);
+    expect(() => buildStoryArgs(withLanes([{ ...above, lane: 0 }]))).toThrow(/in no lane/);
+    expect(() => buildStoryArgs(withLanes([{ ...above, source: 5 }]))).toThrow(/Connected clip 1 names no source video/);
+  });
+
+  it('a connected clip hanging past the storyline is cut off at its end', () => {
+    expect(overlayLength({ ...above, at: 28 }, 30)).toBe(2);
+    expect(overlayLength(above, 30)).toBe(4);
+  });
+
+  it('seeks each connected clip as its own input after the pieces, held to its length in the file', () => {
+    const args = buildStoryArgs(withLanes([above, { ...below, at: 25 }]));
+    const inputs: string[][] = [];
+    args.forEach((a, i) => { if (a === '-i') inputs.push(args.slice(i - 4, i + 2)); });
+    expect(inputs).toEqual([
+      ['-ss', '100.000', '-t', '10.000', '-i', '/v/stream.mp4'],
+      ['-ss', '500.000', '-t', '20.000', '-i', '/v/stream.mp4'],
+      // Lowest lane first: the one below, cut off at the storyline's end (30 - 25).
+      ['-ss', '60.000', '-t', '5.000', '-i', '/v/broll.mp4'],
+      ['-ss', '5.000', '-t', '4.000', '-i', '/v/broll.mp4'],
+    ]);
+    const graphAt = args.indexOf('-filter_complex');
+    expect(args.slice(graphAt + 2, graphAt + 6)).toEqual(['-map', '[ob1]', '-map', '[omix]']);
+  });
+
+  it('lays a lane-above clip\'s fitted picture over the storyline at its time, and mixes every lane\'s sound at unity', () => {
+    const { graph, video, audio } = buildStoryFiltergraph(withLanes([above, below]));
+    const chains = graph.split(';');
+    // The storyline is fitted as a mixed project is (the first source's size, 48 kHz stereo).
+    expect(chains[0]).toContain('scale=1920:1080:force_original_aspect_ratio=decrease');
+    expect(chains[1]).toContain('aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo');
+    // Inputs 0-1 are the pieces; 2 is the clip below (lowest lane first), 3 the clip above.
+    expect(chains).toContain('[2:a]asetpts=PTS-STARTPTS,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad,atrim=duration=20.000,asetpts=PTS-STARTPTS,adelay=delays=2000:all=1[oa0]');
+    expect(graph).not.toContain('[2:v]');
+    expect(chains).toContain('[3:v]setpts=PTS-STARTPTS,scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30000/1001,' +
+      'trim=duration=4.000,setpts=PTS-STARTPTS+12.000/TB,format=yuv420p,settb=AVTB[ov1]');
+    expect(chains).toContain('[jv1][ov1]overlay=eof_action=pass:repeatlast=0[ob1]');
+    expect(chains).toContain('[3:a]asetpts=PTS-STARTPTS,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad,atrim=duration=4.000,asetpts=PTS-STARTPTS,adelay=delays=12000:all=1[oa1]');
+    expect(chains[chains.length - 1]).toBe('[ja1][oa0][oa1]amix=inputs=3:duration=first:dropout_transition=0:normalize=0[omix]');
+    expect([video, audio]).toEqual(['ob1', 'omix']);
+  });
+
+  it('a higher lane is laid on after a lower one, so it covers it', () => {
+    const { graph } = buildStoryFiltergraph(withLanes([{ ...above, lane: 2 }, { ...above, at: 14, lane: 1 }]));
+    expect(graph).toContain('[jv1][ov0]overlay=eof_action=pass:repeatlast=0[ob0]');
+    expect(graph).toContain('[ob0][ov1]overlay=eof_action=pass:repeatlast=0[ob1]');
+    expect(graph).toContain('setpts=PTS-STARTPTS+14.000/TB,format=yuv420p,settb=AVTB[ov0]');
+    expect(graph).toContain('setpts=PTS-STARTPTS+12.000/TB,format=yuv420p,settb=AVTB[ov1]');
+  });
+
+  it('silences a connected clip\'s mutes in its own time', () => {
+    const { graph } = buildStoryFiltergraph(withLanes([{ ...below, muteSections: [{ startSeconds: 55, endSeconds: 61 }] }]));
+    expect(graph).toContain(",volume=enable='between(t,0.000,1.000)':volume=0,adelay=delays=2000:all=1[oa0]");
+  });
+
+  it('a connected clip from a video with no sound adds a picture and nothing to the mix', () => {
+    const r = withLanes([above], { sources: [SOURCE, { ...OTHER, hasAudio: false }] });
+    const { graph, audio } = buildStoryFiltergraph(r);
+    expect(graph).not.toContain('amix');
+    expect(graph).not.toContain('[2:a]');
+    expect(audio).toBe('ja1');
+  });
+
+  it('a storyline with no sound mixes its lanes\' sound over silence the length of the file', () => {
+    const r = withLanes([below], { sources: [{ ...SOURCE, hasAudio: false }, OTHER] });
+    expect(fileHasAudio(r)).toBe(true);
+    const args = buildStoryArgs(r);
+    const at = args.indexOf('anullsrc=r=48000:cl=stereo');
+    // Inputs: the 2 pieces, the clip below, then the silence (30 s).
+    expect(args.slice(at - 5, at + 1)).toEqual(['-f', 'lavfi', '-t', '30.000', '-i', 'anullsrc=r=48000:cl=stereo']);
+    const { graph, audio } = buildStoryFiltergraph(r);
+    expect(graph).toContain('[3:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,asetpts=PTS-STARTPTS[obase]');
+    expect(graph).toContain('[obase][oa0]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[omix]');
+    expect(audio).toBe('omix');
+    expect(args).toContain('-c:a');
+  });
+
+  it('a connected clip too short to show once cut off is left out', () => {
+    const { graph } = buildStoryFiltergraph(withLanes([{ ...above, at: 29.99 }]));
+    expect(graph).not.toContain('overlay');
+  });
+
+  it('leaves a project with no connected clips exactly as before', () => {
+    expect(buildStoryFiltergraph(render(['cut'], { overlays: [] }))).toEqual(buildStoryFiltergraph(render(['cut'])));
   });
 });

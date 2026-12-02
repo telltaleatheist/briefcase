@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from '@jest/globals';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { cutRoomStateError, migrateCutRoomProjects, type StoredCutRoomState } from './cut-room';
+import { cutRoomStateError, migrateCutRoomConnected, migrateCutRoomProjects, type StoredCutRoomState } from './cut-room';
 
 /** Needs a better-sqlite3 built for this Node (see ranker-migration.spec.ts). */
 let Database: any = null;
@@ -18,12 +18,23 @@ const clip = (id: string, videoId: string, at: number, join: 'fade' | 'cut' | 'c
   id, videoId, sectionId: `s-${id}`, in: at, out: at + 10, text: `Clip ${id}`, category: 'hate', boxStart: at, boxEnd: at + 10, join,
 });
 
-/** Two projects in v1's Cut Room, one with a clip from v2, and v2's highlights listed. */
+const connected = (id: string, videoId: string, at: number, anchorId: string, lane: number, offset: number) => {
+  const { join: _join, ...rest } = clip(id, videoId, at);
+  return { ...rest, anchorId, lane, offset };
+};
+
+/**
+ * Two projects in v1's Cut Room, one with a clip from v2 and connected clips (B-roll above c1, music
+ * below c3), and v2's highlights listed.
+ */
 const STATE: StoredCutRoomState = {
-  version: 3,
+  version: 4,
   projects: [
-    { id: 'p1', name: 'Cold open', clips: [clip('c1', 'v1', 100), clip('c2', 'v2', 50, 'crossfade'), clip('c3', 'v1', 300, 'cut')], exported: '["Cold open"]' },
-    { id: 'p2', name: 'Empty', clips: [], exported: null },
+    {
+      id: 'p1', name: 'Cold open', clips: [clip('c1', 'v1', 100), clip('c2', 'v2', 50, 'crossfade'), clip('c3', 'v1', 300, 'cut')], exported: '["Cold open"]',
+      connected: [connected('k1', 'v2', 10, 'c1', 1, 2.5), connected('k2', 'v1', 500, 'c3', -2, 0)],
+    },
+    { id: 'p2', name: 'Empty', clips: [], exported: null, connected: [] },
   ],
   openProjectId: 'p1',
   sources: ['v2'],
@@ -32,13 +43,35 @@ const STATE: StoredCutRoomState = {
 describe('cutRoomStateError: only the shape the Cut Room writes is stored', () => {
   it('accepts its projects, the open one and its sources', () => {
     expect(cutRoomStateError(STATE)).toBeNull();
-    expect(cutRoomStateError({ version: 3, projects: [], openProjectId: null, sources: [] })).toBeNull();
+    expect(cutRoomStateError({ version: 4, projects: [], openProjectId: null, sources: [] })).toBeNull();
+    // A version 3 Cut Room (one still open in an older window) is stored as having no connected clips.
+    expect(cutRoomStateError({ version: 3, projects: [{ id: 'p', name: 'P', clips: [clip('c', 'v1', 0)], exported: null }], openProjectId: null, sources: [] })).toBeNull();
+  });
+
+  it('refuses a connected clip in no lane, attached to no clip of its project, or with no place on it', () => {
+    const bad = (c: object) => ({ ...STATE, projects: [{ ...STATE.projects[0], connected: [{ ...connected('k1', 'v2', 10, 'c1', 1, 2), ...c }] }, STATE.projects[1]] });
+    const where = 'project p1, connected clip 1';
+    expect(cutRoomStateError(bad({}))).toBeNull();
+    expect(cutRoomStateError(bad({ lane: 0 }))).toBe(`${where} is in no lane (a lane is a whole number other than 0)`);
+    expect(cutRoomStateError(bad({ lane: 1.5 }))).toMatch(/is in no lane/);
+    expect(cutRoomStateError(bad({ lane: '1' }))).toMatch(/is in no lane/);
+    expect(cutRoomStateError(bad({ anchorId: 'nope' }))).toBe(`${where} is attached to no clip of the project`);
+    expect(cutRoomStateError(bad({ anchorId: 'k1' }))).toBe(`${where} is attached to no clip of the project`);
+    expect(cutRoomStateError(bad({ offset: -1 }))).toBe(`${where} has no place on its clip`);
+    expect(cutRoomStateError(bad({ offset: Number.NaN }))).toBe(`${where} has no place on its clip`);
+    expect(cutRoomStateError(bad({ offset: Infinity }))).toBe(`${where} has no place on its clip`);
+    expect(cutRoomStateError(bad({ in: 5, out: 5 }))).toBe(`${where} has no length`);
+    expect(cutRoomStateError(bad({ out: Infinity }))).toBe(`${where} has no length`);
+    expect(cutRoomStateError(bad({ videoId: '' }))).toBe(`${where} names no video`);
+    // Its id is its own among the project's clips and connected clips.
+    expect(cutRoomStateError(bad({ id: 'c2' }))).toBe(`${where} has no id of its own`);
+    expect(cutRoomStateError({ ...STATE, projects: [{ ...STATE.projects[0], connected: {} }] })).toBe('project p1: connected must be a list');
   });
 
   it('refuses the old Cut Room and anything malformed, saying what is wrong', () => {
     expect(cutRoomStateError(null)).toBe('state must be an object');
     expect(cutRoomStateError([])).toBe('state must be an object');
-    expect(cutRoomStateError({ version: 2, clips: {}, items: [], files: [] })).toBe('state.version must be 3');
+    expect(cutRoomStateError({ version: 2, clips: {}, items: [], files: [] })).toBe('state.version must be 4');
     expect(cutRoomStateError({ ...STATE, projects: {} })).toBe('state.projects must be a list');
     expect(cutRoomStateError({ ...STATE, sources: ['v2', 'v2'] })).toBe('state.sources lists a video twice');
     expect(cutRoomStateError({ ...STATE, sources: [''] })).toBe('state.sources must be a list of video ids');
@@ -73,20 +106,41 @@ suite('cut room projects in the library database', () => {
 
   const tables = (db: any) => db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'cut_room%' ORDER BY name").all().map((r: any) => r.name);
 
-  it('migration 36: a new library has the project tables and no cut_rooms', async () => {
+  it('migrations 36 and 37: a new library has the project tables, the connected clips\' and no cut_rooms', async () => {
     const { svc, db } = await library();
-    expect(tables(db)).toEqual(['cut_room_clips', 'cut_room_projects', 'cut_room_sources']);
+    expect(tables(db)).toEqual(['cut_room_clips', 'cut_room_connected', 'cut_room_projects', 'cut_room_sources']);
+    expect(migrateCutRoomConnected(db)).toBe(false);
     expect(svc.getCutRoom('v1')).toBeNull();
   });
 
   it('migration 36: an old library loses cut_rooms and what it held, and gains the project tables', async () => {
     const { db } = await library();
-    db.exec('DROP TABLE cut_room_clips; DROP TABLE cut_room_projects; DROP TABLE cut_room_sources;');
+    db.exec('DROP TABLE cut_room_connected; DROP TABLE cut_room_clips; DROP TABLE cut_room_projects; DROP TABLE cut_room_sources;');
     db.exec("CREATE TABLE cut_rooms (video_id TEXT PRIMARY KEY, state TEXT NOT NULL, updated_at TEXT NOT NULL)");
     db.prepare('INSERT INTO cut_rooms VALUES (?, ?, ?)').run('v1', '{"version":2}', 'x');
     expect(migrateCutRoomProjects(db)).toBe(true);
     expect(tables(db)).toEqual(['cut_room_clips', 'cut_room_projects', 'cut_room_sources']);
     expect(migrateCutRoomProjects(db)).toBe(false);
+    expect(migrateCutRoomConnected(db)).toBe(true);
+    expect(tables(db)).toEqual(['cut_room_clips', 'cut_room_connected', 'cut_room_projects', 'cut_room_sources']);
+  });
+
+  it('a version 3 Cut Room is stored, and reads back as version 4 with no connected clips', async () => {
+    const { svc, dbPath } = await library();
+    svc.saveCutRoomAt(dbPath, 'v1', { version: 3, projects: [{ id: 'p', name: 'P', clips: [clip('c', 'v1', 0)], exported: null }], openProjectId: 'p', sources: [] });
+    const read = svc.getCutRoom('v1')!.state;
+    expect(read.version).toBe(4);
+    expect(read.projects[0].connected).toEqual([]);
+  });
+
+  it('connected clips go with their project, and leave when a save drops them', async () => {
+    const { svc, dbPath, db } = await library();
+    svc.saveCutRoomAt(dbPath, 'v1', STATE);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM cut_room_connected').get().n).toBe(2);
+    svc.saveCutRoomAt(dbPath, 'v1', { ...STATE, projects: [{ ...STATE.projects[0], connected: [STATE.projects[0].connected![1]] }] });
+    expect(svc.getCutRoom('v1')!.state.projects[0].connected).toEqual([STATE.projects[0].connected![1]]);
+    svc.saveCutRoomAt(dbPath, 'v1', { ...STATE, projects: [STATE.projects[1]], openProjectId: null });
+    expect(db.prepare('SELECT COUNT(*) AS n FROM cut_room_connected').get().n).toBe(0);
   });
 
   it('saves and reads back the projects in order, their clips with each join, the open one and the sources', async () => {
@@ -107,7 +161,7 @@ suite('cut room projects in the library database', () => {
     expect(svc.recordCutRoomExportAt(dbPath, 'p1', '/clips/Cold open.mp4')).toBe(true);
     const next: StoredCutRoomState = {
       ...STATE,
-      projects: [{ ...STATE.projects[0], name: 'Opening', clips: [STATE.projects[0].clips[1]] }],
+      projects: [{ ...STATE.projects[0], name: 'Opening', clips: [STATE.projects[0].clips[1]], connected: [] }],
       sources: [],
     };
     svc.saveCutRoomAt(dbPath, 'v1', next);
@@ -125,13 +179,13 @@ suite('cut room projects in the library database', () => {
   it('no projects and no sources: nothing is stored', async () => {
     const { svc, dbPath } = await library();
     svc.saveCutRoomAt(dbPath, 'v1', STATE);
-    svc.saveCutRoomAt(dbPath, 'v1', { version: 3, projects: [], openProjectId: null, sources: [] });
+    svc.saveCutRoomAt(dbPath, 'v1', { version: 4, projects: [], openProjectId: null, sources: [] });
     expect(svc.getCutRoom('v1')).toBeNull();
   });
 
   it('refuses a malformed state, a video that is not in the library, and a source that is not', async () => {
     const { svc, dbPath } = await library();
-    expect(() => svc.saveCutRoomAt(dbPath, 'v1', { version: 3 })).toThrow('state.projects must be a list');
+    expect(() => svc.saveCutRoomAt(dbPath, 'v1', { version: 4 })).toThrow('state.projects must be a list');
     expect(() => svc.saveCutRoomAt(dbPath, 'nope', STATE)).toThrow(/FOREIGN KEY/);
     expect(() => svc.saveCutRoomAt(dbPath, 'v1', { ...STATE, sources: ['gone'] })).toThrow(/FOREIGN KEY/);
     // Nothing of the refused save was kept.
@@ -153,7 +207,7 @@ suite('cut room projects in the library database', () => {
   it('a save for another library lands in that library, not the open one', async () => {
     const a = await library(['va']);
     const b = await library(['vb']);
-    const state: StoredCutRoomState = { version: 3, projects: [{ id: 'pa', name: 'A', clips: [clip('c', 'va', 0)], exported: null }], openProjectId: 'pa', sources: [] };
+    const state: StoredCutRoomState = { version: 4, projects: [{ id: 'pa', name: 'A', clips: [clip('c', 'va', 0)], exported: null, connected: [] }], openProjectId: 'pa', sources: [] };
     // b's service now has b open; a's file is closed to it.
     b.svc.saveCutRoomAt(a.dbPath, 'va', state);
     expect(b.svc.getCutRoom('va')).toBeNull();

@@ -1,5 +1,6 @@
 // Ported from ContentStudio's editor (components/editor/timeline/timeline-scene.ts), adapted to
-// the Cut Room: one clip lane holding the open project's clips in play order, joins at its seams.
+// the Cut Room: the storyline holding the open project's clips in play order, joins at its seams,
+// and its connected clips in lanes above and below it.
 //
 // Everything one frame of the timeline needs, and nothing else.
 //
@@ -32,10 +33,22 @@ export interface SceneClip {
   joinSelected: boolean;
   /** Being dragged along the timeline: drawn faint where it was. */
   lifted: boolean;
+  /** Its lane (0: the storyline) and that lane's row. */
+  lane: number;
+  geo: StorylineGeometry;
+  /** A clip below the storyline: sound only, drawn as Final Cut draws audio. */
+  audioOnly: boolean;
 }
 
 export interface TimelineScene {
+  /** The storyline's clips. */
   clips: SceneClip[];
+  /** The connected clips, each in its lane's row. */
+  connected: SceneClip[];
+  /** Where the storyline ends (timeline seconds): a connected clip past it is drawn dimmed there (the export ends there). */
+  storylineEnd: number;
+  /** Where a drag would put a connected clip: its lane's row and its span (timeline seconds), or null. */
+  ghost: { geo: StorylineGeometry; start: number; end: number } | null;
   scrollOffset: number;
   pxPerSec: number;
   playheadTime: number;
@@ -48,11 +61,11 @@ export interface TimelineScene {
   /** A transition dragged from the browser: the seam it would land on (timeline seconds), and whether it fits there. */
   dropSeam: { time: number; ok: boolean } | null;
   /** The Blade under the pointer: where it would cut (timeline seconds), dim where it can't. */
-  blade: { time: number; ok: boolean } | null;
+  blade: { time: number; ok: boolean; geo?: StorylineGeometry } | null;
   /** The clip side being trimmed or under the pointer, drawn lit. */
   activeEdge: { clipId: string; side: 'in' | 'out' } | null;
   /** Where a trimmed edge has snapped to a word (timeline seconds): the snap line. Null: none. */
   snapAt: number | null;
-  /** Zoomed in: each word's start in the clips (timeline seconds), with its text when there is room. */
-  wordMarks: Array<{ t: number; text: string | null }>;
+  /** Zoomed in: each word's start in the clips (timeline seconds), with its text when there is room, in its clip's row. */
+  wordMarks: Array<{ t: number; text: string | null; top: number; bottom: number }>;
 }

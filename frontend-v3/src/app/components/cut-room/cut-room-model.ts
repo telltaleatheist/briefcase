@@ -14,6 +14,16 @@
 // from, its in/out, text and category), so the same highlight can be in many projects, or twice in
 // one, and changing a project never changes another. A clip's in/out are SOURCE-video seconds of
 // its own video, and may reach past its highlight's range into the footage around it.
+//
+// A project's clips are its PRIMARY STORYLINE (`clips`, end to end in play order). Its CONNECTED
+// clips (`connected`) sit in lanes above (+1, +2, ...) and below (-1, -2, ...) it, exactly as Final
+// Cut's connected clips do: each is attached to the storyline clip it starts over (its anchor) at
+// `offset` seconds from that clip's start, so whatever moves, trims or deletes the anchor carries
+// it along (deleting the anchor deletes it). Above: its picture covers the storyline's for its
+// length (higher lanes cover lower) and its sound is mixed in. Below: its sound only. Two clips
+// never overlap in one lane: the one placed later moves outward to the next free lane. A
+// connected clip may hang past the storyline's end; the file ends with the storyline (the export
+// cuts it off there).
 
 /** How two clips meet in the joined file. */
 export type JoinKind = 'fade' | 'cut' | 'crossfade';
@@ -44,8 +54,8 @@ export const JOIN_LABEL: Record<JoinKind, string> = {
 
 export const JOIN_NAME: Record<JoinKind, string> = { fade: 'Fade', cut: 'Cut', crossfade: 'Crossfade' };
 
-/** The stored document's version. */
-export const CUT_ROOM_VERSION = 3;
+/** The stored document's version: 4 has connected clips (a version 3 document reads as having none). */
+export const CUT_ROOM_VERSION = 4;
 
 /** What a new blank project is called (then "Untitled Project 2", ...). */
 export const UNTITLED = 'Untitled Project';
@@ -73,15 +83,30 @@ export interface ProjectClip {
   join: JoinKind | null;
 }
 
+/**
+ * A connected clip: a clip in a lane above or below the storyline (Final Cut's), attached to the
+ * storyline clip it starts over.
+ */
+export interface ConnectedClip extends Omit<ProjectClip, 'join'> {
+  /** Above the storyline (+1, +2, ...: picture and sound) or below it (-1, -2, ...: sound only). Never 0. */
+  lane: number;
+  /** The storyline clip it is attached to (its connection point is at its own start). */
+  anchorId: string;
+  /** Seconds from the anchor's start on the timeline to its own start (0 .. the anchor's length). */
+  offset: number;
+}
+
 export interface CutProject {
   id: string;
   name: string;
-  /** Play order. */
+  /** The primary storyline, in play order. */
   clips: ProjectClip[];
+  /** The connected clips, in the order they were placed (a later one gives way in a lane). */
+  connected: ConnectedClip[];
 }
 
 export interface CutRoomState {
-  version: 3;
+  version: 4;
   /** In the order the Projects list shows them. */
   projects: CutProject[];
   /** The project the timeline shows (one at a time), or null. */
@@ -92,7 +117,7 @@ export interface CutRoomState {
   exported: Record<string, string>;
 }
 
-export const EMPTY_CUT_ROOM: CutRoomState = Object.freeze({ version: 3, projects: [], openProjectId: null, sources: [], exported: {} }) as CutRoomState;
+export const EMPTY_CUT_ROOM: CutRoomState = Object.freeze({ version: 4, projects: [], openProjectId: null, sources: [], exported: {} }) as CutRoomState;
 
 /** A highlight as the Cut Room needs it (a Scout row fits), with the video it is from. */
 export interface CutSource {
@@ -145,9 +170,19 @@ export function projectLength(project: CutProject): number {
   return joinedLength(project.clips.map(clipLength), projectJoins(project));
 }
 
-/** The projects using a highlight (a clip of it, from its video), in list order. */
+/** Every clip of a project: the storyline's, then the connected ones. */
+export function allClips(project: CutProject): Array<ProjectClip | ConnectedClip> {
+  return [...project.clips, ...project.connected];
+}
+
+/** Whether a clip is a connected one (it has a lane). */
+export function isConnected(clip: ProjectClip | ConnectedClip): clip is ConnectedClip {
+  return 'lane' in clip;
+}
+
+/** The projects using a highlight (a clip of it, from its video, in any lane), in list order. */
 export function projectsUsing(state: CutRoomState, videoId: string, sectionId: string): CutProject[] {
-  return state.projects.filter(p => p.clips.some(c => c.videoId === videoId && c.sectionId === sectionId));
+  return state.projects.filter(p => allClips(p).some(c => c.videoId === videoId && c.sectionId === sectionId));
 }
 
 /** Where a highlight is used, as its row says: "in Cold open", "in 3 projects", or null. */
@@ -170,34 +205,67 @@ export interface PlacedClip {
   joinBefore: JoinKind | null;
 }
 
+/** A connected clip where it sits: timeline seconds, and its lane. */
+export interface PlacedConnected {
+  clip: ConnectedClip;
+  start: number;
+  end: number;
+  lane: number;
+}
+
 export interface TimelineLayout {
+  /** The storyline. */
   clips: PlacedClip[];
   /** One per clip: where it starts and ends. */
   pieces: Array<{ start: number; end: number }>;
+  /** The storyline's length: the project's (a connected clip hanging past it is cut off there). */
   duration: number;
+  /** The connected clips, in the project's order. */
+  connected: PlacedConnected[];
+}
+
+/** The storyline's clips end to end, from the clips alone. */
+function layoutStoryline(clips: readonly ProjectClip[]): PlacedClip[] {
+  const out: PlacedClip[] = [];
+  let t = 0;
+  clips.forEach((clip, i) => {
+    const len = clipLength(clip);
+    out.push({ clip, start: t, end: t + len, pieceIndex: i, joinBefore: i > 0 ? clip.join ?? DEFAULT_JOIN : null });
+    t += len;
+  });
+  return out;
 }
 
 /**
- * The project's clips laid end to end in play order. A crossfade's overlap is not drawn (the clips
- * sit side by side with the join between them); projectLength is the exported length.
+ * The project's clips laid end to end in play order, and each connected clip at its anchor's start
+ * plus its offset. A crossfade's overlap is not drawn (the clips sit side by side with the join
+ * between them); projectLength is the exported length.
  */
 export function layoutProject(project: CutProject | null): TimelineLayout {
-  const clips: PlacedClip[] = [];
-  let t = 0;
-  (project?.clips ?? []).forEach((clip, i) => {
-    const len = clipLength(clip);
-    clips.push({ clip, start: t, end: t + len, pieceIndex: i, joinBefore: i > 0 ? clip.join ?? DEFAULT_JOIN : null });
-    t += len;
-  });
-  return { clips, pieces: clips.map(c => ({ start: c.start, end: c.end })), duration: t };
+  const clips = layoutStoryline(project?.clips ?? []);
+  const starts = new Map(clips.map(p => [p.clip.id, p.start] as const));
+  const connected: PlacedConnected[] = [];
+  for (const c of project?.connected ?? []) {
+    const at = starts.get(c.anchorId);
+    if (at === undefined) continue;
+    connected.push({ clip: c, start: at + c.offset, end: at + c.offset + clipLength(c), lane: c.lane });
+  }
+  const duration = clips.length ? clips[clips.length - 1].end : 0;
+  return { clips, pieces: clips.map(c => ({ start: c.start, end: c.end })), duration, connected };
+}
+
+/** The connected clips playing at timeline time `t` (inside the storyline: none past its end). */
+export function connectedAt(layout: TimelineLayout, t: number): PlacedConnected[] {
+  if (t >= layout.duration) return [];
+  return layout.connected.filter(p => t >= p.start && t < p.end);
 }
 
 // ── Scout's view of it ──────────────────────────────────────────────────────
 
-/** The highlights of `videoId` used in any project: Scout's ticks ("kept"). */
+/** The highlights of `videoId` used in any project (in any lane): Scout's ticks ("kept"). */
 export function keptSectionIds(state: CutRoomState, videoId: string): Set<string> {
   const out = new Set<string>();
-  for (const p of state.projects) for (const c of p.clips) if (c.videoId === videoId) out.add(c.sectionId);
+  for (const p of state.projects) for (const c of allClips(p)) if (c.videoId === videoId) out.add(c.sectionId);
   return out;
 }
 
@@ -206,7 +274,7 @@ export function keptSpans(state: CutRoomState, videoId: string): Array<{ id: str
   const seen = new Set<string>();
   const out: Array<{ id: string; startTime: number; endTime: number }> = [];
   for (const p of state.projects) {
-    for (const c of p.clips) {
+    for (const c of allClips(p)) {
       const key = `${c.sectionId}|${c.in}|${c.out}`;
       if (c.videoId !== videoId || seen.has(key)) continue;
       seen.add(key);
@@ -246,7 +314,7 @@ export function setOpenProject(state: CutRoomState, id: string | null): CutRoomS
 
 /** A new blank project at the end of the list, opened. */
 export function createProject(state: CutRoomState, id: string, name = UNTITLED): CutRoomState {
-  const project: CutProject = { id, name: uniqueName(state, cleanName(name) || UNTITLED), clips: [] };
+  const project: CutProject = { id, name: uniqueName(state, cleanName(name) || UNTITLED), clips: [], connected: [] };
   return { ...state, projects: [...state.projects, project], openProjectId: id };
 }
 
@@ -269,10 +337,12 @@ export function duplicateProjects(state: CutRoomState, ids: readonly string[], m
   for (const p of state.projects) {
     projects.push(p);
     if (!picked.has(p.id)) continue;
+    const ids = new Map(p.clips.map(c => [c.id, makeId('clip')] as const));
     const copy: CutProject = {
       id: makeId('project'),
       name: uniqueName({ ...state, projects: [...state.projects, ...copies] }, `${p.name} copy`),
-      clips: p.clips.map(c => ({ ...c, id: makeId('clip') })),
+      clips: p.clips.map(c => ({ ...c, id: ids.get(c.id)! })),
+      connected: p.connected.map(c => ({ ...c, id: makeId('clip'), anchorId: ids.get(c.anchorId) ?? c.anchorId })),
     };
     copies.push(copy);
     projects.push(copy);
@@ -343,8 +413,9 @@ function settleJoins(clips: ProjectClip[]): ProjectClip[] {
   return changed ? out : clips;
 }
 
+/** The project with this storyline, its connected clips settled onto it (see settleConnected). */
 function withClips(project: CutProject, clips: ProjectClip[]): CutProject {
-  return { ...project, clips: settleJoins(clips) };
+  return settleConnected({ ...project, clips: settleJoins(clips) });
 }
 
 /**
@@ -398,18 +469,23 @@ export function projectFromSelection(state: CutRoomState, highlights: readonly S
   return replaceProject(next, insertClips(openProject(next)!, clips));
 }
 
-/** Take clips out of a project (their highlights stay listed, as they always do). */
+/**
+ * Take clips out of a project, storyline or connected (their highlights stay listed, as they
+ * always do). A storyline clip takes its connected clips with it, as in Final Cut.
+ */
 export function removeClips(project: CutProject, clipIds: readonly string[]): CutProject {
   const gone = new Set(clipIds);
-  if (!project.clips.some(c => gone.has(c.id))) return project;
-  return withClips(project, project.clips.filter(c => !gone.has(c.id)));
+  if (!allClips(project).some(c => gone.has(c.id))) return project;
+  const connected = project.connected.filter(c => !gone.has(c.id));
+  if (!project.clips.some(c => gone.has(c.id))) return { ...project, connected };
+  return withClips({ ...project, connected }, project.clips.filter(c => !gone.has(c.id)));
 }
 
 /** Take every clip of a highlight out of every project (Scout's untick). */
 export function removeHighlightEverywhere(state: CutRoomState, videoId: string, sectionId: string): CutRoomState {
   let next = state;
   for (const p of state.projects) {
-    const ids = p.clips.filter(c => c.videoId === videoId && c.sectionId === sectionId).map(c => c.id);
+    const ids = allClips(p).filter(c => c.videoId === videoId && c.sectionId === sectionId).map(c => c.id);
     if (ids.length) next = replaceProject(next, removeClips(p, ids));
   }
   return next;
@@ -434,6 +510,7 @@ export function moveClip(project: CutProject, clipId: string, gap: number): CutP
  * minimum length. Later clips ripple by construction: the timeline lays clips end to end.
  */
 export function trimClip(project: CutProject, clipId: string, side: 'in' | 'out', time: number, duration: number): CutProject {
+  if (project.connected.some(c => c.id === clipId)) return trimConnected(project, clipId, side, time, duration);
   const at = project.clips.findIndex(c => c.id === clipId);
   const clip = project.clips[at];
   if (!clip || !Number.isFinite(time)) return project;
@@ -444,7 +521,7 @@ export function trimClip(project: CutProject, clipId: string, side: 'in' | 'out'
   if (next.in === clip.in && next.out === clip.out) return project;
   const clips = [...project.clips];
   clips[at] = next;
-  return { ...project, clips };
+  return settleConnected({ ...project, clips });
 }
 
 /**
@@ -494,12 +571,13 @@ export function nearestSeam(layout: TimelineLayout, t: number, maxSeconds: numbe
  * crossfades on its outer seams room in the halves they now touch.
  */
 export function splitProblem(project: CutProject, clipId: string, time: number): string | null {
-  const clip = project.clips.find(c => c.id === clipId);
+  const clip = allClips(project).find(c => c.id === clipId);
   if (!clip) return 'That clip is no longer in the project';
   if (!Number.isFinite(time) || time <= clip.in || time >= clip.out) return 'Split inside the clip';
   if (time - clip.in < MIN_CLIP_SECONDS || clip.out - time < MIN_CLIP_SECONDS) {
     return `Both halves of a split need at least ${MIN_CLIP_SECONDS}s: move the blade further from the clip's ends`;
   }
+  if (isConnected(clip)) return null;
   const split = splitClip(project, clipId, time, `${clipId}:split`);
   const at = split.clips.findIndex(c => c.id === clipId);
   return joinsProblem(split.clips, at) ?? joinsProblem(split.clips, at + 1);
@@ -513,12 +591,33 @@ export function splitProblem(project: CutProject, clipId: string, time: number):
  * can't be made (see splitProblem).
  */
 export function splitClip(project: CutProject, clipId: string, time: number, newClipId: string): CutProject {
+  const k = project.connected.findIndex(c => c.id === clipId);
+  if (k >= 0) {
+    // A connected clip: the second half starts where the cut is, in the same lane.
+    const c = project.connected[k];
+    if (!(time - c.in >= MIN_CLIP_SECONDS) || !(c.out - time >= MIN_CLIP_SECONDS)) return project;
+    const halves: ConnectedClip[] = [{ ...c, out: time }, { ...c, id: newClipId, in: time, offset: c.offset + (time - c.in) }];
+    return settleConnected({ ...project, connected: [...project.connected.slice(0, k), ...halves, ...project.connected.slice(k + 1)] });
+  }
   const at = project.clips.findIndex(c => c.id === clipId);
   const clip = project.clips[at];
   if (!clip || !(time - clip.in >= MIN_CLIP_SECONDS) || !(clip.out - time >= MIN_CLIP_SECONDS)) return project;
   const first: ProjectClip = { ...clip, out: time };
   const second: ProjectClip = { ...clip, id: newClipId, in: time, join: 'cut' };
-  return { ...project, clips: [...project.clips.slice(0, at), first, second, ...project.clips.slice(at + 1)] };
+  // What was connected past the cut is now over the second half: settling attaches it there.
+  return settleConnected({ ...project, clips: [...project.clips.slice(0, at), first, second, ...project.clips.slice(at + 1)] });
+}
+
+/**
+ * ⌘B, Final Cut's Blade at the playhead: the selected clips under the playhead (any lane), or
+ * with none of them there, the storyline clip under it. Each with the source time to cut at.
+ */
+export function bladeTargets(layout: TimelineLayout, selected: ReadonlySet<string>, t: number): Array<{ id: string; time: number }> {
+  const inside = (p: { start: number; end: number }) => t > p.start && t < p.end;
+  const placed = [...layout.clips, ...layout.connected];
+  const picked = placed.filter(p => selected.has(p.clip.id) && inside(p));
+  const targets = picked.length ? picked : layout.clips.filter(inside);
+  return targets.map(p => ({ id: p.clip.id, time: p.clip.in + (t - p.start) }));
 }
 
 // ── Copy, cut, paste, copy to another project ─────────────────────────────
@@ -545,10 +644,91 @@ export function copyClips(project: CutProject, clipIds: Iterable<string>): Proje
  * them stay as they were copied; the clip after them keeps the join into it.
  */
 export function pasteClips(project: CutProject, clips: readonly ProjectClip[], gap: number | null = null, makeId: NewId = newId): CutProject {
-  if (!clips.length) return project;
+  return pasteStoryline(project, clips, gap, makeId).project;
+}
+
+/** pasteClips, saying each pasted clip's new id (by its copied id) and where the pasted run starts. */
+function pasteStoryline(
+  project: CutProject, clips: readonly ProjectClip[], gap: number | null, makeId: NewId,
+): { project: CutProject; ids: Map<string, string>; gap: number } {
   const g = gap === null ? project.clips.length : Math.max(0, Math.min(project.clips.length, Math.round(gap)));
-  const pasted = clips.map((c, i) => ({ ...c, id: makeId('clip'), join: i === 0 ? 'cut' as const : c.join ?? DEFAULT_JOIN }));
-  return withClips(project, [...project.clips.slice(0, g), ...pasted, ...project.clips.slice(g)]);
+  const ids = new Map<string, string>();
+  if (!clips.length) return { project, ids, gap: g };
+  const pasted = clips.map((c, i) => {
+    const id = makeId('clip');
+    ids.set(c.id, id);
+    return { ...c, id, join: i === 0 ? 'cut' as const : c.join ?? DEFAULT_JOIN };
+  });
+  return { project: withClips(project, [...project.clips.slice(0, g), ...pasted, ...project.clips.slice(g)]), ids, gap: g };
+}
+
+/**
+ * What Cmd-C, Cmd-X and a drag onto another project take: storyline clips (copyClips) with every
+ * clip connected to them (still attached: `anchorId` is the copied clip's id), and the selected
+ * connected clips whose anchor stays behind ("loose": `anchorId` '', `offset` from the first
+ * loose one's start, so they keep their spacing).
+ */
+export interface CopiedClips {
+  clips: ProjectClip[];
+  connected: ConnectedClip[];
+}
+
+export const NO_COPIED: CopiedClips = Object.freeze({ clips: [], connected: [] }) as CopiedClips;
+
+export function copySelection(project: CutProject, clipIds: Iterable<string>): CopiedClips {
+  const ids = new Set(clipIds);
+  const clips = copyClips(project, ids);
+  const copied = new Set(clips.map(c => c.id));
+  const layout = layoutProject(project);
+  const attached = project.connected.filter(c => copied.has(c.anchorId)).map(c => ({ ...c }));
+  const loose = layout.connected.filter(p => ids.has(p.clip.id) && !copied.has(p.clip.anchorId));
+  const from = Math.min(...loose.map(p => p.start));
+  return {
+    clips,
+    connected: [
+      ...attached,
+      ...[...loose].sort((a, b) => a.start - b.start).map(p => ({ ...p.clip, anchorId: '', offset: p.start - from })),
+    ],
+  };
+}
+
+/** Whether there is anything copied. */
+export function hasCopied(copied: CopiedClips): boolean {
+  return copied.clips.length + copied.connected.length > 0;
+}
+
+/**
+ * Put copied clips into a project, each with a new id: the storyline clips at `gap` (pasteClips),
+ * with the clips connected to them still connected to them; the loose connected clips at timeline
+ * time `at` in their lanes (keeping their spacing). Into a project with no storyline, the loose
+ * ones go onto the storyline instead (there is nothing to connect them to). Also: the ids of the
+ * pasted clips, in order.
+ */
+export function pasteCopied(
+  project: CutProject, copied: CopiedClips, gap: number | null, at: number, makeId: NewId = newId,
+): { project: CutProject; ids: string[] } {
+  const story = pasteStoryline(project, copied.clips, gap, makeId);
+  let next = story.project;
+  const out = [...story.ids.values()];
+  const attached = copied.connected.filter(c => story.ids.has(c.anchorId));
+  const loose = copied.connected.filter(c => !story.ids.has(c.anchorId));
+  if (attached.length) {
+    const pasted = attached.map(c => ({ ...c, id: makeId('clip'), anchorId: story.ids.get(c.anchorId)! }));
+    out.push(...pasted.map(c => c.id));
+    next = settleConnected({ ...next, connected: [...next.connected, ...pasted] });
+  }
+  if (loose.length) {
+    if (!next.clips.length) {
+      const asClips = loose.map(c => storylineClip(c, makeId('clip')));
+      out.push(...asClips.map(c => c.id));
+      next = insertClips(next, asClips);
+    } else {
+      const placed = loose.map(c => ({ clip: { ...c, id: makeId('clip') }, start: at + c.offset }));
+      out.push(...placed.map(p => p.clip.id));
+      next = placeConnected(next, placed);
+    }
+  }
+  return { project: next, ids: out };
 }
 
 /**
@@ -577,22 +757,29 @@ export function pasteGap(layout: TimelineLayout, t: number): number {
  * from another video does.
  */
 export function pasteIntoOpen(
-  state: CutRoomState, clips: readonly ProjectClip[], gap: number | null, ownVideoId: string, makeId: NewId = newId,
-): CutRoomState {
+  state: CutRoomState, copied: CopiedClips, gap: number | null, at: number, ownVideoId: string, makeId: NewId = newId,
+): { state: CutRoomState; ids: string[] } {
   const project = openProject(state);
-  if (!project || !clips.length) return state;
-  let next = replaceProject(state, pasteClips(project, clips, gap, makeId));
-  for (const c of clips) next = addSource(next, c.videoId, ownVideoId);
-  return next;
+  if (!project || !hasCopied(copied)) return { state, ids: [] };
+  const pasted = pasteCopied(project, copied, gap, at, makeId);
+  let next = replaceProject(state, pasted.project);
+  for (const c of [...copied.clips, ...copied.connected]) next = addSource(next, c.videoId, ownVideoId);
+  return { state: next, ids: pasted.ids };
 }
 
-/** Copy clips of the open project to the end of another project (a drag onto its row). The open project stays as it is. */
+/**
+ * Copy clips of the open project to the end of another project (a drag onto its row), with the
+ * clips connected to them; loose connected clips go at the start of what was pasted (or of the
+ * project, when only connected clips were). The open project stays as it is.
+ */
 export function copyToProject(state: CutRoomState, projectId: string, clipIds: readonly string[], makeId: NewId = newId): CutRoomState {
   const from = openProject(state);
   const to = projectById(state, projectId);
   if (!from || !to || to.id === from.id) return state;
-  const clips = copyClips(from, clipIds);
-  return clips.length ? replaceProject(state, pasteClips(to, clips, null, makeId)) : state;
+  const copied = copySelection(from, clipIds);
+  if (!hasCopied(copied)) return state;
+  const at = copied.clips.length ? layoutProject(to).duration : 0;
+  return replaceProject(state, pasteCopied(to, copied, null, at, makeId).project);
 }
 
 /** Set the join into each of these clips (a project's first clip has none: it is skipped). */
@@ -627,6 +814,219 @@ export function commonJoin(project: CutProject, clipIds: readonly string[]): Joi
   return kinds.size === 1 ? [...kinds][0] : null;
 }
 
+// ── Connected clips (lanes above and below the storyline) ─────────────────
+
+/** Overlap closer than this (seconds) is no overlap: clips placed edge to edge share a lane. */
+const LANE_EPS = 1e-6;
+
+/** The latest a connected clip may start: inside the storyline, with a second of it to run over. */
+function latestStart(storylineLength: number): number {
+  return Math.max(0, storylineLength - MIN_CLIP_SECONDS);
+}
+
+/** The storyline clip timeline time `t` is over (held inside the storyline), and how far into it. */
+function anchorAt(placed: readonly PlacedClip[], t: number): { anchorId: string; offset: number } | null {
+  if (!placed.length) return null;
+  const end = placed[placed.length - 1].end;
+  const time = Math.max(0, Math.min(t, latestStart(end)));
+  const p = placed.find(c => time < c.end) ?? placed[placed.length - 1];
+  return { anchorId: p.clip.id, offset: Math.max(0, time - p.start) };
+}
+
+/** The next lane outward from `lane` (away from the storyline). */
+function outward(lane: number): number {
+  return lane > 0 ? lane + 1 : lane - 1;
+}
+
+/**
+ * Connected clips after any change: Final Cut's rules, applied in the project's order.
+ *   - One whose anchor is gone goes too (deleting a storyline clip deletes what is connected to it).
+ *   - One whose start is no longer over its anchor (the anchor was trimmed or split under it) is
+ *     attached to the storyline clip it now starts over, where it is (held inside the storyline).
+ *   - No storyline: none.
+ *   - Two in one lane may not overlap: the later one moves outward to the next lane it fits in.
+ * The same project when nothing changed.
+ */
+export function settleConnected(project: CutProject): CutProject {
+  if (!project.connected.length) return project;
+  const placed = layoutStoryline(project.clips);
+  const byId = new Map(placed.map(p => [p.clip.id, p] as const));
+  const lanes = new Map<number, Array<[number, number]>>();
+  const fits = (lane: number, a: number, b: number) =>
+    !(lanes.get(lane) ?? []).some(([x, y]) => a < y - LANE_EPS && b > x + LANE_EPS);
+  let changed = false;
+  const out: ConnectedClip[] = [];
+  for (const c of project.connected) {
+    const anchor = byId.get(c.anchorId);
+    if (!anchor || !Number.isInteger(c.lane) || c.lane === 0) {
+      changed = true;
+      continue;
+    }
+    let next = c;
+    const anchorLength = anchor.end - anchor.start;
+    if (!(c.offset >= 0) || c.offset >= anchorLength - LANE_EPS) {
+      const to = anchorAt(placed, anchor.start + Math.max(0, c.offset))!;
+      next = { ...next, ...to };
+    }
+    const start = byId.get(next.anchorId)!.start + next.offset;
+    const end = start + clipLength(next);
+    let lane = next.lane;
+    while (!fits(lane, start, end)) lane = outward(lane);
+    if (lane !== next.lane) next = { ...next, lane };
+    if (next !== c) changed = true;
+    const used = lanes.get(lane) ?? [];
+    used.push([start, end]);
+    lanes.set(lane, used);
+    out.push(next);
+  }
+  return changed ? { ...project, connected: out } : project;
+}
+
+/**
+ * Connected clips at timeline times (each `start`), in their lanes, after the project's own: each
+ * attached to the storyline clip it starts over (a start past the storyline is held inside it),
+ * and moved outward where its lane is taken. Unchanged with no storyline to connect to.
+ */
+export function placeConnected(project: CutProject, placed: ReadonlyArray<{ clip: ConnectedClip; start: number }>): CutProject {
+  const story = layoutStoryline(project.clips);
+  if (!story.length || !placed.length) return project;
+  const added = placed.map(({ clip, start }) => ({ ...clip, ...anchorAt(story, start)! }));
+  return settleConnected({ ...project, connected: [...project.connected, ...added] });
+}
+
+/** A connected clip as a storyline clip (no join yet: insertClips gives it one). */
+function storylineClip(c: ConnectedClip, id: string = c.id): ProjectClip {
+  const { lane: _lane, anchorId: _anchor, offset: _offset, ...rest } = c;
+  return { ...rest, id, join: null };
+}
+
+/** A storyline clip as a connected clip in `lane` (its place is set when it is placed). */
+function connectedClip(c: ProjectClip, lane: number, id: string = c.id): ConnectedClip {
+  const { join: _join, ...rest } = c;
+  return { ...rest, id, lane, anchorId: '', offset: 0 };
+}
+
+/**
+ * Highlights dropped above or below the storyline (`lane`, non-zero) at timeline time `t`: connected
+ * clips one after another from there, in the order given, as one change. With no project open, or
+ * an empty storyline (nothing to connect to), they go onto the storyline instead (addHighlights).
+ */
+export function connectHighlights(
+  state: CutRoomState, highlights: readonly SourcedHighlight[], durationOf: DurationOf, lane: number, t: number, makeId: NewId = newId,
+): CutRoomState {
+  const project = openProject(state);
+  if (!highlights.length) return state;
+  if (!project?.clips.length || !Number.isInteger(lane) || lane === 0) return addHighlights(state, highlights, durationOf, null, makeId);
+  let start = t;
+  const placed = highlights.map(h => {
+    const clip = connectedClip(clipFromHighlight(h, durationOf(h.videoId), makeId('clip')), lane);
+    const at = { clip, start };
+    start += clipLength(clip);
+    return at;
+  });
+  return replaceProject(state, placeConnected(project, placed));
+}
+
+/** Lanes counted without the storyline's row: +1 is 0, +2 is 1, -1 is -1, -2 is -2. */
+export function laneStep(lane: number): number {
+  return lane > 0 ? lane - 1 : lane;
+}
+
+/** The lane `steps` lanes from `lane`, stepping over the storyline (from +1 down one is -1). */
+export function laneMove(lane: number, steps: number): number {
+  const i = laneStep(lane) + Math.round(steps);
+  return i >= 0 ? i + 1 : i;
+}
+
+/**
+ * Move connected clips by `dt` seconds along the timeline and `dLanes` lanes (laneMove: up is
+ * positive, stepping over the storyline, so a clip dragged from above to below becomes sound
+ * only). They are placed again after the rest, so where one lands on another it is the moved one
+ * that moves outward, as in Final Cut.
+ */
+export function moveConnected(project: CutProject, clipIds: readonly string[], dt: number, dLanes: number): CutProject {
+  const ids = new Set(clipIds);
+  const layout = layoutProject(project);
+  const moving = layout.connected.filter(p => ids.has(p.clip.id));
+  if (!moving.length || (!dt && !dLanes) || !Number.isFinite(dt) || !Number.isFinite(dLanes)) return project;
+  const stay = { ...project, connected: project.connected.filter(c => !ids.has(c.id)) };
+  return placeConnected(stay, moving.map(p => ({ clip: { ...p.clip, lane: laneMove(p.lane, dLanes) }, start: Math.max(0, p.start + dt) })));
+}
+
+/**
+ * Move one side of a connected clip to source time `time`, held to its video, the minimum length
+ * and the clips beside it in its lane (a trim never runs over one). Trimming its start moves where
+ * it starts on the timeline (its end stays put), as in Final Cut.
+ */
+export function trimConnected(project: CutProject, clipId: string, side: 'in' | 'out', time: number, duration: number): CutProject {
+  const layout = layoutProject(project);
+  const p = layout.connected.find(c => c.clip.id === clipId);
+  if (!p || !Number.isFinite(time)) return project;
+  const c = p.clip;
+  const others = layout.connected.filter(o => o.lane === p.lane && o.clip.id !== clipId);
+  const limit = duration > 0 ? duration : Number.POSITIVE_INFINITY;
+  let next: ConnectedClip;
+  if (side === 'in') {
+    const before = Math.max(0, ...others.filter(o => o.end <= p.start + LANE_EPS).map(o => o.end));
+    // The furthest left the start may go (the clip before, the timeline's start, the footage's), and right.
+    const lo = Math.max(c.in - (p.start - before), 0);
+    const hi = Math.min(c.out - MIN_CLIP_SECONDS, c.in + (Math.max(latestStart(layout.duration), p.start) - p.start));
+    const nextIn = Math.max(lo, Math.min(hi, time));
+    if (nextIn === c.in || !(hi >= lo)) return project;
+    next = { ...c, in: nextIn };
+    const start = p.start + (nextIn - c.in);
+    const to = anchorAt(layout.clips, start)!;
+    next = { ...next, ...to };
+  } else {
+    const after = Math.min(Number.POSITIVE_INFINITY, ...others.filter(o => o.start >= p.end - LANE_EPS).map(o => o.start));
+    const hi = Math.min(limit, c.in + (after - p.start));
+    const nextOut = Math.min(hi, Math.max(time, c.in + MIN_CLIP_SECONDS));
+    if (nextOut === c.out) return project;
+    next = { ...c, out: nextOut };
+  }
+  return settleConnected({ ...project, connected: project.connected.map(k => (k.id === clipId ? next : k)) });
+}
+
+/**
+ * Final Cut's lift from storyline: take a storyline clip out (the storyline closes the gap) and
+ * connect it in `lane` where it was dropped, at `start`, timeline time as the timeline showed
+ * before the lift (a time after the clip moves left with the storyline; one inside it is where
+ * the gap closed). The clips connected to it go with it, keeping their places on it. Unchanged
+ * for the storyline's only clip (there would be nothing left to connect it to).
+ */
+export function liftClip(project: CutProject, clipId: string, lane: number, start: number): CutProject {
+  const before = layoutProject(project);
+  const p = before.clips.find(c => c.clip.id === clipId);
+  if (!p || before.clips.length < 2 || !Number.isInteger(lane) || lane === 0) return project;
+  const len = p.end - p.start;
+  const at = start < p.start ? start : start >= p.end ? start - len : p.start;
+  const riders = project.connected.filter(c => c.anchorId === clipId);
+  const rest = withClips({ ...project, connected: project.connected.filter(c => c.anchorId !== clipId) }, project.clips.filter(c => c.id !== clipId));
+  return placeConnected(rest, [
+    { clip: connectedClip(p.clip, lane), start: at },
+    ...riders.map(c => ({ clip: c, start: at + c.offset })),
+  ]);
+}
+
+/**
+ * A connected clip dragged down onto the storyline: inserted there at the gap before position
+ * `gap` of the play order (the nearest seam, as a storyline clip dragged there goes), meeting the
+ * clip before it with a cut. The storyline after it moves right, its connected clips with it.
+ */
+export function lowerClip(project: CutProject, clipId: string, gap: number): CutProject {
+  const c = project.connected.find(k => k.id === clipId);
+  if (!c) return project;
+  return insertClips({ ...project, connected: project.connected.filter(k => k.id !== clipId) }, [storylineClip(c)], gap);
+}
+
+/** The project's clips in the order selection ranges go: the storyline's, then the connected ones by start and lane. */
+export function clipOrder(project: CutProject | null): string[] {
+  if (!project) return [];
+  const layout = layoutProject(project);
+  const connected = [...layout.connected].sort((a, b) => a.start - b.start || b.lane - a.lane);
+  return [...layout.clips.map(p => p.clip.id), ...connected.map(p => p.clip.id)];
+}
+
 // ── Imported sources ────────────────────────────────────────────────────────
 
 /** List another video's highlights here too (the Cut Room's own video is always listed). */
@@ -643,7 +1043,7 @@ export function removeSource(state: CutRoomState, videoId: string): CutRoomState
 /** Every video a project clip or the list draws on, other than the Cut Room's own. */
 export function videosUsed(state: CutRoomState, ownVideoId: string): string[] {
   const out = new Set(state.sources);
-  for (const p of state.projects) for (const c of p.clips) out.add(c.videoId);
+  for (const p of state.projects) for (const c of allClips(p)) out.add(c.videoId);
   out.delete(ownVideoId);
   return [...out];
 }
@@ -652,7 +1052,11 @@ export function videosUsed(state: CutRoomState, ownVideoId: string): string[] {
 
 /** What a project exports as, as a string: equal strings, the same file. */
 export function projectFingerprint(project: CutProject): string {
-  return JSON.stringify([project.name, projectJoins(project), project.clips.map(c => [c.videoId, c.in, c.out])]);
+  const base = [project.name, projectJoins(project), project.clips.map(c => [c.videoId, c.in, c.out])];
+  // A project with no connected clips keeps the fingerprint it had before there were any.
+  if (!project.connected.length) return JSON.stringify(base);
+  const connected = layoutProject(project).connected.map(p => [p.clip.videoId, p.clip.in, p.clip.out, p.lane, Math.round(p.start * 1000) / 1000]);
+  return JSON.stringify([...base, connected]);
 }
 
 export type ProjectExportState = 'new' | 'exported' | 'changed';
@@ -693,9 +1097,15 @@ export interface StoredClip {
   join: JoinKind | null;
 }
 
+export interface StoredConnectedClip extends Omit<StoredClip, 'join'> {
+  lane: number;
+  anchorId: string;
+  offset: number;
+}
+
 export interface StoredCutRoom {
-  version: 3;
-  projects: Array<{ id: string; name: string; clips: StoredClip[]; exported: string | null }>;
+  version: 4;
+  projects: Array<{ id: string; name: string; clips: StoredClip[]; connected: StoredConnectedClip[]; exported: string | null }>;
   openProjectId: string | null;
   sources: string[];
 }
@@ -703,11 +1113,12 @@ export interface StoredCutRoom {
 /** The Cut Room as the backend stores it. */
 export function toStored(state: CutRoomState): StoredCutRoom {
   return {
-    version: 3,
+    version: 4,
     projects: state.projects.map(p => ({
       id: p.id,
       name: p.name,
       clips: p.clips.map(c => ({ ...c })),
+      connected: p.connected.map(c => ({ ...c })),
       exported: state.exported[p.id] ?? null,
     })),
     openProjectId: projectById(state, state.openProjectId)?.id ?? null,
@@ -734,6 +1145,13 @@ function parseClip(raw: any): ProjectClip | null {
   };
 }
 
+function parseConnected(raw: any, anchors: ReadonlySet<string>): ConnectedClip | null {
+  const clip = parseClip(raw);
+  if (!clip || !Number.isInteger(raw.lane) || raw.lane === 0 || !isStr(raw.anchorId) || !anchors.has(raw.anchorId)) return null;
+  const { join: _join, ...rest } = clip;
+  return { ...rest, lane: raw.lane, anchorId: raw.anchorId, offset: isNum(raw.offset) && raw.offset >= 0 ? raw.offset : 0 };
+}
+
 /**
  * The stored Cut Room, checked: anything malformed is dropped rather than trusted (a clip with no
  * times, a project or clip id seen twice, a project with no name gets one). Null, garbage or an
@@ -741,7 +1159,8 @@ function parseClip(raw: any): ProjectClip | null {
  */
 export function parseCutRoomState(raw: unknown): CutRoomState {
   const obj = raw as { version?: unknown; projects?: unknown; openProjectId?: unknown; sources?: unknown } | null;
-  if (!obj || typeof obj !== 'object' || obj.version !== CUT_ROOM_VERSION || !Array.isArray(obj.projects)) return EMPTY_CUT_ROOM;
+  // Version 3 is version 4 with no connected clips.
+  if (!obj || typeof obj !== 'object' || (obj.version !== CUT_ROOM_VERSION && obj.version !== 3) || !Array.isArray(obj.projects)) return EMPTY_CUT_ROOM;
   const projects: CutProject[] = [];
   const exported: Record<string, string> = {};
   const ids = new Set<string>();
@@ -756,11 +1175,17 @@ export function parseCutRoomState(raw: unknown): CutRoomState {
       clipIds.add(clip.id);
       clips.push(clip);
     }
+    const connected: ConnectedClip[] = [];
+    for (const c of Array.isArray(p.connected) ? p.connected : []) {
+      const clip = parseConnected(c, clipIds);
+      if (!clip || clipIds.has(clip.id) || connected.some(k => k.id === clip.id)) continue;
+      connected.push(clip);
+    }
     const name = isStr(p.name) && cleanName(p.name) ? cleanName(p.name) : UNTITLED;
-    projects.push({ id: p.id, name, clips: settleJoins(clips) });
+    projects.push(settleConnected({ id: p.id, name, clips: settleJoins(clips), connected }));
     if (isStr(p.exported)) exported[p.id] = p.exported;
   }
   const sources = Array.isArray(obj.sources) ? [...new Set((obj.sources as unknown[]).filter((s): s is string => isStr(s) && !!s))] : [];
   const open = isStr(obj.openProjectId) && ids.has(obj.openProjectId) ? obj.openProjectId : null;
-  return { version: 3, projects, openProjectId: open, sources, exported };
+  return { version: 4, projects, openProjectId: open, sources, exported };
 }
