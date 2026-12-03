@@ -66,7 +66,7 @@ import { splitAiModelValue } from '../../models/ai-model-value';
 import { leafChapters, storyStarts } from './analysis-panel/chapter-outline';
 import { inSidePanelOrder } from './analysis-panel/side-panel-order';
 import { CutRoomComponent, CutRoomEdit } from '../cut-room/cut-room.component';
-import { FCP_AUDIO_GREEN } from '../fcp-look/fcp-look';
+import { FCP_AUDIO } from '../fcp-look/fcp-look';
 import { VideoWaveform } from '../fcp-look/video-waveform';
 import { CutRoomService } from '../cut-room/cut-room.service';
 import { WordSnapService, readyWords, snapUnavailableReason } from '../word-snap/word-snap.service';
@@ -1009,7 +1009,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
     snapToGrid: true,
     gridSize: 1,
     autoSave: true,
-    waveformColor: FCP_AUDIO_GREEN,
+    waveformColor: FCP_AUDIO,
     showThumbnails: true,
     audioMonitoring: false
   });

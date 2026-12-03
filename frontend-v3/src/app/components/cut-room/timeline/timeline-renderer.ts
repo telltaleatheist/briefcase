@@ -9,7 +9,7 @@
 // footage trimmed in past the highlight's range hatched, a transition's chip over the seams that
 // have one (a plain cut shows nothing), and the Blade's line. Connected clips sit in their lanes'
 // rows above (drawn as the storyline's clips are: picture and sound) and below (Final Cut's audio
-// look: green, all waveform), each with its connection line down or up to the storyline at its start.
+// look, in the app's audio orange FCP_AUDIO, all waveform), each with its connection line down or up to the storyline at its start.
 //
 // The look itself (palette, clip body, waveform envelope, ellipsis) is shared with Scout's main
 // timeline: components/fcp-look.
@@ -23,7 +23,7 @@ import { rulerTicks } from '../../../core/ruler-ticks';
 import { TimelineScene, SceneClip } from './timeline-scene';
 import { RULER_H, JOIN_W, CUT_CLIP_LABEL_BASELINE, Rect, joinChipRect } from './timeline-metrics';
 import {
-  CLIP_RADIUS, MIN_WAVEFORM_PX, FCP_AUDIO_GREEN, FCP_BG, FCP_LANE_BG, FCP_LABEL, FCP_LABEL_FONT, FCP_ORANGE as ORANGE,
+  CLIP_RADIUS, MIN_WAVEFORM_PX, FCP_AUDIO, FCP_BG, FCP_LANE_BG, FCP_LABEL, FCP_LABEL_FONT, FCP_ORANGE as ORANGE,
   clipWave,
 } from '../../fcp-look/fcp-look';
 import { drawWaveEnvelope, drawWaveMessage, ellipsize, fillClipBody, roundRectPath, strokeClipBorder } from '../../fcp-look/fcp-canvas';
@@ -139,8 +139,8 @@ export class TimelineRenderer {
     const top = lane.clipTop;
     const h = lane.clipHeight;
     const w = x1 - x0;
-    // Below the storyline: Final Cut's audio clip, green, whatever its category.
-    const color = clip.audioOnly ? FCP_AUDIO_GREEN : clip.color;
+    // Below the storyline: Final Cut's audio clip, in FCP_AUDIO, whatever its category.
+    const color = clip.audioOnly ? FCP_AUDIO : clip.color;
 
     ctx.save();
     if (clip.lifted) ctx.globalAlpha = 0.35;

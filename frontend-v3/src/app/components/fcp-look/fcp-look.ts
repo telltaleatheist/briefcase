@@ -16,8 +16,8 @@ export const FCP_BAND_BG = '#161618';
 export const FCP_LABEL = '#f4f4f6';
 /** Selection, and the app's accent. */
 export const FCP_ORANGE = '#ff6b35';
-/** The FCP audio green ContentStudio drew a clip's sound in: Scout's waveform, which is no highlight. */
-export const FCP_AUDIO_GREEN = '#2f9e56';
+/** A clip's sound when it is no highlight: Scout's waveform, and the Cut Room's sound-only lanes. A burnt orange, deeper than FCP_ORANGE so a selection's outline still stands out against it. */
+export const FCP_AUDIO = '#c8692a';
 /** A clip's text font (canvas `font` and CSS `font` alike). */
 export const FCP_LABEL_FONT = '11px -apple-system, "Segoe UI", sans-serif';
 

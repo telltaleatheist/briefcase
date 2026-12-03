@@ -8,7 +8,7 @@ import { TimelineWaveformComponent } from '../timeline-waveform/timeline-wavefor
 import { TimelineProposalsLayerComponent } from '../timeline-proposals-layer/timeline-proposals-layer.component';
 import { ChatMarker } from '../../../../models/video-chat.model';
 import { VisibleSpan, visibleSpan } from '../visible-span';
-import { FCP_AUDIO_GREEN } from '../../../fcp-look/fcp-look';
+import { FCP_AUDIO } from '../../../fcp-look/fcp-look';
 import { TimelineSection, TimelineChapter, MuteSection, ZoomState, TimelineSelection } from '../../../../models/video-editor.model';
 import { VideoWaveform } from '../../../fcp-look/video-waveform';
 import { formatHmsHundredths } from '../../../../core/format';
@@ -52,7 +52,7 @@ export class TimelineTrackComponent implements OnChanges, AfterViewInit, OnDestr
   @Input() selectedChapterId?: string;
   @Input() selectedMuteSection?: MuteSection;
   @Input() waveform: VideoWaveform | null = null;
-  @Input() waveformColor: string = FCP_AUDIO_GREEN;
+  @Input() waveformColor: string = FCP_AUDIO;
   /** The video's file name, shown at the waveform clip's top left. */
   @Input() clipName = '';
 

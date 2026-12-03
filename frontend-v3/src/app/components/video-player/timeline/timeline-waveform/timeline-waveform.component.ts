@@ -1,7 +1,7 @@
 import { Component, Input, OnChanges, OnDestroy, SimpleChanges, ElementRef, ViewChild, AfterViewInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ZoomState } from '../../../../models/video-editor.model';
-import { CLIP_INSET_Y, FCP_AUDIO_GREEN, FCP_LABEL, FCP_LANE_BG, MIN_WAVEFORM_PX, clipWave } from '../../../fcp-look/fcp-look';
+import { CLIP_INSET_Y, FCP_AUDIO, FCP_LABEL, FCP_LANE_BG, MIN_WAVEFORM_PX, clipWave } from '../../../fcp-look/fcp-look';
 import { drawWaveEnvelope, drawWaveMessage, fillClipBody, strokeClipBorder } from '../../../fcp-look/fcp-canvas';
 import { VideoWaveform } from '../../../fcp-look/video-waveform';
 
@@ -22,7 +22,7 @@ export class TimelineWaveformComponent implements OnChanges, AfterViewInit, OnDe
   @Input() waveform: VideoWaveform | null = null;
   @Input() duration: number = 0;
   @Input() zoomState: ZoomState = { level: 1, offset: 0 };
-  @Input() color: string = FCP_AUDIO_GREEN;
+  @Input() color: string = FCP_AUDIO;
   /** Paint the lane behind the clip (Scout's timeline); off, the clip sits on whatever is behind. */
   @Input() lane = false;
 
