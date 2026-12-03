@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from '@jest/globals';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { cutRoomStateError, migrateCutRoomConnected, migrateCutRoomProjects, type StoredCutRoomState } from './cut-room';
+import { cutRoomStateError, migrateCutRoomConnected, migrateCutRoomNamed, migrateCutRoomProjects, type StoredCutRoomState } from './cut-room';
 
 /** Needs a better-sqlite3 built for this Node (see ranker-migration.spec.ts). */
 let Database: any = null;
@@ -31,10 +31,10 @@ const STATE: StoredCutRoomState = {
   version: 4,
   projects: [
     {
-      id: 'p1', name: 'Cold open', clips: [clip('c1', 'v1', 100), clip('c2', 'v2', 50, 'crossfade'), clip('c3', 'v1', 300, 'cut')], exported: '["Cold open"]',
+      id: 'p1', name: 'Cold open', named: true, clips: [clip('c1', 'v1', 100), clip('c2', 'v2', 50, 'crossfade'), clip('c3', 'v1', 300, 'cut')], exported: '["Cold open"]',
       connected: [connected('k1', 'v2', 10, 'c1', 1, 2.5), connected('k2', 'v1', 500, 'c3', -2, 0)],
     },
-    { id: 'p2', name: 'Empty', clips: [], exported: null, connected: [] },
+    { id: 'p2', name: 'Untitled Project', named: false, clips: [], exported: null, connected: [] },
   ],
   openProjectId: 'p1',
   sources: ['v2'],
@@ -83,6 +83,14 @@ describe('cutRoomStateError: only the shape the Cut Room writes is stored', () =
     expect(cutRoomStateError(bad({ videoId: '' }))).toBe('project p1, clip 1 names no video');
     expect(cutRoomStateError(bad({ join: 'wipe' }))).toBe('project p1, clip 1 has an unknown join: wipe');
   });
+
+  it('takes named as true or false, or not given (an older Cut Room), and nothing else', () => {
+    const withNamed = (named: unknown) => ({ ...STATE, projects: [{ ...STATE.projects[0], named }, STATE.projects[1]] });
+    expect(cutRoomStateError(withNamed(false))).toBeNull();
+    expect(cutRoomStateError(withNamed(undefined))).toBeNull();
+    expect(cutRoomStateError(withNamed(1))).toBe('project p1: named must be true or false');
+    expect(cutRoomStateError(withNamed(null))).toBe('project p1: named must be true or false');
+  });
 });
 
 suite('cut room projects in the library database', () => {
@@ -106,10 +114,11 @@ suite('cut room projects in the library database', () => {
 
   const tables = (db: any) => db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'cut_room%' ORDER BY name").all().map((r: any) => r.name);
 
-  it('migrations 36 and 37: a new library has the project tables, the connected clips\' and no cut_rooms', async () => {
+  it('migrations 36 to 38: a new library has the project tables, the connected clips\', named, and no cut_rooms', async () => {
     const { svc, db } = await library();
     expect(tables(db)).toEqual(['cut_room_clips', 'cut_room_connected', 'cut_room_projects', 'cut_room_sources']);
     expect(migrateCutRoomConnected(db)).toBe(false);
+    expect(migrateCutRoomNamed(db)).toBe(false);
     expect(svc.getCutRoom('v1')).toBeNull();
   });
 
@@ -123,6 +132,27 @@ suite('cut room projects in the library database', () => {
     expect(migrateCutRoomProjects(db)).toBe(false);
     expect(migrateCutRoomConnected(db)).toBe(true);
     expect(tables(db)).toEqual(['cut_room_clips', 'cut_room_connected', 'cut_room_projects', 'cut_room_sources']);
+    expect(migrateCutRoomNamed(db)).toBe(true);
+    expect(migrateCutRoomNamed(db)).toBe(false);
+  });
+
+  it('migration 38: projects already there read with named left out, for the Cut Room to tell from the name', async () => {
+    const { svc, dbPath, db } = await library();
+    // A library from before migration 38, with a project in it.
+    db.exec('DROP TABLE cut_room_connected; DROP TABLE cut_room_clips; DROP TABLE cut_room_projects; DROP TABLE cut_room_sources;');
+    expect(migrateCutRoomProjects(db)).toBe(true);
+    expect(migrateCutRoomConnected(db)).toBe(true);
+    db.prepare("INSERT INTO cut_room_projects (id, video_id, position, name, is_open, updated_at) VALUES ('old', 'v1', 0, 'Clip c', 1, 'x')").run();
+    expect(migrateCutRoomNamed(db)).toBe(true);
+    const read = svc.getCutRoom('v1')!.state;
+    expect(read.projects[0].name).toBe('Clip c');
+    expect('named' in read.projects[0]).toBe(false);
+    // Saved again by the Cut Room, it is known from then on.
+    svc.saveCutRoomAt(dbPath, 'v1', { ...read, projects: [{ ...read.projects[0], named: false }] });
+    expect(svc.getCutRoom('v1')!.state.projects[0].named).toBe(false);
+    // A save by an older Cut Room (no named) makes it not known again.
+    svc.saveCutRoomAt(dbPath, 'v1', { ...read, projects: [{ id: 'old', name: 'Clip c', clips: [], exported: null }] });
+    expect('named' in svc.getCutRoom('v1')!.state.projects[0]).toBe(false);
   });
 
   it('a version 3 Cut Room is stored, and reads back as version 4 with no connected clips', async () => {

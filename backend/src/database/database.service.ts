@@ -9,7 +9,7 @@ import { migrateAnalysisSectionsRanker } from './ranker-migration';
 import { migrateChaptersOutline } from './chapter-outline';
 import { removeEditorRows, restoreEditorRows, updateSectionText, type EditorRowIds, type EditorRows } from './editor-rows';
 import { sweepOrphans } from './orphan-sweep';
-import { migrateCutRoomConnected, migrateCutRoomProjects, readCutRoom, readCutRoomExport, recordCutRoomExport, writeCutRoom, type StoredCutRoom } from './cut-room';
+import { migrateCutRoomConnected, migrateCutRoomNamed, migrateCutRoomProjects, readCutRoom, readCutRoomExport, recordCutRoomExport, writeCutRoom, type StoredCutRoom } from './cut-room';
 import { deleteTranscriptWords, ensureTranscriptWordsTable, readTranscriptWords, writeTranscriptWords, type StoredWords, type TimedWord, type WordSource } from './transcript-words';
 import { FilenameDateUtil } from '../common/utils/filename-date.util';
 import {
@@ -2177,6 +2177,23 @@ export class DatabaseService {
       if (migrateCutRoomConnected(db)) {
         this.saveDatabase();
         this.logger.log('Migration complete: cut_room_connected table created');
+      }
+    } catch (migrationError: any) {
+      throw new Error(
+        `Library database migration failed: ${migrationError?.message || 'Unknown error'}. ` +
+        `Loading was aborted because continuing with an out-of-date schema would corrupt data. ` +
+        `Check that the library volume is mounted and writable, then reopen the library.`,
+      );
+    }
+
+    // Migration 38: a Cut Room project notes whether the user named it
+    // (cut_room_projects.named, database/cut-room.ts); until then its name
+    // follows its first clip. Projects already there are NULL (not known):
+    // the Cut Room tells them apart by their names when it reads them.
+    try {
+      if (migrateCutRoomNamed(db)) {
+        this.saveDatabase();
+        this.logger.log('Migration complete: cut_room_projects.named added');
       }
     } catch (migrationError: any) {
       throw new Error(

@@ -905,8 +905,8 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * A side-panel tick: add the row to the end of the open Cut Room project (a new "Untitled
-   * Project" when none is open). Unticking takes it out of every project it is in. Both undo.
+   * A side-panel tick: add the row to the end of the open Cut Room project (a new one, named
+   * after the row, when none is open). Unticking takes it out of every project it is in. Both undo.
    */
   onKeepToggle(section: TimelineSection): void {
     const videoId = this.videoId();

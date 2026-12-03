@@ -239,6 +239,7 @@ export class CutRoomComponent {
     return state.projects.map(p => ({
       id: p.id,
       name: p.name,
+      auto: !p.named,
       clipCount: p.clips.length,
       length: projectLength(p),
       exportState: p.clips.length ? projectExportState(state, p) : null,

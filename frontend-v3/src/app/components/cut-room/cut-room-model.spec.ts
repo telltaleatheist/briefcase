@@ -7,6 +7,7 @@ import {
   usageLabel, videosUsed, withExportsOf, DEFAULT_JOIN, JOIN_SECONDS, copyClips, copyToProject, joinProblem, nearestSeam, pasteClips,
   pasteGap, pasteIntoOpen, splitClip, splitProblem, CutRoomState as State, MIN_CLIP_SECONDS, bladeTargets, clipOrder, connectHighlights,
   connectedAt, copySelection, laneMove, liftClip, lowerClip, moveConnected, pasteCopied, projectFingerprint, settleConnected, trimConnected,
+  autoName, legacyNamed, settleNames,
 } from './cut-room-model';
 
 /** Ids p1, p2, ... and c1, c2, ... in the order they are made (after `prefix`, for a second series). */
@@ -55,11 +56,11 @@ describe('Cut Room projects', () => {
       expect(setOpenProject(s, 'n1')).toBe(s);
     });
 
-    it('rename tidies the name, and an empty or unchanged one changes nothing', () => {
+    it('rename tidies the name, and an unchanged one changes nothing', () => {
       const s = coldOpen();
       expect(projectById(renameProject(s, 'p1', '  The   opening '), 'p1')!.name).toBe('The opening');
-      expect(renameProject(s, 'p1', '   ')).toBe(s);
       expect(renameProject(s, 'p1', 'Cold open')).toBe(s);
+      expect(renameProject(s, 'nope', 'X')).toBe(s);
     });
   });
 
@@ -120,9 +121,9 @@ describe('Cut Room projects', () => {
       expect(openProject(s)!.clips[1].videoId).toBe('v2');
     });
 
-    it('with no project open, a new Untitled Project is made for them', () => {
+    it('with no project open, a new project is made for them, named after the first', () => {
       const s = addHighlights(EMPTY_CUT_ROOM, [B], durationOf, null, ids());
-      expect(s.projects.map(p => p.name)).toEqual([UNTITLED]);
+      expect(s.projects.map(p => [p.name, p.named])).toEqual([['Globalists poison the water', false]]);
       expect(s.openProjectId).toBe('p1');
       expect(order(openProject(s))).toEqual(['b']);
     });
@@ -631,7 +632,7 @@ describe('Cut Room projects', () => {
         const loose = pasteCopied(p(s), copySelection(p(s), ['kc1']), null, 150, ids('n'));
         expect(lanes(replaceProject(s, loose.project))[1]).toEqual(['nc1', 1, 150, 180, 'c2']);
         // Into an empty project there is nothing to connect to: onto the storyline.
-        const blank = { id: 'e', name: 'E', clips: [], connected: [] };
+        const blank = { id: 'e', name: 'E', named: true, clips: [], connected: [] };
         expect(pasteCopied(blank, copySelection(p(s), ['kc1']), null, 0, ids('n')).project.clips.map(c => c.sectionId)).toEqual(['x']);
       });
 
@@ -686,5 +687,155 @@ describe('Cut Room projects', () => {
         expect(openProject(parseCutRoomState(raw))!.connected.map(c => c.id)).toEqual(['kc1']);
       });
     });
+  });
+});
+
+describe('Cut Room project names: a project is named after its first clip until someone names it', () => {
+  const names = (s: CutRoomState) => s.projects.map(p => p.name);
+  const open = (s: CutRoomState) => openProject(s)!;
+  /** A new project (not named), holding a, b, c, open. */
+  function auto(): CutRoomState {
+    const make = ids();
+    return addHighlights(createProject(EMPTY_CUT_ROOM, make('project')), [A, B, C], durationOf, null, make);
+  }
+
+  it('a new project is Untitled Project, then takes its first clip\'s name', () => {
+    const blank = createProject(EMPTY_CUT_ROOM, 'p1');
+    expect(open(blank)).toEqual(jasmine.objectContaining({ name: UNTITLED, named: false }));
+    expect(names(auto())).toEqual(['Text a']);
+    expect(autoName(open(auto()))).toBe('Text a');
+  });
+
+  it('follows the first storyline clip through every edit, and undo is just the state before', () => {
+    const s = auto();
+    const p = open(s);
+    // Reordered: b first.
+    const moved = replaceProject(s, moveClip(p, p.clips[1].id, 0));
+    expect(names(moved)).toEqual(['Globalists poison the water']);
+    // The first removed.
+    expect(names(replaceProject(s, removeClips(p, [p.clips[0].id])))).toEqual(['Globalists poison the water']);
+    // Something put in front of it.
+    expect(names(addHighlights(s, [X], durationOf, 0, ids('n')))).toEqual(['From the other stream']);
+    // Pasted in front.
+    expect(names(replaceProject(s, pasteClips(p, copyClips(p, [p.clips[2].id]), 0, ids('n'))))).toEqual(['Text c']);
+    // Bladed: both halves are the same highlight, so the name stays.
+    expect(names(replaceProject(s, splitClip(p, p.clips[0].id, 150, 'half')))).toEqual(['Text a']);
+    // Lifted into a lane: a lane clip names nothing; the new first storyline clip does.
+    const lifted = replaceProject(s, liftClip(p, p.clips[0].id, 1, 0));
+    expect(open(lifted).connected.map(c => c.sectionId)).toEqual(['a']);
+    expect(names(lifted)).toEqual(['Globalists poison the water']);
+    // Every clip gone: Untitled Project again.
+    expect(names(replaceProject(s, removeClips(p, p.clips.map(c => c.id))))).toEqual([UNTITLED]);
+    // A connected clip dropped in names nothing either.
+    expect(names(connectHighlights(s, [X], durationOf, 1, 0, ids('n')))).toEqual(['Text a']);
+  });
+
+  it('a name typed sticks whatever the clips do; an empty one hands it back to its first clip', () => {
+    const named = renameProject(auto(), 'p1', 'My cut');
+    expect(open(named)).toEqual(jasmine.objectContaining({ name: 'My cut', named: true }));
+    const p = open(named);
+    expect(names(replaceProject(named, moveClip(p, p.clips[2].id, 0)))).toEqual(['My cut']);
+    expect(names(replaceProject(named, removeClips(p, p.clips.map(c => c.id))))).toEqual(['My cut']);
+    const cleared = renameProject(named, 'p1', '   ');
+    expect(open(cleared)).toEqual(jasmine.objectContaining({ name: 'Text a', named: false }));
+    // Clearing a project that follows its clip already changes nothing.
+    expect(renameProject(cleared, 'p1', '')).toBe(cleared);
+    // Confirming the name it follows (Enter in the rename box) does not pin it.
+    expect(renameProject(cleared, 'p1', 'Text a')).toBe(cleared);
+    // createProject with a name is a name given.
+    expect(open(createProject(EMPTY_CUT_ROOM, 'p1', 'Given')).named).toBeTrue();
+  });
+
+  it('automatic names stay apart, by list order, and do not swap or move on later edits', () => {
+    // Two projects whose first clip is a.
+    let s = projectsFromEach(EMPTY_CUT_ROOM, [A, A], durationOf, ids());
+    expect(names(s)).toEqual(['Text a', 'Text a 2']);
+    // Editing the second (not its first clip) leaves both names where they were.
+    const second = projectById(s, 'p2')!;
+    s = replaceProject(s, insertClips(second, [clipFromHighlight(B, DUR, 'x1')]));
+    expect(names(s)).toEqual(['Text a', 'Text a 2']);
+    expect(settleNames(s)).toBe(s);
+    // Edit the first: still the same.
+    s = replaceProject(s, insertClips(projectById(s, 'p1')!, [clipFromHighlight(C, DUR, 'x2')]));
+    expect(names(s)).toEqual(['Text a', 'Text a 2']);
+    // A name typed takes its name first: an automatic one already called that moves aside.
+    s = createProject(s, 'p3', 'Text a 2');
+    expect(names(s)).toEqual(['Text a', 'Text a 3', 'Text a 2']);
+    // The first going, the next takes its name.
+    expect(names(deleteProjects(s, ['p1']))).toEqual(['Text a', 'Text a 2']);
+  });
+
+  it('a duplicate of an automatic project is automatic, numbered; of a named one, "<name> copy"', () => {
+    const d = duplicateProjects(auto(), ['p1'], ids('d'));
+    expect(d.projects.map(p => [p.name, p.named])).toEqual([['Text a', false], ['Text a 2', false]]);
+    const n = duplicateProjects(renameProject(auto(), 'p1', 'Mine'), ['p1'], ids('d'));
+    expect(n.projects.map(p => [p.name, p.named])).toEqual([['Mine', true], ['Mine copy', true]]);
+  });
+
+  it('new projects from highlights follow their first clip', () => {
+    const each = projectsFromEach(EMPTY_CUT_ROOM, [A, B], durationOf, ids());
+    expect(each.projects.map(p => [p.name, p.named])).toEqual([['Text a', false], ['Globalists poison the water', false]]);
+    const sel = projectFromSelection(EMPTY_CUT_ROOM, [B, A], durationOf, ids());
+    expect(sel.projects.map(p => [p.name, p.named])).toEqual([['Globalists poison the water', false]]);
+    // Moving a to the front renames it.
+    const p = openProject(sel)!;
+    expect(names(replaceProject(sel, moveClip(p, p.clips[1].id, 0)))).toEqual(['Text a']);
+  });
+
+  it('round-trips named through the stored form', () => {
+    const s = renameProject(projectsFromEach(EMPTY_CUT_ROOM, [A, B], durationOf, ids()), 'p2', 'Mine');
+    const stored = JSON.parse(JSON.stringify(toStored(s)));
+    expect(stored.projects.map((p: { named: boolean }) => p.named)).toEqual([false, true]);
+    expect(parseCutRoomState(stored)).toEqual(s);
+  });
+
+  describe('a project stored before names were kept (no named)', () => {
+    const clip = (text: string) => ({ text });
+    it('is automatic when called Untitled Project or its first clip\'s name, with or without a number', () => {
+      expect(legacyNamed('Untitled Project', [])).toBeFalse();
+      expect(legacyNamed('Untitled Project 3', [clip('Text a')])).toBeFalse();
+      expect(legacyNamed('untitled project 12', [])).toBeFalse();
+      expect(legacyNamed('Text a', [clip('Text a')])).toBeFalse();
+      expect(legacyNamed('Text a 2', [clip('  Text   a ')])).toBeFalse();
+      expect(legacyNamed('', [clip('Text a')])).toBeFalse();
+      const long = 'word '.repeat(30);
+      expect(legacyNamed(nameFromText(long), [clip(long)])).toBeFalse();
+    });
+
+    it('is named when the name is anything else', () => {
+      expect(legacyNamed('Cold open', [clip('Text a')])).toBeTrue();
+      expect(legacyNamed('Cold open', [])).toBeTrue();
+      expect(legacyNamed('Text a copy', [clip('Text a')])).toBeTrue();
+      expect(legacyNamed('Text a 1', [clip('Text a')])).toBeTrue();
+      expect(legacyNamed('Text a 02', [clip('Text a')])).toBeTrue();
+      expect(legacyNamed('Text b', [clip('Text a')])).toBeTrue();
+      expect(legacyNamed('Untitled Project copy', [])).toBeTrue();
+    });
+
+    it('reads that way at load, and an automatic one is renamed after its first clip there', () => {
+      const raw = JSON.parse(JSON.stringify(toStored(projectsFromEach(EMPTY_CUT_ROOM, [A, B], durationOf, ids()))));
+      raw.projects.push({ ...raw.projects[0], id: 'p3', name: 'Untitled Project 2', clips: raw.projects[0].clips.map((c: object) => ({ ...c, id: 'k' })) });
+      raw.projects.push({ ...raw.projects[1], id: 'p4', name: 'Hand typed', clips: [] });
+      for (const p of raw.projects) delete p.named;
+      const s = parseCutRoomState(raw);
+      expect(s.projects.map(p => [p.name, p.named])).toEqual([
+        ['Text a', false], ['Globalists poison the water', false], ['Text a 2', false], ['Hand typed', true],
+      ]);
+    });
+  });
+
+  it('export: an automatic name that changes is a change; one that does not is not', () => {
+    const s = auto();
+    const done = markExported(s, [open(s)]);
+    expect(projectExportState(done, open(done))).toBe('exported');
+    // A trim of the first clip keeps its name.
+    const p = open(done);
+    const trimmed = replaceProject(done, trimClip(p, p.clips[0].id, 'in', 120, DUR));
+    expect(open(trimmed).name).toBe('Text a');
+    // Reparsing (a reload) does not touch the record.
+    const reloaded = parseCutRoomState(JSON.parse(JSON.stringify(toStored(done))));
+    expect(projectExportState(reloaded, open(reloaded))).toBe('exported');
+    const moved = replaceProject(done, moveClip(p, p.clips[1].id, 0));
+    expect(projectExportState(moved, open(moved))).toBe('changed');
   });
 });

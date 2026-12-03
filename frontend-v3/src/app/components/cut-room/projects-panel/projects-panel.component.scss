@@ -104,6 +104,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 500;
+
+  // Named after its first clip, not by hand: it follows the clip.
+  &.auto {
+    color: var(--ink-dim);
+    font-weight: 400;
+  }
 }
 
 .name-input {

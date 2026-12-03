@@ -9,6 +9,8 @@ import { ProjectExportState } from '../cut-room-model';
 export interface ProjectRow {
   id: string;
   name: string;
+  /** Named after its first clip (the user has not named it): shown quieter. */
+  auto: boolean;
   clipCount: number;
   /** Seconds the exported file runs. */
   length: number;
@@ -31,7 +33,8 @@ const STATE_TITLE: Record<ProjectExportState, string> = {
  * The Cut Room's Projects, on the left where Final Cut keeps them: New Project, then a row per
  * project (a mini strip of its clips, its name, how many clips and how long, and whether it is
  * new, exported or changed since). Click opens one in the timeline; ⌘-click and Shift-click pick
- * several to export; right-click for the rest; double-click renames in place. Presentational.
+ * several to export; right-click for the rest; double-click renames in place (an empty name hands
+ * it back to its first clip). A project not named by hand shows its clip's name quieter. Presentational.
  */
 @Component({
   selector: 'app-projects-panel',

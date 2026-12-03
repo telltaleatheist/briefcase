@@ -5,9 +5,9 @@ const clip = (id: string, videoId: string, start: number, end: number, join: Pro
   ({ id, videoId, sectionId: `s-${id}`, in: start, out: end, text: `Text ${id}`, category, boxStart: start, boxEnd: end, join });
 
 describe('Cut Room export jobs', () => {
-  const cold: CutProject = { id: 'p1', name: 'Cold open', clips: [clip('a', 'v1', 95, 200), clip('b', 'v2', 500, 560, 'crossfade', 'conspiracy'), clip('c', 'v1', 900, 960, 'cut')], connected: [] };
-  const short: CutProject = { id: 'p2', name: 'Short', clips: [clip('d', 'v1', 10, 40, null, 'misinformation')], connected: [] };
-  const empty: CutProject = { id: 'p3', name: 'Empty', clips: [], connected: [] };
+  const cold: CutProject = { id: 'p1', name: 'Cold open', named: true, clips: [clip('a', 'v1', 95, 200), clip('b', 'v2', 500, 560, 'crossfade', 'conspiracy'), clip('c', 'v1', 900, 960, 'cut')], connected: [] };
+  const short: CutProject = { id: 'p2', name: 'Short', named: true, clips: [clip('d', 'v1', 10, 40, null, 'misinformation')], connected: [] };
+  const empty: CutProject = { id: 'p3', name: 'Empty', named: true, clips: [], connected: [] };
   const mutes: Record<string, Array<{ startSeconds: number; endSeconds: number }>> = {
     v1: [{ startSeconds: 150, endSeconds: 160 }, { startSeconds: 2000, endSeconds: 2010 }],
     v2: [{ startSeconds: 550, endSeconds: 600 }],

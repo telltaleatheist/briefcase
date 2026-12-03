@@ -98,7 +98,10 @@ export interface ConnectedClip extends Omit<ProjectClip, 'join'> {
 
 export interface CutProject {
   id: string;
+  /** What it is called (and its exported file): the user's name, or, until they give it one, its first clip's (see settleNames). */
   name: string;
+  /** The user named it (Rename). False: its name follows its first storyline clip (no clips: "Untitled Project"). */
+  named: boolean;
   /** The primary storyline, in play order. */
   clips: ProjectClip[];
   /** The connected clips, in the order they were placed (a later one gives way in a lane). */
@@ -288,9 +291,56 @@ export function keptSpans(state: CutRoomState, videoId: string): Array<{ id: str
 
 /** `base`, or "base 2", "base 3", ... whichever no project is called yet. */
 export function uniqueName(state: CutRoomState, base: string, exceptId?: string): string {
-  const taken = new Set(state.projects.filter(p => p.id !== exceptId).map(p => p.name.toLowerCase()));
+  return freeName(base, new Set(state.projects.filter(p => p.id !== exceptId).map(p => p.name.toLowerCase())));
+}
+
+/** `base`, or "base 2", "base 3", ... whichever is not in `taken` (lower-cased names). */
+function freeName(base: string, taken: ReadonlySet<string>): string {
   if (!taken.has(base.toLowerCase())) return base;
   for (let n = 2; ; n++) if (!taken.has(`${base} ${n}`.toLowerCase())) return `${base} ${n}`;
+}
+
+/** What a project the user has not named is called, before it is kept apart from the others: its first storyline clip's text. */
+export function autoName(project: Pick<CutProject, 'clips'>): string {
+  return project.clips.length ? nameFromText(project.clips[0].text) : UNTITLED;
+}
+
+/**
+ * Every project the user has not named gets its name from its first storyline clip (autoName),
+ * after every edit, as connected clips are settled (settleConnected). Names stay apart: the names
+ * the user gave are taken first, then each automatic one, in list order, takes its own or the
+ * first "<name> 2", "<name> 3", ... that is free, so the same projects always get the same names.
+ * The same state when nothing changed.
+ */
+export function settleNames(state: CutRoomState): CutRoomState {
+  const taken = new Set(state.projects.filter(p => p.named).map(p => p.name.toLowerCase()));
+  let changed = false;
+  const projects = state.projects.map(p => {
+    if (p.named) return p;
+    const name = freeName(autoName(p), taken);
+    taken.add(name.toLowerCase());
+    if (name === p.name) return p;
+    changed = true;
+    return { ...p, name };
+  });
+  return changed ? { ...state, projects } : state;
+}
+
+/**
+ * Whether a project stored before projects knew they were named (no `named` yet) was named by the
+ * user: not when it is called "Untitled Project" (or "Untitled Project 2", ...), or its first clip's
+ * name (or that with a number after it, as uniqueName kept it apart), or nothing. Otherwise someone
+ * typed it.
+ */
+export function legacyNamed(name: string, clips: ReadonlyArray<Pick<ProjectClip, 'text'>>): boolean {
+  const clean = cleanName(name);
+  if (!clean) return false;
+  const followed = (base: string) => {
+    const b = base.toLowerCase();
+    const n = clean.toLowerCase();
+    return n === b || (n.startsWith(`${b} `) && /^[2-9]\d*$|^1\d+$/.test(n.slice(b.length + 1)));
+  };
+  return !followed(UNTITLED) && !(clips.length && followed(nameFromText(clips[0].text)));
 }
 
 function cleanName(name: string): string {
@@ -312,22 +362,35 @@ export function setOpenProject(state: CutRoomState, id: string | null): CutRoomS
   return next === state.openProjectId ? state : { ...state, openProjectId: next };
 }
 
-/** A new blank project at the end of the list, opened. */
-export function createProject(state: CutRoomState, id: string, name = UNTITLED): CutRoomState {
-  const project: CutProject = { id, name: uniqueName(state, cleanName(name) || UNTITLED), clips: [], connected: [] };
-  return { ...state, projects: [...state.projects, project], openProjectId: id };
+/**
+ * A new blank project at the end of the list, opened. With a `name`, the user's (kept apart from
+ * the other names given: an automatic one moves aside); without one it is named after its first clip (until then, "Untitled Project").
+ */
+export function createProject(state: CutRoomState, id: string, name?: string): CutRoomState {
+  const given = cleanName(name ?? '');
+  const project: CutProject = given
+    ? { id, name: freeName(given, new Set(state.projects.filter(p => p.named).map(p => p.name.toLowerCase()))), named: true, clips: [], connected: [] }
+    : { id, name: UNTITLED, named: false, clips: [], connected: [] };
+  return settleNames({ ...state, projects: [...state.projects, project], openProjectId: id });
 }
 
+/**
+ * The user names a project: it keeps that name whatever its clips do. An empty name gives it back
+ * to its first clip (automatic again); the name it has already changes nothing.
+ */
 export function renameProject(state: CutRoomState, id: string, name: string): CutRoomState {
   const clean = cleanName(name);
   const project = projectById(state, id);
-  if (!project || !clean || clean === project.name) return state;
-  return replaceProject(state, { ...project, name: clean });
+  if (!project) return state;
+  if (!clean) return project.named ? replaceProject(state, { ...project, named: false }) : state;
+  if (clean === project.name) return state;
+  return replaceProject(state, { ...project, name: clean, named: true });
 }
 
 /**
  * Duplicate projects (Final Cut's snapshot): each copy, with its own clips, trims and joins, goes
- * right after its original as "<name> copy". The open project stays open.
+ * right after its original as "<name> copy" (one named after its first clip is a copy of that:
+ * "<name> 2"). The open project stays open.
  */
 export function duplicateProjects(state: CutRoomState, ids: readonly string[], makeId: NewId = newId): CutRoomState {
   const picked = new Set(ids);
@@ -340,14 +403,15 @@ export function duplicateProjects(state: CutRoomState, ids: readonly string[], m
     const ids = new Map(p.clips.map(c => [c.id, makeId('clip')] as const));
     const copy: CutProject = {
       id: makeId('project'),
-      name: uniqueName({ ...state, projects: [...state.projects, ...copies] }, `${p.name} copy`),
+      name: p.named ? uniqueName({ ...state, projects: [...state.projects, ...copies] }, `${p.name} copy`) : p.name,
+      named: p.named,
       clips: p.clips.map(c => ({ ...c, id: ids.get(c.id)! })),
       connected: p.connected.map(c => ({ ...c, id: makeId('clip'), anchorId: ids.get(c.anchorId) ?? c.anchorId })),
     };
     copies.push(copy);
     projects.push(copy);
   }
-  return { ...state, projects };
+  return settleNames({ ...state, projects });
 }
 
 /**
@@ -365,15 +429,16 @@ export function deleteProjects(state: CutRoomState, ids: readonly string[]): Cut
     const before = state.projects.slice(0, at).reverse().find(p => !gone.has(p.id));
     openProjectId = (after ?? before)?.id ?? null;
   }
-  return { ...state, projects, openProjectId };
+  return settleNames({ ...state, projects, openProjectId });
 }
 
+/** The state with this project in place of the one with its id (and every name settled: settleNames). */
 export function replaceProject(state: CutRoomState, project: CutProject): CutRoomState {
   const at = state.projects.findIndex(p => p.id === project.id);
   if (at < 0 || state.projects[at] === project) return state;
   const projects = [...state.projects];
   projects[at] = project;
-  return { ...state, projects };
+  return settleNames({ ...state, projects });
 }
 
 // ── Clips ───────────────────────────────────────────────────────────────────
@@ -430,7 +495,7 @@ export function insertClips(project: CutProject, clips: readonly ProjectClip[], 
 
 /**
  * Add highlights to the open project (at `gap`, else the end), in the order given, as one change.
- * With no project open, a new one ("Untitled Project") is made and opened for them.
+ * With no project open, a new one (named after the first of them) is made and opened for them.
  */
 export function addHighlights(
   state: CutRoomState,
@@ -447,7 +512,7 @@ export function addHighlights(
   return replaceProject(next, insertClips(project, clips, gap));
 }
 
-/** One new project per highlight, named after its text, in the order given; the first opens. */
+/** One new project per highlight (named after its text, as its first clip), in the order given; the first opens. */
 export function projectsFromEach(state: CutRoomState, highlights: readonly SourcedHighlight[], durationOf: DurationOf, makeId: NewId = newId): CutRoomState {
   if (!highlights.length) return state;
   let next = state;
@@ -455,16 +520,16 @@ export function projectsFromEach(state: CutRoomState, highlights: readonly Sourc
   for (const h of highlights) {
     const id = makeId('project');
     first = first ?? id;
-    next = createProject(next, id, nameFromText(h.description));
+    next = createProject(next, id);
     next = replaceProject(next, insertClips(openProject(next)!, [clipFromHighlight(h, durationOf(h.videoId), makeId('clip'))]));
   }
   return { ...next, openProjectId: first };
 }
 
-/** One new project of all these highlights, in the order given, named after the first; it opens. */
+/** One new project of all these highlights, in the order given (named after the first, as its first clip); it opens. */
 export function projectFromSelection(state: CutRoomState, highlights: readonly SourcedHighlight[], durationOf: DurationOf, makeId: NewId = newId): CutRoomState {
   if (!highlights.length) return state;
-  const next = createProject(state, makeId('project'), nameFromText(highlights[0].description));
+  const next = createProject(state, makeId('project'));
   const clips = highlights.map(h => clipFromHighlight(h, durationOf(h.videoId), makeId('clip')));
   return replaceProject(next, insertClips(openProject(next)!, clips));
 }
@@ -1105,7 +1170,8 @@ export interface StoredConnectedClip extends Omit<StoredClip, 'join'> {
 
 export interface StoredCutRoom {
   version: 4;
-  projects: Array<{ id: string; name: string; clips: StoredClip[]; connected: StoredConnectedClip[]; exported: string | null }>;
+  /** `named` is absent on a project stored before it was kept (legacyNamed tells). */
+  projects: Array<{ id: string; name: string; named?: boolean; clips: StoredClip[]; connected: StoredConnectedClip[]; exported: string | null }>;
   openProjectId: string | null;
   sources: string[];
 }
@@ -1117,6 +1183,7 @@ export function toStored(state: CutRoomState): StoredCutRoom {
     projects: state.projects.map(p => ({
       id: p.id,
       name: p.name,
+      named: p.named,
       clips: p.clips.map(c => ({ ...c })),
       connected: p.connected.map(c => ({ ...c })),
       exported: state.exported[p.id] ?? null,
@@ -1182,10 +1249,12 @@ export function parseCutRoomState(raw: unknown): CutRoomState {
       connected.push(clip);
     }
     const name = isStr(p.name) && cleanName(p.name) ? cleanName(p.name) : UNTITLED;
-    projects.push(settleConnected({ id: p.id, name, clips: settleJoins(clips), connected }));
+    // A project stored before `named` was: named by the user unless its name is one the Cut Room gave it.
+    const named = typeof p.named === 'boolean' ? p.named : legacyNamed(isStr(p.name) ? p.name : '', clips);
+    projects.push(settleConnected({ id: p.id, name, named, clips: settleJoins(clips), connected }));
     if (isStr(p.exported)) exported[p.id] = p.exported;
   }
   const sources = Array.isArray(obj.sources) ? [...new Set((obj.sources as unknown[]).filter((s): s is string => isStr(s) && !!s))] : [];
   const open = isStr(obj.openProjectId) && ids.has(obj.openProjectId) ? obj.openProjectId : null;
-  return { version: 4, projects, openProjectId: open, sources, exported };
+  return settleNames({ version: 4, projects, openProjectId: open, sources, exported });
 }

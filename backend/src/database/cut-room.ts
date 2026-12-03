@@ -19,6 +19,11 @@
  *                      (> 0 above: picture and sound; < 0 below: sound only),
  *                      the storyline clip it is attached to and how far into
  *                      that clip it starts (seconds).
+ *   cut_room_projects.named (migration 38) 1 when the user named the project,
+ *                      0 when its name follows its first storyline clip, NULL
+ *                      for a project last saved before migration 38 (or by an
+ *                      older Cut Room): the Cut Room tells which from its name
+ *                      when it reads it (legacyNamed in cut-room-model.ts).
  *
  * Scout's Cut Room (frontend-v3 components/cut-room) reads and writes it whole
  * on every change (debounced). A clip's source video has no foreign key: a
@@ -34,7 +39,10 @@ import type { Database } from 'better-sqlite3';
 
 /**
  * The document's version: 4 has connected clips. A version 3 document (an
- * older Cut Room, still open) is stored too, as having none.
+ * older Cut Room, still open) is stored too, as having none. A project's
+ * `named` (migration 38) is optional within version 4, not a version of its
+ * own: an older Cut Room reading the document ignores it (a newer version
+ * would read there as an empty Cut Room, and its next save would empty it).
  */
 export const CUT_ROOM_VERSION = 4;
 const VERSIONS_STORED: readonly unknown[] = [3, 4];
@@ -67,6 +75,11 @@ export interface StoredConnectedClip extends Omit<StoredClip, 'join'> {
 export interface StoredProject {
   id: string;
   name: string;
+  /**
+   * The user named it (true), or its name follows its first clip (false).
+   * Absent: not known (saved before migration 38, or by an older Cut Room).
+   */
+  named?: boolean;
   clips: StoredClip[];
   /** Absent in a version 3 document: none. */
   connected?: StoredConnectedClip[];
@@ -117,6 +130,18 @@ export const CUT_ROOM_CONNECTED_DDL = `
 export function migrateCutRoomConnected(db: Database): boolean {
   if (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'cut_room_connected'").get()) return false;
   db.exec(CUT_ROOM_CONNECTED_DDL);
+  return true;
+}
+
+/**
+ * Migration 38: a project notes whether the user named it (`named`; NULL for
+ * the projects already there, which the Cut Room tells apart by their names
+ * when it reads them). True when the column was added.
+ */
+export function migrateCutRoomNamed(db: Database): boolean {
+  const columns = db.prepare('PRAGMA table_info(cut_room_projects)').all() as Array<{ name: string }>;
+  if (columns.some((c) => c.name === 'named')) return false;
+  db.exec('ALTER TABLE cut_room_projects ADD COLUMN named INTEGER');
   return true;
 }
 
@@ -210,6 +235,7 @@ export function cutRoomStateError(state: unknown): string | null {
     if (ids.has(project['id'])) return `project ${project['id']} is listed twice`;
     ids.add(project['id']);
     if (!isStr(project['name']) || !project['name'].trim()) return `project ${project['id']} has no name`;
+    if (project['named'] !== undefined && typeof project['named'] !== 'boolean') return `project ${project['id']}: named must be true or false`;
     if (project['exported'] !== null && project['exported'] !== undefined && !isStr(project['exported'])) {
       return `project ${project['id']}: exported must be a fingerprint or null`;
     }
@@ -249,6 +275,7 @@ export function cutRoomStateError(state: unknown): string | null {
 interface ProjectRow {
   id: string;
   name: string;
+  named: number | null;
   is_open: number;
   exported_fingerprint: string | null;
   exported_path: string | null;
@@ -278,7 +305,7 @@ interface ConnectedRow extends Omit<ClipRow, 'join_before'> {
 /** The video's Cut Room, or null when it has none (no projects and no sources). */
 export function readCutRoom(db: Database, videoId: string): StoredCutRoom | null {
   const projects = db
-    .prepare('SELECT id, name, is_open, exported_fingerprint, exported_path, updated_at FROM cut_room_projects WHERE video_id = ? ORDER BY position')
+    .prepare('SELECT id, name, named, is_open, exported_fingerprint, exported_path, updated_at FROM cut_room_projects WHERE video_id = ? ORDER BY position')
     .all(videoId) as ProjectRow[];
   const sources = (db
     .prepare('SELECT source_video_id FROM cut_room_sources WHERE video_id = ? ORDER BY position')
@@ -339,6 +366,8 @@ export function readCutRoom(db: Database, videoId: string): StoredCutRoom | null
       projects: projects.map((p) => ({
         id: p.id,
         name: p.name,
+        // Not known (NULL): left out, for the Cut Room to tell from the name.
+        ...(p.named === null ? {} : { named: p.named === 1 }),
         clips: byProject.get(p.id) ?? [],
         connected: connectedByProject.get(p.id) ?? [],
         exported: p.exported_fingerprint,
@@ -365,10 +394,10 @@ export function writeCutRoom(db: Database, videoId: string, state: unknown, now:
   const s = state as StoredCutRoomState;
   const updatedAt = now.toISOString();
   const upsertProject = db.prepare(
-    `INSERT INTO cut_room_projects (id, video_id, position, name, is_open, exported_fingerprint, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO cut_room_projects (id, video_id, position, name, named, is_open, exported_fingerprint, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET video_id = excluded.video_id, position = excluded.position, name = excluded.name,
-       is_open = excluded.is_open, exported_fingerprint = excluded.exported_fingerprint, updated_at = excluded.updated_at`,
+       named = excluded.named, is_open = excluded.is_open, exported_fingerprint = excluded.exported_fingerprint, updated_at = excluded.updated_at`,
   );
   const insertClip = db.prepare(
     `INSERT INTO cut_room_clips (project_id, id, position, source_video_id, section_id, in_seconds, out_seconds,
@@ -389,7 +418,8 @@ export function writeCutRoom(db: Database, videoId: string, state: unknown, now:
     const clearClips = db.prepare('DELETE FROM cut_room_clips WHERE project_id = ?');
     const clearConnected = db.prepare('DELETE FROM cut_room_connected WHERE project_id = ?');
     s.projects.forEach((p, position) => {
-      upsertProject.run(p.id, videoId, position, p.name.trim(), p.id === s.openProjectId ? 1 : 0, p.exported ?? null, updatedAt);
+      const named = p.named === undefined ? null : p.named ? 1 : 0;
+      upsertProject.run(p.id, videoId, position, p.name.trim(), named, p.id === s.openProjectId ? 1 : 0, p.exported ?? null, updatedAt);
       clearClips.run(p.id);
       p.clips.forEach((c, k) => {
         insertClip.run(p.id, c.id, k, c.videoId, c.sectionId, c.in, c.out, c.text, c.category, c.boxStart, c.boxEnd, k === 0 ? null : (c.join ?? 'cut'));

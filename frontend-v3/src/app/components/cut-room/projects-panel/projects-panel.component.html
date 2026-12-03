@@ -14,7 +14,7 @@
          [class.open]="row.open"
          [class.picked]="row.picked"
          [attr.aria-selected]="row.open || row.picked"
-         [title]="row.name"
+         [title]="row.auto ? row.name + ' (named after its first clip; rename to name it yourself)' : row.name"
          (click)="onRowClick(row, $event)"
          (mousedown)="keepTextOutOfPick($event)"
          (dblclick)="startRename.emit(row.id)"
@@ -39,7 +39,7 @@
                  (keydown)="onNameKeydown(row, $event)"
                  (blur)="onNameBlur(row, $event)" />
         } @else {
-          <div class="name">{{ row.name }}</div>
+          <div class="name" [class.auto]="row.auto">{{ row.name }}</div>
         }
         <div class="meta tc">
           @if (row.clipCount) {
