@@ -8,7 +8,7 @@
  *   ollama/     the num_ctx cap for the model, sent as `context_tokens` sized
  *               to the prompt; Ollama's 4K default on a Crucible older than
  *               1.0.24, which forwards none;
- *   local       the context the run's session loaded it at (a size ceiling),
+ *   local       the context the run's session loaded it at (the largest),
  *               or as the server states it (its served context, or the host's
  *               ceiling it is then loaded at), WIDENED when the call needs
  *               more: the context it is resident at now when that holds it,

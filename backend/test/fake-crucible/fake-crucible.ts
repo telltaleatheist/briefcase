@@ -213,8 +213,6 @@ interface FakeSession {
   itemsRun: number;
   /** Playing `queueLine`: not opened by another session's end. */
   heldBack?: boolean;
-  /** 2.0.1: opened with a size ceiling; `model` is its pick. */
-  maxParamsB?: number;
   /** 2.0.19: the context its model was loaded at, set when it opens with one; null otherwise. */
   context: number | null;
 }
@@ -466,13 +464,12 @@ export interface FakeCrucibleOptions {
   /** What `GET /v1/models` lists. Default: `qwen3.5-9b`, installed. */
   models?: FakeModel[];
   /**
-   * 2.0.1: size ceilings (`max_params_b` on sessions and the chat door,
-   * `GET /v1/resolve`, info feature `chat.verbs`). Default on. `false`: an
-   * older server. `pick` overrides the pick (null: `nothing_fits_ceiling`);
-   * the default is the biggest installed, supported text model at or under the
-   * ceiling, the first listed on a tie.
+   * 2.0.1: a verb's own pick (`GET /v1/resolve?verb=…`, info feature
+   * `chat.verbs`). Default on. `false`: an older server. `pick` overrides the
+   * pick (null: `nothing_fits`); the default is 2.0.47's uncapped pick, the
+   * biggest installed, supported text model, the first listed on a tie.
    */
-  ceilings?: false | { pick?: (verb: string, maxParamsB: number) => string | null };
+  picks?: false | { pick?: (verb: string) => string | null };
   /**
    * 2.0.19: the context a session opened with a model loads it at (its
    * `context`, and the resident row's `max_model_len`). Default the model's
@@ -542,7 +539,7 @@ export interface FakeCrucible {
   readonly requests: RecordedRequest[];
   readonly faults: FaultLayer;
   /** Every queue session opened (any client), and how each ended. */
-  readonly sessions: { opened: Array<{ sessionId: string; client: string | null; act: string; maxParamsB?: number; model?: string | null; context?: number | null }>; closed: Array<{ sessionId: string; reason: string }>; touches: string[] };
+  readonly sessions: { opened: Array<{ sessionId: string; client: string | null; act: string; model?: string | null; context?: number | null }>; closed: Array<{ sessionId: string; reason: string }>; touches: string[] };
   readonly settingsPuts: unknown[];
   /** Pairing requests this server has seen, with their device codes. */
   readonly pairings: Array<{ id: string; userCode: string; clientName: string; status: 'pending' | 'approved' | 'denied' | 'expired' }>;
@@ -810,7 +807,7 @@ export async function startFakeCrucible(options: FakeCrucibleOptions = {}): Prom
     job_types: role === 'orchestrator' ? [] : [...installedJobTypes, 'load-model', 'unload-model'],
     // 1.0.76: what this server supports, by name (`has(feature)`).
     features: role === 'orchestrator' ? [] : ['queue.jobs', 'queue.calls', 'queue.sessions', 'events',
-      ...(options.ceilings === false ? [] : ['chat.verbs', 'resolve'])],
+      ...(options.picks === false ? [] : ['chat.verbs', 'resolve'])],
     capabilities: role === 'orchestrator' ? [] : installedJobTypes.map((jobType) => (
       { job_type: jobType, models: jobType === 'asr' ? asrRows() : jobType === 'align' ? alignRows() : [] }
     )),
@@ -1210,14 +1207,14 @@ export async function startFakeCrucible(options: FakeCrucibleOptions = {}): Prom
     };
   }
 
-  /** The model a size ceiling picks here (2.0.1), or null when nothing fits. */
-  function ceilingPick(verb: string, maxParamsB: number): string | null {
-    const custom = options.ceilings === false ? undefined : options.ceilings?.pick;
-    if (custom !== undefined) return custom(verb, maxParamsB);
+  /** The model a verb picks here (2.0.47: the biggest that fits, no cap), or null when nothing fits. */
+  function verbPick(verb: string): string | null {
+    const custom = options.picks === false ? undefined : options.picks?.pick;
+    if (custom !== undefined) return custom(verb);
     let best: FakeModel | null = null;
     for (const m of models) {
       if (m.installed === false || m.backendSupported === false || m.unloadableReason !== undefined) continue;
-      if (!(m.modalities ?? ['text']).includes('text') || m.paramsB > maxParamsB) continue;
+      if (!(m.modalities ?? ['text']).includes('text')) continue;
       if (best === null || m.paramsB > best.paramsB) best = m;
     }
     return best?.id ?? null;
@@ -1226,15 +1223,14 @@ export async function startFakeCrucible(options: FakeCrucibleOptions = {}): Prom
   /** `GET /v1/resolve` (2.0.1): the pick, with nothing loaded. */
   function resolveDoc(params: URLSearchParams): Record<string, unknown> {
     const verb = params.get('verb') ?? 'generate';
-    const ceiling = params.get('max_params_b');
     const named = params.get('model');
-    const id = named ?? (ceiling === null ? null : ceilingPick(verb, Number(ceiling)));
+    const id = named ?? verbPick(verb);
     const model = id === null ? undefined : models.find((m) => m.id === id);
     const refused = id === null
-      ? { status: 409, code: 'nothing_fits_ceiling', message: `nothing at or under ${ceiling}B fits this card for ${verb}`, details: null }
+      ? { status: 409, code: 'nothing_fits', message: `nothing fits this card for ${verb}`, details: null }
       : null;
     return {
-      verb, door: 'POST /v1/openai/chat/completions', model: id, source: named !== null ? 'model' : ceiling !== null ? 'max_params_b' : 'auto',
+      verb, door: 'POST /v1/openai/chat/completions', model: id, source: named !== null ? 'model' : 'auto',
       params_b: model?.paramsB ?? null, bits: null, engine: null, form: null,
       installed: model === undefined ? null : model.installed !== false, resident: id === null ? null : resident === id,
       fit: id === null ? null : { fits: true, need_bytes: 1, available_bytes: 2, context_tokens: 8192, concurrency: 1 },
@@ -1269,7 +1265,7 @@ export async function startFakeCrucible(options: FakeCrucibleOptions = {}): Prom
       row.context = options.sessionContext === undefined ? own : options.sessionContext(row.model);
       residentCtx = row.context;
     }
-    sessionLog.opened.push({ sessionId: row.id, client: row.client, act: row.act, ...(row.maxParamsB === undefined ? {} : { maxParamsB: row.maxParamsB, model: row.model, context: row.context }) });
+    sessionLog.opened.push({ sessionId: row.id, client: row.client, act: row.act, ...(row.model === null ? {} : { model: row.model, context: row.context }) });
     pushSessionEvent(row, 'opened', { session_id: row.id, model: row.model, load_job: null, context: row.context });
   }
 
@@ -1310,25 +1306,8 @@ export async function startFakeCrucible(options: FakeCrucibleOptions = {}): Prom
       refusal(res, 400, 'invalid_request', 'act is required', { field: 'act' });
       return;
     }
-    let model = typeof body['model'] === 'string' ? body['model'] : null;
-    const ceiling = body['max_params_b'];
-    if (ceiling !== undefined) {
-      if (options.ceilings === false) {
-        refusal(res, 400, 'invalid_request', 'unknown field max_params_b', { field: 'max_params_b' });
-        return;
-      }
-      if (model !== null) {
-        refusal(res, 400, 'model_with_ceiling', 'a session names a model or a ceiling, not both');
-        return;
-      }
-      model = ceilingPick(body['act'], Number(ceiling));
-      if (model === null) {
-        refusal(res, 409, 'nothing_fits_ceiling', `nothing at or under ${String(ceiling)}B fits this card for ${body['act']}`);
-        return;
-      }
-    }
+    const model = typeof body['model'] === 'string' ? body['model'] : null;
     const row = newSession(client, body['act'], model);
-    if (ceiling !== undefined) row.maxParamsB = Number(ceiling);
     const line = named.queueLine;
     if (line !== undefined) {
       row.heldBack = true;
@@ -2234,7 +2213,7 @@ export async function startFakeCrucible(options: FakeCrucibleOptions = {}): Prom
       send(res, 200, activityDoc());
       return;
     }
-    if (path === '/v1/resolve' && method === 'GET' && options.ceilings !== false) {
+    if (path === '/v1/resolve' && method === 'GET' && options.picks !== false) {
       send(res, 200, resolveDoc(url.searchParams));
       return;
     }

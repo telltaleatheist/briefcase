@@ -327,14 +327,14 @@ export class CrucibleLanesService implements OnModuleInit, BeforeApplicationShut
   async place(chosen: CrucibleTarget, scorer: boolean): Promise<PlaceAnswer> {
     // An ollama/ choice the server has a model of its own for runs on the
     // GPU lane as that model (ollama-map.ts), leased like any local model.
-    // A size ceiling stays a ceiling: the run's session is opened with it
-    // (runAdmitted → withModel), and the server's pick is read there.
+    // The largest stays the largest: the server's pick is read when the run's
+    // session is opened (runAdmitted → withModel).
     // TEMPORARY (claude-cli): a claude-cli analysis needs no upstream on the
     // server; it still needs a Crucible that answers when it runs the scorer
     // stage, so the selected server's reach decides, and its lane follows
     // `scorer` like any upstream's.
     const cli = isClaudeCliTarget(chosen);
-    const target = cli || chosen.ceilingB !== undefined ? chosen : (await this.chat.effectiveTarget(chosen)).target;
+    const target = cli || chosen.largest === true ? chosen : (await this.chat.effectiveTarget(chosen)).target;
     const answer: VenueAnswer = await decideVenue(target, {
       selected: () => this.servers.selected(),
       reach: async (server) => {

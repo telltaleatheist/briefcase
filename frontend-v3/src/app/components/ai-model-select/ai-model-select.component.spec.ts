@@ -89,7 +89,7 @@ describe('AiModelSelectComponent', () => {
     const groups = Array.from(select().querySelectorAll('optgroup')).map((g) => g.label);
     expect(groups).toEqual(['On this Crucible', 'Claude via Crucible']);
     expect(Array.from(select().options).map((o) => o.textContent!.trim())).toEqual([
-      'Biggest that fits, up to 27B (qwen3.8-27b-8bit)',
+      'Largest available (qwen4-35b-a3b)',
       'qwen3.5-9b',
       'claude-sonnet-5',
     ]);
@@ -108,13 +108,13 @@ describe('AiModelSelectComponent', () => {
     expect(lines()).toEqual([]);
   }));
 
-  it('a saved 27B quantisation becomes the 27B ceiling, handed to the host', fakeAsync(() => {
+  it('a saved legacy size ceiling becomes the largest, handed to the host', fakeAsync(() => {
     answer = modelsView({
-      resolved: [resolved('local:qwen3.8-27b-8bit', 'local:max-27b', { note: 'Saved as local:qwen3.8-27b-8bit. It now means the biggest model up to 27B that fits.' })],
+      resolved: [resolved('local:max-27b', 'local:largest', { note: 'Saved as local:max-27b. It now means the largest model Crucible offers.' })],
     });
-    render('local:qwen3.8-27b-8bit');
-    expect(select().value).toBe('local:max-27b');
-    expect(fixture.componentInstance.picked).toEqual(['local:max-27b']);
+    render('local:max-27b');
+    expect(select().value).toBe('local:largest');
+    expect(fixture.componentInstance.picked).toEqual(['local:largest']);
   }));
 
   it('a saved choice the server offers nothing for is not listed: it becomes the server\'s pick for analysis, with no message', fakeAsync(() => {
@@ -122,9 +122,9 @@ describe('AiModelSelectComponent', () => {
       resolved: [resolved('claude:claude-sonnet-5', null, { unavailable: 'Claude is not set up on owens-mac-studio.' })],
     });
     render('claude:claude-sonnet-5');
-    expect(select().value).toBe('local:max-27b');
+    expect(select().value).toBe('local:largest');
     expect(Array.from(select().options).map((o) => o.textContent!.trim())).not.toContain('claude:claude-sonnet-5 (unavailable)');
-    expect(fixture.componentInstance.picked).toEqual(['local:max-27b']);
+    expect(fixture.componentInstance.picked).toEqual(['local:largest']);
     expect(lines()).toEqual([]);
   }));
 
@@ -141,9 +141,9 @@ describe('AiModelSelectComponent', () => {
     render('');
     expect(select().options[0].textContent!.trim()).toBe('Same as the analysis model');
     expect(select().value).toBe('');
-    select().value = 'local:max-27b';
+    select().value = 'local:largest';
     select().dispatchEvent(new Event('change'));
-    expect(fixture.componentInstance.picked).toEqual(['local:max-27b']);
+    expect(fixture.componentInstance.picked).toEqual(['local:largest']);
   }));
 
   it('while Crucible is not ready: the reason and the door, not a stale list; and the list is read again when it is', fakeAsync(() => {
@@ -193,11 +193,11 @@ describe('AiModelSelectComponent', () => {
   it('while Crucible is not ready, only a host that asks keeps the Claude Code models pickable, and nothing is picked for it', fakeAsync(() => {
     answer = modelsView({ server: null, groups: [CLI_GROUP], analysisDefault: null, unavailable: 'Crucible is not running.' });
     readiness.view.set(readinessView());
-    render('local:max-27b');
+    render('local:largest');
     expect(select().disabled).toBeTrue();
 
     fixture.componentInstance.offerCli.set(true);
-    render('local:max-27b');
+    render('local:largest');
     expect(select().disabled).toBeFalse();
     expect(Array.from(select().querySelectorAll('optgroup')).map((g) => g.label)).toEqual(['Claude Code (this computer)']);
     expect(select().value).toBe('');

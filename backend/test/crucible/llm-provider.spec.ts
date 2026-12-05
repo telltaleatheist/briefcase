@@ -83,7 +83,7 @@ describe('generateText through Crucible: the provider mapping', () => {
 const CALL_SITES: Array<{ site: string; task?: AITaskKind; overrides: AIGenerateOverrides; local: Record<string, unknown> }> = [
   { site: 'ai-analysis chapter', task: 'chapter', overrides: {}, local: { temperature: 0.15 } },
   { site: 'ai-analysis description body', task: 'description', overrides: { temperature: 0.2 }, local: { temperature: 0.2 } },
-  { site: 'ai-analysis tags', task: 'tags', overrides: { format: TAGS_SCHEMA }, local: { temperature: 0.15, response_format: { type: 'json_schema', json_schema: { name: 'tags', schema: TAGS_SCHEMA } } } },
+  { site: 'ai-analysis tags', task: 'tags', overrides: { format: TAGS_SCHEMA }, local: { temperature: 0.15, response_format: { type: 'json_schema', json_schema: { name: 'tags', schema: TAGS_SCHEMA } }, chat_template_kwargs: { enable_thinking: false } } },
   { site: 'ai-analysis title', task: 'title', overrides: {}, local: { temperature: 0.4 } },
   { site: 'ai-analysis title from webpage', task: 'title', overrides: {}, local: { temperature: 0.4 } },
   { site: 'library insights (no task, no apiKey)', task: undefined, overrides: {}, local: { temperature: 0.2 } },
@@ -97,7 +97,8 @@ describe('every generateText call site, through Crucible', () => {
     expect(localBody).toMatchObject(local);
     expect(localBody).not.toHaveProperty('num_ctx');
     expect(localBody).not.toHaveProperty('options');
-    expect(localBody).not.toHaveProperty('chat_template_kwargs');
+    // Thinking is stated only beside a schema (off: Qwen4 thinks by default).
+    if (overrides.format === undefined) expect(localBody).not.toHaveProperty('chat_template_kwargs');
 
     await provider.generateText('p', { provider: 'claude', model: 'claude-sonnet-5' }, task, overrides);
     const cloud = fake.chatBodies().at(-1)!;
@@ -189,37 +190,38 @@ describe('a whole analysis through Crucible', () => {
     expect(fake.chatBodies().every((b) => b['model'] === 'qwen3.5-9b')).toBe(true);
   });
 
-  it('a saved local:qwen3.8-27b-8bit on a host without it (the PC): the run opens its session as the 27B ceiling, every chat names the pick, sized at its context', async () => {
+  it('a saved legacy local:max-27b runs as the largest: the server\'s uncapped pick opens the run\'s session by name, every chat names it, sized at its context', async () => {
     await fake.close();
-    const logged = await analyseOnThePc();
-    expect(fake.requestsTo('/v1/queue/sessions', 'POST').map((r) => r.body)).toEqual([{ act: 'generate', max_params_b: 27 }]);
+    const logged = await analyseOnThePc(undefined, 'max-27b');
+    expect(fake.requestsTo('/v1/resolve', 'GET').map((r) => r.query)).toContain('verb=generate');
+    expect(fake.requestsTo('/v1/queue/sessions', 'POST').map((r) => r.body)).toEqual([{ act: 'generate', model: 'qwen4-35b-a3b' }]);
     expect(fake.chatBodies().length).toBeGreaterThan(1);
-    expect(fake.chatBodies().every((b) => b['model'] === 'qwen3.8-27b-4bit')).toBe(true);
+    expect(fake.chatBodies().every((b) => b['model'] === 'qwen4-35b-a3b')).toBe(true);
     expect(fake.requestsTo('/v1/openai/chat/completions').every((r) => r.headers['x-crucible-act'] === 'generate')).toBe(true);
     // Loaded by the session's open: no load job, and no load context asked for.
     expect(fake.jobs.filter((j) => j.type === 'load-model')).toHaveLength(0);
     // Chunked for the context the session loaded the pick at (16K, its own default here), not the 32K analysis window.
     expect(effectiveContexts(logged)).toEqual([16384]);
-    expect(logged.some((m) => /max-27b: Crucible chose qwen3\.8-27b-4bit.*loaded at 16384 tokens/.test(m))).toBe(true);
+    expect(logged.some((m) => /largest: Crucible chose qwen4-35b-a3b.*loaded at 16384 tokens/.test(m))).toBe(true);
     expect(fake.sessions.closed.map((x) => x.sessionId)).toEqual(fake.sessions.opened.map((x) => x.sessionId));
   });
 
   it('2.0.19: the pick loaded UNDER its stated context (the card fit 14247 of 16384): chunks follow the session\'s context, not the catalog\'s', async () => {
-    const logged = await analyseOnThePc((model) => (model === 'qwen3.8-27b-4bit' ? 14_247 : null));
-    expect(fake.sessions.opened).toEqual([expect.objectContaining({ model: 'qwen3.8-27b-4bit', context: 14_247 })]);
+    const logged = await analyseOnThePc((model) => (model === 'qwen4-35b-a3b' ? 14_247 : null));
+    expect(fake.sessions.opened).toEqual([expect.objectContaining({ model: 'qwen4-35b-a3b', context: 14_247 })]);
     // Read off the session itself (GET /v1/queue/sessions/{id}), Crucible's word for what loaded.
     expect(fake.requestsTo('/v1/queue/sessions/ses-1', 'GET').length).toBeGreaterThan(0);
     expect(effectiveContexts(logged)).toEqual([14_247]);
-    expect(logged.some((m) => /Crucible chose qwen3\.8-27b-4bit.*loaded at 14247 tokens/.test(m))).toBe(true);
+    expect(logged.some((m) => /Crucible chose qwen4-35b-a3b.*loaded at 14247 tokens/.test(m))).toBe(true);
     // Nothing reloaded it at the catalog's figure.
     expect(fake.jobs.filter((j) => j.type === 'load-model')).toHaveLength(0);
   });
 
   it('2.0.19: the pick loaded AT its stated context: chunks follow the session\'s context, which is the same figure', async () => {
     const logged = await analyseOnThePc(() => 16_384);
-    expect(fake.sessions.opened).toEqual([expect.objectContaining({ model: 'qwen3.8-27b-4bit', context: 16_384 })]);
+    expect(fake.sessions.opened).toEqual([expect.objectContaining({ model: 'qwen4-35b-a3b', context: 16_384 })]);
     expect(effectiveContexts(logged)).toEqual([16_384]);
-    expect(logged.some((m) => /Crucible chose qwen3\.8-27b-4bit.*loaded at 16384 tokens/.test(m))).toBe(true);
+    expect(logged.some((m) => /Crucible chose qwen4-35b-a3b.*loaded at 16384 tokens/.test(m))).toBe(true);
   });
 
   /** Every `[Model Limits] effective ctx=` figure logged, deduplicated. */
@@ -228,19 +230,18 @@ describe('a whole analysis through Crucible', () => {
   }
 
   /**
-   * The PC as it answered on 2026-10-19, on Crucible 2.0.19: the 4-bit 27B
-   * installed and stated at 16K, the 8-bit not here. A saved 8-bit analysis
-   * runs as the 27B ceiling; `sessionContext` is what the session loads the
-   * pick at (default its own 16K). The log lines, for the caller to read.
+   * A PC with the 9B and the 35B MoE installed, the 35B stated at 16K. A saved
+   * `largest` (or a legacy ceiling) runs as the server's uncapped pick;
+   * `sessionContext` is what the session loads the pick at (default its own
+   * 16K). The log lines, for the caller to read.
    */
-  async function analyseOnThePc(sessionContext?: (model: string) => number | null): Promise<string[]> {
+  async function analyseOnThePc(sessionContext?: (model: string) => number | null, saved = 'largest'): Promise<string[]> {
     await fake.close();
     fake = await startFakeCrucible({
       version: '2.0.19',
       models: [
         { id: 'qwen3.5-9b', paramsB: 9, contextDefault: 16384, maxModelLen: 16384 },
-        { id: 'qwen3.8-27b-4bit', paramsB: 27, contextDefault: 16384, maxModelLen: 16384 },
-        { id: 'qwen3.8-27b-8bit', paramsB: 27, installed: false, contextDefault: 12288, maxModelLen: null },
+        { id: 'qwen4-35b-a3b', paramsB: 35, contextDefault: 16384, maxModelLen: 16384 },
       ],
       ...(sessionContext === undefined ? {} : { sessionContext }),
       chatReplies: { '*': '{"title":"A chapter","summary":"About it.","verdict":"skip","flags":[],"people":[],"topics":["cooking"],"hook":"Hook.","body":"Body.","description":"Desc.","tags":["x"]}' },
@@ -250,7 +251,7 @@ describe('a whole analysis through Crucible', () => {
     const logged: string[] = [];
     const spy = jest.spyOn(Logger.prototype, 'log').mockImplementation(function (this: unknown, message: unknown) { logged.push(String(message)); });
     try {
-      const result = await analysis().analyzeTranscript(options('qwen3.8-27b-8bit'));
+      const result = await analysis().analyzeTranscript(options(saved));
       expect(result.chapters.length).toBeGreaterThan(0);
     } finally {
       spy.mockRestore();

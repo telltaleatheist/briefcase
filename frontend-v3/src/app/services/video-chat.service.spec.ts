@@ -21,9 +21,9 @@ describe('VideoChatService', () => {
     service.listThreads('v1').subscribe();
     expect(http.expectOne({ method: 'GET', url: `${base}/videos/v1/threads` })).toBeTruthy();
 
-    service.createThread('v1', 'local:max-27b').subscribe();
+    service.createThread('v1', 'local:largest').subscribe();
     const create = http.expectOne({ method: 'POST', url: `${base}/videos/v1/threads` });
-    expect(create.request.body).toEqual({ model: 'local:max-27b' });
+    expect(create.request.body).toEqual({ model: 'local:largest' });
 
     service.createThread('v1').subscribe();
     expect(http.expectOne({ method: 'POST', url: `${base}/videos/v1/threads` }).request.body).toEqual({});
@@ -34,9 +34,9 @@ describe('VideoChatService', () => {
     http.expectOne({ method: 'GET', url: `${base}/threads/t1` });
     service.deleteThread('t1').subscribe();
     http.expectOne({ method: 'DELETE', url: `${base}/threads/t1` });
-    service.sendMessage('t1', 'Where does he mention the flood?', 'local:max-27b').subscribe();
+    service.sendMessage('t1', 'Where does he mention the flood?', 'local:largest').subscribe();
     const send = http.expectOne({ method: 'POST', url: `${base}/threads/t1/messages` });
-    expect(send.request.body).toEqual({ content: 'Where does he mention the flood?', model: 'local:max-27b' });
+    expect(send.request.body).toEqual({ content: 'Where does he mention the flood?', model: 'local:largest' });
   });
 
   it('stops a thread\'s answer in flight', () => {

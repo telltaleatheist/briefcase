@@ -86,7 +86,7 @@ describe('ClaudeCliService (TEMPORARY claude-cli)', () => {
     expect(claudeCliModelOf(undefined, 'claude-cli:claude-haiku-5-5')).toBe('claude-haiku-5-5');
     expect(claudeCliModelOf('claude-cli', 'claude-opus-5-5')).toBe('claude-opus-5-5');
     expect(claudeCliModelOf('claude', 'claude-sonnet-4-5')).toBeNull();
-    expect(claudeCliModelOf('local', 'max-27b')).toBeNull();
+    expect(claudeCliModelOf('local', 'largest')).toBeNull();
     expect(claudeCliModelOf(undefined, 'claude:claude-cli')).toBeNull();
     expect(isClaudeCliTarget(claudeCliTarget('claude-haiku-5-5'))).toBe(true);
     expect(isClaudeCliTarget({ model: 'anthropic/claude-sonnet-4-5' })).toBe(false);
@@ -290,12 +290,12 @@ describe('the queue lanes and the picker (TEMPORARY claude-cli)', () => {
   it('the AI options list the Claude Code group last, with or without a Crucible, and resolve its values', async () => {
     const { CrucibleAiService } = await import('../crucible/llm/crucible-ai.service');
     const service = new CrucibleAiService({ selected: () => { throw new Error('No Crucible server is set up.'); } } as any, {} as any, {} as any, {} as any, {} as any, {} as any);
-    const view = await service.models(undefined, ['claude-cli:claude-opus-5-5', 'local:max-27b']);
+    const view = await service.models(undefined, ['claude-cli:claude-opus-5-5', 'local:largest']);
     expect(view.groups.map((g) => g.kind)).toEqual(['claude-cli']);
     expect(view.analysisDefault).toBeNull();
     expect(view.resolved).toEqual([
       { value: 'claude-cli:claude-opus-5-5', option: 'claude-cli:claude-opus-5-5', note: null, unavailable: null },
-      { value: 'local:max-27b', option: null, note: null, unavailable: 'No Crucible server is set up.' },
+      { value: 'local:largest', option: null, note: null, unavailable: 'No Crucible server is set up.' },
     ]);
   });
 });

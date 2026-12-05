@@ -179,7 +179,7 @@ export class AIProviderService {
   /**
    * The context window a Crucible local model is sized for in an analysis:
    * the context this run loads it at (`loadContext`, ollama-map rule 4); else,
-   * for a size ceiling whose pick the run's queue session was opened with, the
+   * for the largest, whose pick the run's queue session was opened with, the
    * context that session REPORTS its model loaded at (EffectiveTarget.context:
    * Crucible 2.0.19 may load it under its stated context when the card can't
    * hold that); else what the server STATES (CrucibleChatService.statedLocalContext:
@@ -196,7 +196,7 @@ export class AIProviderService {
     let stated: { tokens: number } | null;
     let listed: boolean;
     try {
-      // A size ceiling (local:max-27b) sizes as the model the server picks for it, on the server it picked it on.
+      // The largest (local:largest) sizes as the model the server picks for it, on the server it picked it on.
       const chosen = await this.crucibleChat.effectiveTarget(target);
       if (chosen.context !== undefined) return Math.min(chosen.context, CRUCIBLE_ANALYSIS_CONTEXT);
       target = chosen.target;

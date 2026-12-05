@@ -14,9 +14,9 @@ import { CrucibleService } from '../../../../services/crucible.service';
 import type { ChatMarker, ChatMessage, ChatSendResult, ChatThread } from '../../../../models/video-chat.model';
 
 const thread = (id: string, title = ''): ChatThread =>
-  ({ id, videoId: 'v1', title, model: 'local:max-27b', createdAt: '2026-10-25T10:00:00Z', updatedAt: '2026-10-25T10:00:00Z' });
+  ({ id, videoId: 'v1', title, model: 'local:largest', createdAt: '2026-10-25T10:00:00Z', updatedAt: '2026-10-25T10:00:00Z' });
 const message = (id: string, role: 'user' | 'assistant', content: string): ChatMessage =>
-  ({ id, threadId: 't1', role, content, model: 'local:max-27b', markers: [], createdAt: '2026-10-25T10:00:00Z' });
+  ({ id, threadId: 't1', role, content, model: 'local:largest', markers: [], createdAt: '2026-10-25T10:00:00Z' });
 /** The registry as GET /crucible/servers answers it. */
 const serversView = (names: string[], selected: string | null) =>
   ({ servers: [], routing: { servers: names.map(name => ({ name, selected: name === selected })), selected, missing: null }, discovered: null });
@@ -63,7 +63,7 @@ describe('AskPanelComponent: Stop', () => {
         { provide: WebsocketService, useValue: websocketStub },
         { provide: CrucibleService, useValue: crucibleWith(['mac'], 'mac') },
         { provide: CrucibleReadinessService, useValue: { ready: signal(true), requireReady: () => true, handleRefusal: () => null } },
-        { provide: PipelinePresetsService, useValue: { lastChosenAiModel: signal('local:max-27b') } },
+        { provide: PipelinePresetsService, useValue: { lastChosenAiModel: signal('local:largest') } },
       ],
     });
     // The model picker is not under test.
@@ -177,7 +177,7 @@ describe('AskPanelComponent: Claude Code without Crucible', () => {
         { provide: WebsocketService, useValue: websocketStub },
         { provide: CrucibleService, useValue: crucibleWith(['mac'], 'mac') },
         { provide: CrucibleReadinessService, useValue: { ready: signal(false), requireReady, handleRefusal: () => null } },
-        { provide: PipelinePresetsService, useValue: { lastChosenAiModel: signal('local:max-27b') } },
+        { provide: PipelinePresetsService, useValue: { lastChosenAiModel: signal('local:largest') } },
       ],
     });
     TestBed.overrideComponent(AskPanelComponent, pickerOnly(modelOptionsStub()));
@@ -232,7 +232,7 @@ describe('AskPanelComponent: one-click apply', () => {
         { provide: WebsocketService, useValue: websocketStub },
         { provide: CrucibleService, useValue: crucibleWith(['mac'], 'mac') },
         { provide: CrucibleReadinessService, useValue: { ready: signal(true), requireReady: () => true, handleRefusal: () => null } },
-        { provide: PipelinePresetsService, useValue: { lastChosenAiModel: signal('local:max-27b') } },
+        { provide: PipelinePresetsService, useValue: { lastChosenAiModel: signal('local:largest') } },
       ],
     });
     TestBed.overrideComponent(AskPanelComponent, pickerOnly(modelOptionsStub()));
@@ -300,7 +300,7 @@ describe('AskPanelComponent: the server picker', () => {
   let chat: jasmine.SpyObj<VideoChatService>;
   let modelOptions: ReturnType<typeof modelOptionsStub>;
 
-  function build(names: string[], selected: string | null, model = 'local:max-27b'): void {
+  function build(names: string[], selected: string | null, model = 'local:largest'): void {
     chat = jasmine.createSpyObj<VideoChatService>('VideoChatService', ['listThreads', 'getThread', 'createThread', 'sendMessage', 'cancel', 'deleteThread']);
     chat.listThreads.and.returnValue(of([thread('t1', 'Earlier?')]));
     chat.getThread.and.returnValue(of({ thread: thread('t1', 'Earlier?'), messages: [] }));
@@ -353,7 +353,7 @@ describe('AskPanelComponent: the server picker', () => {
     panel.draft.set('Q?');
     void panel.send();
     flush();
-    expect(chat.sendMessage).toHaveBeenCalledWith('t1', 'Q?', 'local:max-27b', 'mac');
+    expect(chat.sendMessage).toHaveBeenCalledWith('t1', 'Q?', 'local:largest', 'mac');
 
     // Back to the selected one: nothing remembered, nothing sent, the selected server's list.
     panel.pickServer('pc');

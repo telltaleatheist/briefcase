@@ -35,20 +35,18 @@
  * with no load and no session. The body rules (no sampling to cloud, ever) live
  * in target.ts.
  *
- * A SIZE CEILING (`local:max-27b`, target.ts) is a model the serving
- * Crucible picks: the biggest that fits, up to the ceiling, for the
- * `generate` verb (Crucible 2.0.1+, `chat.verbs`). Inside a run the run's
- * session on that server is OPENED with it (act `generate` + `maxParamsB`),
- * and the model the session opened with (`CrucibleSession.model`) is sent by
- * name in every chat of the run: chats do not inherit a session's model. The
- * context the session reports its model loaded at (Crucible 2.0.19+, which may
- * load it under its stated context to fit the card) is the run's chunk size
- * (EffectiveTarget.context); an older server is refused before the open. A
- * run whose session is already open, and a call outside any run, ask
- * `GET /v1/resolve` (the same pick, nothing loaded). Either way the choice is
- * said in the log and on the task, and kept for the rest of the run. A
- * refusal (`nothing_fits_ceiling`, ...) is an error by its code; nothing else
- * is tried.
+ * THE LARGEST (`local:largest`, target.ts) is a model the serving Crucible
+ * picks: its own choice for the `generate` verb with no size cap (Crucible
+ * 2.0.1+, `chat.verbs`), asked of `GET /v1/resolve`. Inside a run the run's
+ * session on that server is OPENED with that model by name (act `generate`),
+ * and the model is sent by name in every chat of the run: chats do not inherit
+ * a session's model. The context the session reports its model loaded at
+ * (Crucible 2.0.19+, which may load it under its stated context to fit the
+ * card) is the run's chunk size (EffectiveTarget.context); an older server is
+ * refused before the open. A run whose session is already open, and a call
+ * outside any run, take the resolve's answer alone (nothing loaded). Either way
+ * the choice is said in the log and on the task, and kept for the rest of the
+ * run. A refusal is an error by its code; nothing else is tried.
  *
  * AN OLLAMA CHOICE runs on the server's own model when it has one
  * ({@link CrucibleChatService.effectiveTarget}, rule in ollama-map.ts): the
@@ -106,29 +104,29 @@ import {
   BUSY_REFUSAL_CODES,
   parseRetryAfter,
 } from './errors';
-import { CEILING_VERB, buildChatBody, ceilingWords, crucibleTargetOf, type ChatBodyInput, type ChatBodyMessage, type ChatToolCall, type CrucibleTarget, type UpstreamName } from './target';
+import { LARGEST_VERB, LARGEST_WORDS, buildChatBody, crucibleTargetOf, type ChatBodyInput, type ChatBodyMessage, type ChatToolCall, type CrucibleTarget, type UpstreamName } from './target';
 import { CRUCIBLE_ANALYSIS_CONTEXT, crucibleChoiceForOllama, isPageReader, servedContextOf, type MappableModel } from './ollama-map';
 
 /**
  * Capability class sent as `X-Crucible-Act` and as the act of a session opened
- * for a named model. A size ceiling's session and chats use {@link CEILING_VERB}.
+ * for a named model. The largest's session and chats use {@link LARGEST_VERB}.
  */
 export const BRIEFCASE_ACT = 'analysis';
 
-/** The first Crucible whose chat door and sessions take `max_params_b`, by its `/v1/info` feature. */
-export const CEILING_FEATURE = 'chat.verbs';
+/** The first Crucible that picks a model for a verb (`GET /v1/resolve`), by its `/v1/info` feature. */
+export const VERB_PICK_FEATURE = 'chat.verbs';
 
 /**
  * The first Crucible whose queue session reports the context its model was
- * loaded at (`context`): a size ceiling's session is opened only on it, since
+ * loaded at (`context`): the largest's session is opened only on it, since
  * the pick may be loaded under its stated context and the run is sized to what
  * actually loaded.
  */
 export const SESSION_CONTEXT_VERSION = '2.0.19';
 
-/** Refusals of a size ceiling, said as such (the SDK's ChatOptions.maxParamsB / SessionOptions.maxParamsB). */
-export const CEILING_REFUSAL_CODES: ReadonlySet<string> = new Set([
-  'nothing_fits_ceiling', 'unknown_verb', 'verb_not_for_chat', 'verb_not_sized', 'model_with_ceiling', 'capability_undecided',
+/** Refusals of a verb's pick, said as such. */
+export const PICK_REFUSAL_CODES: ReadonlySet<string> = new Set([
+  'unknown_verb', 'verb_not_for_chat', 'capability_undecided', 'nothing_fits',
 ]);
 /**
  * How often an open session is touched. Crucible closes a session after its
@@ -313,11 +311,11 @@ export interface EffectiveTarget {
    * analysis window but this host can serve it there (ollama-map.ts rule 4).
    */
   loadContext?: number;
-  /** `X-Crucible-Act` for this target's chats when it is not {@link BRIEFCASE_ACT} (a size ceiling's {@link CEILING_VERB}). */
+  /** `X-Crucible-Act` for this target's chats when it is not {@link BRIEFCASE_ACT} (the largest's {@link LARGEST_VERB}). */
   act?: string;
   /**
    * The context, in tokens, the run's queue session loaded this model at, when
-   * the session was opened with it (a size ceiling's pick): what the server
+   * the session was opened with it (the largest's pick): what the server
    * reports (`QueueSessionState.context`, Crucible 2.0.19+), which may be under
    * the catalog's stated context when the card could not hold that. Work is
    * sized to this, never to the catalog, while it is set.
@@ -987,12 +985,12 @@ export class CrucibleChatService implements OnModuleDestroy {
    * tag is looked up on `server` (when the caller pinned one), else on the
    * selected server when it answers; a matching local model there
    * (ollama-map.ts) serves it as that model. No match: the `ollama/` upstream,
-   * as chosen. A size ceiling is the model the server picks for it
-   * ({@link ceilingChoice}). Inside a run the answer is kept, so a run
+   * as chosen. The largest is the model the server picks for it
+   * ({@link largestChoice}). Inside a run the answer is kept, so a run
    * never switches models between calls.
    */
   async effectiveTarget(target: CrucibleTarget, server?: string, signal?: AbortSignal): Promise<EffectiveTarget> {
-    if (target.ceilingB !== undefined) return this.ceilingChoice(target, target.ceilingB, server, signal);
+    if (target.largest === true) return this.largestChoice(target, server, signal);
     if (target.upstream !== 'ollama') return { target, server: null, mappedFrom: null };
     const scope = this.runs.getStore();
     const key = `${server ?? ''}\n${target.model}`;
@@ -1044,14 +1042,13 @@ export class CrucibleChatService implements OnModuleDestroy {
   }
 
   /**
-   * The model the serving Crucible picks for a size ceiling, on `server` (else
-   * the run's venue for it, else the selected server). Inside a run whose
-   * session on that server is not open yet, the session is OPENED with the
-   * ceiling (act {@link CEILING_VERB} + `maxParamsB`) and its model is the
-   * answer; otherwise `GET /v1/resolve` answers, with nothing loaded. Kept for
-   * the rest of the run, said once in the log, and told to the task.
+   * The model the serving Crucible picks as the largest, on `server` (else the
+   * run's venue for it, else the selected server): `GET /v1/resolve` for
+   * {@link LARGEST_VERB}, no size cap. Inside a run whose session on that
+   * server is not open yet, the session is OPENED with that model by name. Kept
+   * for the rest of the run, said once in the log, and told to the task.
    */
-  private async ceilingChoice(target: CrucibleTarget, ceilingB: number, server?: string, signal?: AbortSignal): Promise<EffectiveTarget> {
+  private async largestChoice(target: CrucibleTarget, server?: string, signal?: AbortSignal): Promise<EffectiveTarget> {
     const scope = this.runs.getStore();
     const venue = server ?? scope?.placed.get(target.model) ?? await this.venueFor(target);
     const key = `${venue}\n${target.model}`;
@@ -1064,21 +1061,21 @@ export class CrucibleChatService implements OnModuleDestroy {
     let context: number | undefined;
     try {
       if (scope === undefined) {
-        model = await this.resolveCeiling(venue, ceilingB);
+        model = await this.resolveLargest(venue);
         how = 'resolve';
       } else {
         // Serialised with the run's other acquisitions, so two calls open one session.
         const run = scope.lock.then(async (): Promise<{ model: string; how: 'session' | 'resolve'; context?: number }> => {
           const again = scope.mapped.get(key);
           if (again !== undefined) return { model: again.target.model, how: 'resolve', ...(again.context === undefined ? {} : { context: again.context }) };
+          const pick = await this.resolveLargest(venue);
           const open = scope.sessions.get(venue);
-          if (open !== undefined && !open.ended) return { model: await this.resolveCeiling(venue, ceilingB), how: 'resolve' };
-          await this.requireCeilingSupport(venue, ceilingB);
-          await this.requireSessionContext(venue, ceilingB);
-          const opened = await this.sessionFor(scope, venue, signal, { act: CEILING_VERB, maxParamsB: ceilingB });
+          if (open !== undefined && !open.ended) return { model: pick, how: 'resolve' };
+          await this.requireSessionContext(venue);
+          const opened = await this.sessionFor(scope, venue, signal, { act: LARGEST_VERB, model: pick });
           if (opened.session.model === null) {
             throw new CrucibleChatError(502, 'protocol_error',
-              `Crucible "${venue}" opened a session for ${ceilingWords(ceilingB)} without naming the model it chose.`, venue);
+              `Crucible "${venue}" opened a session for ${pick} without naming the model it loaded.`, venue);
           }
           return { model: opened.session.model, how: 'session', context: await this.sessionContext(opened, venue) };
         });
@@ -1086,37 +1083,37 @@ export class CrucibleChatService implements OnModuleDestroy {
         ({ model, how, context } = await run);
       }
     } catch (err) {
-      throw this.ceilingRefusal(err, venue, ceilingB);
+      throw this.pickRefusal(err, venue);
     }
 
     const chosen: EffectiveTarget = {
       target: { model, route: 'local', upstream: null, bareModel: model },
       server: venue,
       mappedFrom: target.model,
-      act: CEILING_VERB,
+      act: LARGEST_VERB,
       ...(context === undefined ? {} : { context }),
     };
     if (scope !== undefined) {
       scope.placed.set(target.model, venue);
       scope.mapped.set(key, chosen);
-      this.waiting(`Crucible on ${venue} chose ${model} (${ceilingWords(ceilingB)} that fits)`);
+      this.waiting(`Crucible on ${venue} chose ${model} (${LARGEST_WORDS})`);
     }
     const note = `${venue}\n${target.model}\n${model}`;
     if (!this.mappingNoted.has(note)) {
       this.mappingNoted.add(note);
-      this.logger.log(`[${venue}] ${target.model}: Crucible chose ${model}, ${ceilingWords(ceilingB)} that fits this host`
+      this.logger.log(`[${venue}] ${target.model}: Crucible chose ${model}, ${LARGEST_WORDS}`
         + (how === 'session' ? ` (opened the run's session with it, loaded at ${context} tokens)` : ' (GET /v1/resolve)'));
     }
     return chosen;
   }
 
-  /** `GET /v1/resolve` for a size ceiling: the model the chat door would pick, nothing loaded. */
-  private async resolveCeiling(server: string, ceilingB: number): Promise<string> {
-    await this.requireCeilingSupport(server, ceilingB);
+  /** `GET /v1/resolve` for the largest: the model the chat door would pick for {@link LARGEST_VERB}, nothing loaded. */
+  private async resolveLargest(server: string): Promise<string> {
+    await this.requireVerbPick(server);
     const client = await this.servers.clientFor(server);
     let preview;
     try {
-      preview = await client.resolve({ verb: CEILING_VERB, maxParamsB: ceilingB });
+      preview = await client.resolve({ verb: LARGEST_VERB });
     } catch (err) {
       throw this.asUnreachable(this.mapRefusal(err, server), server);
     }
@@ -1124,22 +1121,22 @@ export class CrucibleChatService implements OnModuleDestroy {
       throw new CrucibleChatError(preview.refused.status, preview.refused.code, preview.refused.message, server, null, preview.refused.details);
     }
     if (preview.model === null) {
-      throw new CrucibleChatError(502, 'protocol_error', `Crucible "${server}" answered GET /v1/resolve for ${ceilingWords(ceilingB)} without a model.`, server);
+      throw new CrucibleChatError(502, 'protocol_error', `Crucible "${server}" answered GET /v1/resolve for ${LARGEST_WORDS} without a model.`, server);
     }
     return preview.model;
   }
 
-  /** A server older than 2.0.1 takes no `max_params_b`: refused by name, never sent a guess. */
-  private async requireCeilingSupport(server: string, ceilingB: number): Promise<void> {
+  /** A server older than 2.0.1 picks no model for a verb: refused by name, never sent a guess. */
+  private async requireVerbPick(server: string): Promise<void> {
     let supported: boolean;
     try {
-      supported = await (await this.servers.clientFor(server)).has(CEILING_FEATURE);
+      supported = await (await this.servers.clientFor(server)).has(VERB_PICK_FEATURE);
     } catch (err) {
       throw this.asUnreachable(this.mapRefusal(err, server), server);
     }
     if (!supported) {
-      throw new CrucibleChatError(409, 'ceiling_unsupported',
-        `Crucible "${server}" is too old to pick ${ceilingWords(ceilingB)} (it needs Crucible 2.0.1 or newer). Update it, or pick a specific model in Settings › AI.`, server);
+      throw new CrucibleChatError(409, 'verb_pick_unsupported',
+        `Crucible "${server}" is too old to pick ${LARGEST_WORDS} (it needs Crucible 2.0.1 or newer). Update it, or pick a specific model in Settings › AI.`, server);
     }
   }
 
@@ -1148,11 +1145,11 @@ export class CrucibleChatService implements OnModuleDestroy {
    * a session loaded its model at, so a run could not be sized to what loaded:
    * refused by name before the session is opened, never sized from the catalog.
    */
-  private async requireSessionContext(server: string, ceilingB: number): Promise<void> {
+  private async requireSessionContext(server: string): Promise<void> {
     const version = await this.serverVersion(server);
     if (version !== null && compareVersions(version, SESSION_CONTEXT_VERSION) >= 0) return;
     throw new CrucibleChatError(409, 'session_context_unsupported',
-      `Crucible "${server}" ${version === null ? 'did not say its release, so it can\'t be trusted' : `is ${version}, too old`} to say the context it loads ${ceilingWords(ceilingB)} at`
+      `Crucible "${server}" ${version === null ? 'did not say its release, so it can\'t be trusted' : `is ${version}, too old`} to say the context it loads ${LARGEST_WORDS} at`
         + ` (it needs Crucible ${SESSION_CONTEXT_VERSION} or newer). Update it, or pick a specific model in Settings › AI.`, server);
   }
 
@@ -1176,13 +1173,11 @@ export class CrucibleChatService implements OnModuleDestroy {
     return context;
   }
 
-  /** A ceiling's refusal as a sentence that says so; anything else as it came. */
-  private ceilingRefusal(err: unknown, server: string, ceilingB: number): unknown {
-    if (!(err instanceof CrucibleChatError) || !CEILING_REFUSAL_CODES.has(err.code)) return err;
-    const lead = err.code === 'nothing_fits_ceiling'
-      ? `No model up to ${ceilingB}B fits on Crucible "${server}"`
-      : `Crucible "${server}" could not pick ${ceilingWords(ceilingB)} (${err.code})`;
-    return new CrucibleChatError(err.status, err.code, `${lead}: ${err.message} Pick a specific model in Settings › AI, or free the card.`, server, err.retryAfterMs, err.details);
+  /** A refusal of the largest as a sentence that says so; anything else as it came. */
+  private pickRefusal(err: unknown, server: string): unknown {
+    if (!(err instanceof CrucibleChatError) || !PICK_REFUSAL_CODES.has(err.code)) return err;
+    return new CrucibleChatError(err.status, err.code,
+      `Crucible "${server}" could not pick ${LARGEST_WORDS} (${err.code}): ${err.message} Pick a specific model in Settings › AI, or free the card.`, server, err.retryAfterMs, err.details);
   }
 
   /**
@@ -1251,8 +1246,8 @@ export class CrucibleChatService implements OnModuleDestroy {
 
   async canServe(server: string, target: CrucibleTarget): Promise<boolean> {
     try {
-      if (target.ceilingB !== undefined) {
-        await this.resolveCeiling(server, target.ceilingB);
+      if (target.largest === true) {
+        await this.resolveLargest(server);
         return true;
       }
       if (target.route === 'upstream') {
@@ -1426,7 +1421,7 @@ export class CrucibleChatService implements OnModuleDestroy {
     scope: RunScope,
     server: string,
     signal?: AbortSignal,
-    opening: { act: string; maxParamsB?: number } = { act: BRIEFCASE_ACT },
+    opening: { act: string; model?: string } = { act: BRIEFCASE_ACT },
   ): Promise<OpenSession> {
     const existing = scope.sessions.get(server);
     if (existing !== undefined && !existing.ended) return existing;
@@ -1454,7 +1449,7 @@ export class CrucibleChatService implements OnModuleDestroy {
     try {
       session = await client.session({
         act: opening.act,
-        ...(opening.maxParamsB === undefined ? {} : { maxParamsB: opening.maxParamsB }),
+        ...(opening.model === undefined ? {} : { model: opening.model }),
         ...(scope.options.maxWaitS === undefined ? {} : { maxWaitS: scope.options.maxWaitS }),
         ...(scope.options.idleS === undefined ? {} : { idleS: scope.options.idleS }),
         // 1.0.83: opening, but the card is held by a process Crucible does not own.
@@ -1477,7 +1472,7 @@ export class CrucibleChatService implements OnModuleDestroy {
     } catch (err) {
       if (signal?.aborted) throw new CrucibleChatCancelled();
       if (err instanceof CrucibleSessionClosed) {
-        // A session opened with a model (a size ceiling's) whose load failed: a failure, not a wait.
+        // A session opened with a model (the largest's) whose load failed: a failure, not a wait.
         if (err.reason === 'load_failed') {
           throw new CrucibleChatError(500, 'load_failed', `Crucible "${server}" could not load the model for the session: ${err.serverMessage}`, server, null, err.details);
         }
@@ -1501,7 +1496,7 @@ export class CrucibleChatService implements OnModuleDestroy {
       throw new CrucibleChatCancelled();
     }
     this.ledger?.record({ server, kind: 'session', id: session.id, jobType: 'session', model: null, localId: this.localId() });
-    // Opened with a model (a size ceiling's pick): the card changed, so a cached
+    // Opened with a model (the largest's pick): the card changed, so a cached
     // catalog no longer says what is resident.
     if (session.model !== null) this.modelsCache.delete(server);
     if (waited) this.waiting(`Starting on ${server}...`);

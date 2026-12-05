@@ -10,19 +10,16 @@
  *   ollama:<id>           → ollama/<id>        upstream
  *   local:<id>            → <id>               a model in the server's own catalog
  *   crucible:<id>         → <id>               (the same, spelled for Crucible)
- *   local:max-<N>b        → a SIZE CEILING     the biggest model the serving Crucible
- *                                              fits, up to N billion parameters
- *                                              (Crucible 2.0.1+: verb `generate` +
- *                                              `max_params_b`); which model that is
- *                                              is the server's answer, read per run
+ *   local:largest         → THE LARGEST        the model the serving Crucible picks
+ *                                              for open-ended chat (verb `generate`,
+ *                                              no size cap: GET /v1/resolve), i.e.
+ *                                              the biggest it has promoted that fits
+ *                                              (the user, 2026-12-05: "default to
+ *                                              largest"). Which model that is is the
+ *                                              server's answer, read per run
  *                                              (CrucibleChatService.effectiveTarget)
- *   local:qwen3.8-27b-…   → local:max-27b      a STORED 27B quantisation (4bit, 8bit,
- *                                              -vl) means "the best 27B this host
- *                                              has" (the user, 2026-10-19). Read so
- *                                              by {@link storedChoice} where a stored
- *                                              choice enters (the analysis, the queue,
- *                                              the pickers); a model id a server
- *                                              names is always that one model
+ *   local:max-<N>b        → local:largest      a size ceiling saved before 2026-12-05,
+ *                                              read as the largest
  *   anthropic/… openai/… ollama/…             already Crucible's, taken as they are
  *
  * THE PARAMETER RULES (migration plan §6.1), in one place so a spec can pin them:
@@ -35,8 +32,11 @@
  *   - a local model gets its per-task temperature, and max_tokens only when the
  *     caller asked for one (the manifest's default applies otherwise).
  *   - `thinking` is sent only when a caller states it for a LOCAL model (the
- *     scorer's outline states `false`, as its own llama-server path did).
- *     Otherwise local models run their manifest's `thinking=false`, and
+ *     scorer's outline states `false`, as its own llama-server path did), or
+ *     as `false` when a local model is given a response_format and the caller
+ *     stated none: Qwen4 thinks by default, and Crucible needs thinking off
+ *     beside a JSON schema (crucible pc 1, 2026-12-05). Otherwise local models
+ *     run their manifest's default, and
  *     Crucible drops `chat_template_kwargs` for every upstream anyway
  *     (reporting it as `dropped` in X-Crucible-Sampling).
  *   - Ollama's `num_ctx` is `context_tokens` (Crucible 1.0.24+, PHASE15-HOST
@@ -68,45 +68,30 @@ export interface CrucibleTarget {
   /** The id without any prefix, for pricing and display. */
   bareModel: string;
   /**
-   * A size ceiling, in billions of parameters: `model` is not a catalog id but
-   * the stored spelling (`max-27b`), and the serving Crucible picks the model
-   * (the biggest that fits, up to this). Absent on every other target.
+   * The largest: `model` is not a catalog id but the stored spelling
+   * (`largest`), and the serving Crucible picks the model. Absent on every other target.
    */
-  ceilingB?: number;
+  largest?: true;
 }
 
-/** The capability class (verb) a ceiling is asked for: open-ended chat, sized 8192 tokens x 1 in flight. */
-export const CEILING_VERB = 'generate';
+/** The capability class (verb) the largest is asked for: open-ended chat. */
+export const LARGEST_VERB = 'generate';
 
-/** The stored spelling of a size ceiling: `max-27b` (the bare id of `local:max-27b`). */
-export function ceilingModelId(ceilingB: number): string {
-  return `max-${ceilingB}b`;
-}
+/** The stored spelling of the largest: `largest` (the bare id of `local:largest`). */
+export const LARGEST_ID = 'largest';
 
-const CEILING_ID = /^max-(\d+(?:\.\d+)?)b$/;
-/**
- * Stored 27B quantisations that read as the 27B ceiling: qwen3.8-27b,
- * qwen3.8-27b-4bit, qwen3.8-27b-8bit and their -vl spellings.
- */
-const QWEN_27B = /^qwen3\.8-27b(?:-\d+bit)?(?:-vl)?$/;
+/** A size ceiling saved before there was the largest (`max-27b`): read as the largest. */
+const LEGACY_CEILING_ID = /^max-\d+(?:\.\d+)?b$/;
 
-/** The ceiling a bare local id spells (`max-27b`), or null when it names one model. */
-export function ceilingOf(bareId: string): number | null {
-  const own = CEILING_ID.exec(bareId);
-  if (!own) return null;
-  const value = Number(own[1]);
-  return value > 0 ? value : null;
-}
-
-/** The ceiling a STORED local id means: its own spelling, or a qwen3.8 27B quantisation (27). */
-export function storedCeilingOf(bareId: string): number | null {
-  return ceilingOf(bareId) ?? (QWEN_27B.test(bareId) ? 27 : null);
+/** A bare local id that means the largest: its own spelling, or a legacy ceiling's. */
+export function isLargestId(bareId: string): boolean {
+  return bareId === LARGEST_ID || LEGACY_CEILING_ID.test(bareId);
 }
 
 /**
- * A stored `(provider, model)` choice as it is run: a local qwen3.8 27B
- * quantisation becomes the 27B ceiling (`local`, `max-27b`); anything else is
- * returned as it is. `model` may carry its own `local:`/`crucible:` prefix.
+ * A stored `(provider, model)` choice as it is run: a legacy size ceiling
+ * becomes the largest (`local`, `largest`); anything else is returned as it
+ * is. `model` may carry its own `local:`/`crucible:` prefix.
  */
 export function storedChoice<T extends { provider: string; model: string }>(choice: T): T {
   const prov = (choice.provider ?? '').trim().toLowerCase();
@@ -118,21 +103,17 @@ export function storedChoice<T extends { provider: string; model: string }>(choi
   } else if (prov !== '' && prov !== 'local' && prov !== 'crucible') {
     return choice;
   }
-  const ceiling = storedCeilingOf(bare);
-  if (ceiling === null) return choice;
-  return { ...choice, provider: 'local', model: ceilingModelId(ceiling) };
+  if (!isLargestId(bare)) return choice;
+  return { ...choice, provider: 'local', model: LARGEST_ID };
 }
 
-/** The target of a size ceiling. */
-export function ceilingTarget(ceilingB: number): CrucibleTarget {
-  const id = ceilingModelId(ceilingB);
-  return { model: id, route: 'local', upstream: null, bareModel: id, ceilingB };
+/** The target of the largest. */
+export function largestTarget(): CrucibleTarget {
+  return { model: LARGEST_ID, route: 'local', upstream: null, bareModel: LARGEST_ID, largest: true };
 }
 
-/** How a ceiling is said to a person: "the biggest model up to 27B". */
-export function ceilingWords(ceilingB: number): string {
-  return `the biggest model up to ${ceilingB}B`;
-}
+/** How the largest is said to a person. */
+export const LARGEST_WORDS = 'the largest model Crucible offers';
 
 const PROVIDER_TO_UPSTREAM: Record<string, UpstreamName> = {
   claude: 'anthropic',
@@ -182,8 +163,7 @@ export function crucibleTargetOf(provider: string | undefined, model: string): C
   const upstream = PROVIDER_TO_UPSTREAM[prov];
   if (upstream !== undefined) return { model: `${upstream}/${bare}`, route: 'upstream', upstream, bareModel: bare };
   if (prov === 'local' || prov === 'crucible' || prov === '') {
-    const ceiling = ceilingOf(bare);
-    if (ceiling !== null) return ceilingTarget(ceiling);
+    if (isLargestId(bare)) return largestTarget();
     return { model: bare, route: 'local', upstream: null, bareModel: bare };
   }
   throw new CrucibleTargetError(`"${provider}" is not an AI provider Briefcase knows (claude, openai, ollama, or a Crucible model).`);
@@ -221,7 +201,7 @@ export interface ChatBodyInput {
   format?: 'json' | Record<string, unknown>;
   /** A name for a schema's `json_schema.name`. */
   schemaName?: string;
-  /** Local models only: `chat_template_kwargs.enable_thinking`. Absent: nothing is sent. */
+  /** Local models only: `chat_template_kwargs.enable_thinking`. Absent: false beside a `format`, else nothing is sent. */
   thinking?: boolean;
   /** `ollama/` only: the window, sent as `context_tokens` (Ollama's num_ctx). */
   contextTokens?: number;
@@ -253,8 +233,9 @@ export function buildChatBody(target: CrucibleTarget, input: ChatBodyInput): Rec
     if (typeof input.temperature === 'number' && Number.isFinite(input.temperature)) body['temperature'] = input.temperature;
     if (target.route === 'local' && typeof input.maxTokens === 'number' && input.maxTokens > 0) body['max_tokens'] = Math.floor(input.maxTokens);
   }
-  if (target.route === 'local' && typeof input.thinking === 'boolean') {
-    body['chat_template_kwargs'] = { enable_thinking: input.thinking };
+  if (target.route === 'local') {
+    const thinking = typeof input.thinking === 'boolean' ? input.thinking : input.format !== undefined ? false : undefined;
+    if (thinking !== undefined) body['chat_template_kwargs'] = { enable_thinking: thinking };
   }
   if (target.upstream === 'ollama' && typeof input.contextTokens === 'number' && Number.isInteger(input.contextTokens) && input.contextTokens > 0) {
     body['context_tokens'] = input.contextTokens;

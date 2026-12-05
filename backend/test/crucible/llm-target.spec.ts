@@ -36,34 +36,40 @@ describe('crucibleTargetOf: Briefcase provider:model → Crucible model', () => 
     expect(target).toMatchObject({ model: crucible, route, upstream });
   });
 
-  it('a size ceiling: local:max-27b (any spelling) is a ceiling target, never a catalog id', () => {
-    for (const [provider, model] of [['local', 'max-27b'], [undefined, 'local:max-27b'], [undefined, 'max-27b'], ['crucible', 'max-27b']] as const) {
-      expect(crucibleTargetOf(provider, model)).toEqual({ model: 'max-27b', route: 'local', upstream: null, bareModel: 'max-27b', ceilingB: 27 });
+  it('the largest: local:largest (any spelling) is the server\'s pick, never a catalog id; a legacy size ceiling reads as it', () => {
+    const largest = { model: 'largest', route: 'local', upstream: null, bareModel: 'largest', largest: true };
+    for (const [provider, model] of [['local', 'largest'], [undefined, 'local:largest'], [undefined, 'largest'], ['crucible', 'largest'], ['local', 'max-27b'], [undefined, 'local:max-9.5b']] as const) {
+      expect(crucibleTargetOf(provider, model)).toEqual(largest);
     }
-    expect(crucibleTargetOf('local', 'max-9.5b')).toMatchObject({ ceilingB: 9.5 });
-    // A model id a server names is that one model: only a STORED choice reads as the ceiling.
-    expect(crucibleTargetOf('local', 'qwen3.8-27b-4bit')).toEqual({ model: 'qwen3.8-27b-4bit', route: 'local', upstream: null, bareModel: 'qwen3.8-27b-4bit' });
-    expect(crucibleTargetOf('local', 'max-0b').ceilingB).toBeUndefined();
+    // A model id a server names is that one model.
+    expect(crucibleTargetOf('local', 'qwen4-35b-a3b')).toEqual({ model: 'qwen4-35b-a3b', route: 'local', upstream: null, bareModel: 'qwen4-35b-a3b' });
   });
 
-  it('storedChoice: a stored qwen3.8 27B quantisation is the 27B ceiling; everything else is kept as stored', () => {
-    for (const [provider, model] of [
-      ['local', 'qwen3.8-27b-8bit'], ['local', 'qwen3.8-27b-4bit'], ['local', 'qwen3.8-27b-4bit-vl'], ['local', 'qwen3.8-27b'],
-      ['', 'local:qwen3.8-27b-8bit'], ['crucible', 'qwen3.8-27b-4bit'], ['local', 'local:qwen3.8-27b-4bit'], ['local', 'max-27b'],
-    ]) {
-      expect(storedChoice({ provider, model })).toEqual({ provider: 'local', model: 'max-27b' });
+  it('storedChoice: a legacy size ceiling is the largest; everything else, a named model too, is kept as stored', () => {
+    for (const [provider, model] of [['local', 'max-27b'], ['', 'local:max-27b'], ['crucible', 'max-9b'], ['local', 'local:largest'], ['local', 'largest']]) {
+      expect(storedChoice({ provider, model })).toEqual({ provider: 'local', model: 'largest' });
     }
     for (const choice of [
       { provider: 'local', model: 'qwen3.5-9b' },
+      { provider: 'local', model: 'qwen4-35b-a3b' },
       { provider: 'ollama', model: 'qwen3.8:27b' },
       { provider: 'claude', model: 'claude-sonnet-5' },
-      { provider: 'ollama', model: 'local:qwen3.8-27b-8bit' },
-      { provider: 'local', model: 'qwen3.8-27b-8bit-extra' },
+      { provider: 'ollama', model: 'local:max-27b' },
+      { provider: 'local', model: 'max-27b-extra' },
     ]) {
       expect(storedChoice(choice)).toBe(choice);
     }
     // Other fields of a config ride along.
-    expect(storedChoice({ provider: 'local', model: 'qwen3.8-27b-8bit', apiKey: 'k' })).toEqual({ provider: 'local', model: 'max-27b', apiKey: 'k' });
+    expect(storedChoice({ provider: 'local', model: 'max-27b', apiKey: 'k' })).toEqual({ provider: 'local', model: 'largest', apiKey: 'k' });
+  });
+
+  it('a local model given a response format thinks only when the caller says so (Qwen4 thinks by default)', () => {
+    const local = crucibleTargetOf('local', 'qwen4-35b-a3b');
+    const messages = [{ role: 'user' as const, content: 'x' }];
+    expect(buildChatBody(local, { messages, format: 'json' })['chat_template_kwargs']).toEqual({ enable_thinking: false });
+    expect(buildChatBody(local, { messages, format: { type: 'object' }, thinking: true })['chat_template_kwargs']).toEqual({ enable_thinking: true });
+    expect(buildChatBody(local, { messages })).not.toHaveProperty('chat_template_kwargs');
+    expect(buildChatBody(crucibleTargetOf('ollama', 'qwen3.5:9b'), { messages, format: 'json' })).not.toHaveProperty('chat_template_kwargs');
   });
 
   it('refuses an empty model and an unknown provider by name', () => {
@@ -104,7 +110,8 @@ describe('buildChatBody: what crosses, per target', () => {
     const target = crucibleTargetOf('local', 'qwen3.5-9b');
     const body = buildChatBody(target, { ...everything, schemaName: 'flags' });
     expect(body).toMatchObject({ temperature: 0.15, max_tokens: 900, response_format: { type: 'json_schema', json_schema: { name: 'flags', schema: SCHEMA } } });
-    expect(body).not.toHaveProperty('chat_template_kwargs');
+    // Beside a schema, thinking is off unless the caller says otherwise.
+    expect(body['chat_template_kwargs']).toEqual({ enable_thinking: false });
     const bare = buildChatBody(target, { messages: everything.messages });
     expect(bare).toEqual({ model: 'qwen3.5-9b', messages: everything.messages, stream: false });
   });

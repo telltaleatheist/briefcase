@@ -68,97 +68,105 @@ describe('CrucibleChatService: one server', () => {
     expect(result.text).toBe('{"ok":true}');
     expect(fake.jobs.map((j) => [j.type, j.model, j.params])).toEqual([['load-model', 'qwen3.5-9b', {}]]);
     expect(fake.resident()).toBe('qwen3.5-9b');
-    expect(fake.chatBodies()[0]).toMatchObject({ model: 'qwen3.5-9b', temperature: 0.15, response_format: { type: 'json_object' } });
-    expect(fake.chatBodies()[0]).not.toHaveProperty('chat_template_kwargs');
+    // Beside a response format, thinking is stated off (Qwen4 thinks by default).
+    expect(fake.chatBodies()[0]).toMatchObject({ model: 'qwen3.5-9b', temperature: 0.15, response_format: { type: 'json_object' }, chat_template_kwargs: { enable_thinking: false } });
   });
 
-  // ── a size ceiling (local:max-27b): the server picks, the run names its pick ──
-  const PC_27B: FakeCrucibleOptions['models'] = [
+  // ── the largest (local:largest): the server picks, the run names its pick ──
+  const PC_35B: FakeCrucibleOptions['models'] = [
     { id: 'qwen3.5-9b', paramsB: 9 },
-    { id: 'qwen3.8-27b-4bit', paramsB: 27, contextDefault: 16384, maxModelLen: 16384 },
-    { id: 'qwen3.8-27b-8bit', paramsB: 27, installed: false },
+    { id: 'qwen4-35b-a3b', paramsB: 35, contextDefault: 16384, maxModelLen: 16384 },
+    { id: 'qwen5-70b', paramsB: 70, installed: false },
   ];
-  /** A ceiling's session is opened only on a Crucible that reports the context it loaded the pick at. */
+  /** The largest's session is opened only on a Crucible that reports the context it loaded the pick at. */
   const SESSION_CONTEXT = '2.0.19';
 
-  it('a ceiling in a run: the session opens with act generate + max_params_b, and every chat names the model it opened with', async () => {
-    await start({ models: PC_27B, version: SESSION_CONTEXT });
+  it('the largest in a run: resolve (verb generate, no cap) picks, the session opens with act generate + that model, and every chat names it', async () => {
+    await start({ models: PC_35B, version: SESSION_CONTEXT });
     const logged: string[] = [];
     const spy = jest.spyOn(Logger.prototype, 'log').mockImplementation(function (this: unknown, message: unknown) { logged.push(String(message)); });
     const told: string[] = [];
     try {
       await chat.withRun(async () => {
-        const first = await chat.chat({ model: 'local:max-27b', prompt: 'one' });
-        const second = await chat.chat({ model: 'local:max-27b', prompt: 'two' });
-        expect([first.model, second.model]).toEqual(['qwen3.8-27b-4bit', 'qwen3.8-27b-4bit']);
-        expect(first.target).toMatchObject({ model: 'qwen3.8-27b-4bit', route: 'local' });
+        const first = await chat.chat({ model: 'local:largest', prompt: 'one' });
+        const second = await chat.chat({ model: 'local:largest', prompt: 'two' });
+        expect([first.model, second.model]).toEqual(['qwen4-35b-a3b', 'qwen4-35b-a3b']);
+        expect(first.target).toMatchObject({ model: 'qwen4-35b-a3b', route: 'local' });
       }, { onWaiting: (line) => told.push(line) });
     } finally {
       spy.mockRestore();
     }
-    expect(fake.requestsTo('/v1/queue/sessions', 'POST').map((r) => r.body)).toEqual([{ act: 'generate', max_params_b: 27 }]);
-    expect(fake.sessions.opened).toEqual([{ sessionId: 'ses-1', client: CRUCIBLE_CLIENT_NAME, act: 'generate', maxParamsB: 27, model: 'qwen3.8-27b-4bit', context: 16384 }]);
+    expect(fake.requestsTo('/v1/resolve', 'GET').map((r) => r.query)).toEqual(['verb=generate']);
+    expect(fake.requestsTo('/v1/queue/sessions', 'POST').map((r) => r.body)).toEqual([{ act: 'generate', model: 'qwen4-35b-a3b' }]);
+    expect(fake.sessions.opened).toEqual([{ sessionId: 'ses-1', client: CRUCIBLE_CLIENT_NAME, act: 'generate', model: 'qwen4-35b-a3b', context: 16384 }]);
     // Loaded by the session's open, so no load job; chats do not inherit it, so each names it.
     expect(fake.jobs).toHaveLength(0);
-    expect(fake.chatBodies().map((b) => b['model'])).toEqual(['qwen3.8-27b-4bit', 'qwen3.8-27b-4bit']);
+    expect(fake.chatBodies().map((b) => b['model'])).toEqual(['qwen4-35b-a3b', 'qwen4-35b-a3b']);
     expect(fake.chatBodies().some((b) => 'max_params_b' in b || 'verb' in b)).toBe(false);
     expect(fake.requestsTo('/v1/openai/chat/completions').map((r) => r.headers['x-crucible-act'])).toEqual(['generate', 'generate']);
     // The pick is said in the log (once) and on the task.
-    expect(logged.filter((m) => /max-27b: Crucible chose qwen3\.8-27b-4bit/.test(m))).toHaveLength(1);
+    expect(logged.filter((m) => /largest: Crucible chose qwen4-35b-a3b/.test(m))).toHaveLength(1);
     // With the context the session reports it loaded the pick at.
-    expect(logged.filter((m) => /Crucible chose qwen3\.8-27b-4bit.*loaded at 16384 tokens/.test(m))).toHaveLength(1);
-    expect(told).toContain('Crucible on mac chose qwen3.8-27b-4bit (the biggest model up to 27B that fits)');
+    expect(logged.filter((m) => /Crucible chose qwen4-35b-a3b.*loaded at 16384 tokens/.test(m))).toHaveLength(1);
+    expect(told).toContain('Crucible on mac chose qwen4-35b-a3b (the largest model Crucible offers)');
     expect(fake.sessions.closed).toEqual([{ sessionId: 'ses-1', reason: 'client' }]);
   });
 
-  it('a ceiling outside a run asks GET /v1/resolve, loads the pick by name and chats with it', async () => {
-    await start({ models: PC_27B });
-    const result = await chat.chat({ model: 'max-27b', provider: 'local', prompt: 'x' });
-    expect(result.model).toBe('qwen3.8-27b-4bit');
+  it('the largest outside a run asks GET /v1/resolve with no cap, loads the pick by name and chats with it', async () => {
+    await start({ models: PC_35B });
+    const result = await chat.chat({ model: 'largest', provider: 'local', prompt: 'x' });
+    expect(result.model).toBe('qwen4-35b-a3b');
     const [resolve] = fake.requestsTo('/v1/resolve', 'GET');
-    expect(resolve.query).toMatch(/verb=generate/);
-    expect(resolve.query).toMatch(/max_params_b=27/);
-    expect(fake.jobs.map((j) => [j.type, j.model])).toEqual([['load-model', 'qwen3.8-27b-4bit']]);
-    expect(fake.chatBodies()[0]).toMatchObject({ model: 'qwen3.8-27b-4bit' });
+    expect(resolve.query).toBe('verb=generate');
+    expect(fake.jobs.map((j) => [j.type, j.model])).toEqual([['load-model', 'qwen4-35b-a3b']]);
+    expect(fake.chatBodies()[0]).toMatchObject({ model: 'qwen4-35b-a3b' });
     expect(fake.sessions.opened).toHaveLength(0);
   });
 
-  it('a ceiling whose run already holds a session asks resolve, and loads the pick in that session', async () => {
-    await start({ models: PC_27B });
+  it('a legacy local:max-27b is the largest: no cap is sent', async () => {
+    await start({ models: PC_35B });
+    const result = await chat.chat({ model: 'local:max-27b', prompt: 'x' });
+    expect(result.model).toBe('qwen4-35b-a3b');
+    expect(fake.requestsTo('/v1/resolve', 'GET').map((r) => r.query)).toEqual(['verb=generate']);
+  });
+
+  it('the largest whose run already holds a session asks resolve, and loads the pick in that session', async () => {
+    await start({ models: PC_35B });
     await chat.withRun(async () => {
       await chat.chat({ model: 'qwen3.5-9b', prompt: 'a' });
-      await chat.chat({ model: 'local:max-27b', prompt: 'b' });
+      await chat.chat({ model: 'local:largest', prompt: 'b' });
     });
     expect(fake.requestsTo('/v1/queue/sessions', 'POST').map((r) => r.body)).toEqual([{ act: 'analysis' }]);
     expect(fake.requestsTo('/v1/resolve', 'GET')).toHaveLength(1);
-    expect(fake.jobs.map((j) => j.model)).toEqual(['qwen3.5-9b', 'qwen3.8-27b-4bit']);
-    expect(fake.chatBodies().map((b) => b['model'])).toEqual(['qwen3.5-9b', 'qwen3.8-27b-4bit']);
+    expect(fake.jobs.map((j) => j.model)).toEqual(['qwen3.5-9b', 'qwen4-35b-a3b']);
+    expect(fake.chatBodies().map((b) => b['model'])).toEqual(['qwen3.5-9b', 'qwen4-35b-a3b']);
   });
 
-  it('nothing fits the ceiling: an error by its code naming the server, and nothing else is tried', async () => {
-    await start({ models: PC_27B, ceilings: { pick: () => null }, version: SESSION_CONTEXT });
-    const inRun = await chat.withRun(() => chat.chat({ model: 'local:max-27b', prompt: 'x' })).catch((e) => e);
+  it('nothing to pick: an error by its code naming the server, and nothing else is tried', async () => {
+    await start({ models: PC_35B, picks: { pick: () => null }, version: SESSION_CONTEXT });
+    const inRun = await chat.withRun(() => chat.chat({ model: 'local:largest', prompt: 'x' })).catch((e) => e);
     expect(inRun).toBeInstanceOf(CrucibleChatError);
-    expect(inRun).toMatchObject({ code: 'nothing_fits_ceiling', server: 'mac' });
-    expect(inRun.message).toMatch(/No model up to 27B fits on Crucible "mac"/);
-    const outside = await chat.chat({ model: 'local:max-27b', prompt: 'x' }).catch((e) => e);
-    expect(outside).toMatchObject({ code: 'nothing_fits_ceiling' });
+    expect(inRun).toMatchObject({ code: 'nothing_fits', server: 'mac' });
+    expect(inRun.message).toMatch(/Crucible "mac" could not pick the largest model Crucible offers \(nothing_fits\)/);
+    const outside = await chat.chat({ model: 'local:largest', prompt: 'x' }).catch((e) => e);
+    expect(outside).toMatchObject({ code: 'nothing_fits' });
     expect(fake.chatBodies()).toHaveLength(0);
     expect(fake.jobs).toHaveLength(0);
+    expect(fake.requestsTo('/v1/queue/sessions', 'POST')).toHaveLength(0);
   });
 
-  it('a server too old for ceilings (no chat.verbs) is refused by name, before anything is sent', async () => {
-    await start({ models: PC_27B, ceilings: false });
-    const failure = await chat.withRun(() => chat.chat({ model: 'local:max-27b', prompt: 'x' })).catch((e) => e);
-    expect(failure).toMatchObject({ code: 'ceiling_unsupported' });
+  it('a server too old to pick for a verb (no chat.verbs) is refused by name, before anything is sent', async () => {
+    await start({ models: PC_35B, picks: false });
+    const failure = await chat.withRun(() => chat.chat({ model: 'local:largest', prompt: 'x' })).catch((e) => e);
+    expect(failure).toMatchObject({ code: 'verb_pick_unsupported' });
     expect(failure.message).toMatch(/2\.0\.1/);
     expect(fake.requestsTo('/v1/queue/sessions', 'POST')).toHaveLength(0);
     expect(fake.chatBodies()).toHaveLength(0);
   });
 
-  it('a ceiling in a run on a Crucible older than 2.0.19 (no session context) is refused by name, before a session is opened', async () => {
-    await start({ models: PC_27B, version: '2.0.18' });
-    const failure = await chat.withRun(() => chat.chat({ model: 'local:max-27b', prompt: 'x' })).catch((e) => e);
+  it('the largest in a run on a Crucible older than 2.0.19 (no session context) is refused by name, before a session is opened', async () => {
+    await start({ models: PC_35B, version: '2.0.18' });
+    const failure = await chat.withRun(() => chat.chat({ model: 'local:largest', prompt: 'x' })).catch((e) => e);
     expect(failure).toBeInstanceOf(CrucibleChatError);
     expect(failure).toMatchObject({ code: 'session_context_unsupported', server: 'mac' });
     expect(failure.message).toMatch(/2\.0\.18, too old.*2\.0\.19/);
@@ -166,43 +174,43 @@ describe('CrucibleChatService: one server', () => {
     expect(fake.chatBodies()).toHaveLength(0);
   });
 
-  it('a ceiling session that opens with a model but states no context is refused by name, never sized from the catalog', async () => {
-    await start({ models: PC_27B, version: SESSION_CONTEXT, sessionContext: () => null });
-    const failure = await chat.withRun(() => chat.chat({ model: 'local:max-27b', prompt: 'x' })).catch((e) => e);
+  it('the largest\'s session that opens with its model but states no context is refused by name, never sized from the catalog', async () => {
+    await start({ models: PC_35B, version: SESSION_CONTEXT, sessionContext: () => null });
+    const failure = await chat.withRun(() => chat.chat({ model: 'local:largest', prompt: 'x' })).catch((e) => e);
     expect(failure).toBeInstanceOf(CrucibleFieldMissing);
     expect(failure.message).toMatch(/context on its queue session ses-1/);
     expect(fake.chatBodies()).toHaveLength(0);
     expect(fake.sessions.closed.map((x) => x.sessionId)).toEqual(['ses-1']);
   });
 
-  it('withModel on a ceiling (the queue reservation) opens the session with it and holds its pick', async () => {
-    await start({ models: PC_27B, version: SESSION_CONTEXT });
-    await chat.withModel('mac', 'max-27b', async (held) => {
-      expect(held).toMatchObject({ server: 'mac', model: 'qwen3.8-27b-4bit', target: { model: 'qwen3.8-27b-4bit', route: 'local' } });
-      await chat.chat({ model: 'local:max-27b', prompt: 'x' });
-      expect(chat.heldInRun()).toEqual([{ server: 'mac', model: 'qwen3.8-27b-4bit', sessionId: 'ses-1' }]);
+  it('withModel on the largest (the queue reservation) opens the session with its pick and holds it', async () => {
+    await start({ models: PC_35B, version: SESSION_CONTEXT });
+    await chat.withModel('mac', 'largest', async (held) => {
+      expect(held).toMatchObject({ server: 'mac', model: 'qwen4-35b-a3b', target: { model: 'qwen4-35b-a3b', route: 'local' } });
+      await chat.chat({ model: 'local:largest', prompt: 'x' });
+      expect(chat.heldInRun()).toEqual([{ server: 'mac', model: 'qwen4-35b-a3b', sessionId: 'ses-1' }]);
     });
     expect(fake.sessions.opened).toHaveLength(1);
-    expect(fake.sessions.opened[0]).toMatchObject({ act: 'generate', maxParamsB: 27 });
+    expect(fake.sessions.opened[0]).toMatchObject({ act: 'generate', model: 'qwen4-35b-a3b' });
     expect(fake.jobs).toHaveLength(0);
-    expect(fake.chatBodies().map((b) => b['model'])).toEqual(['qwen3.8-27b-4bit']);
+    expect(fake.chatBodies().map((b) => b['model'])).toEqual(['qwen4-35b-a3b']);
   });
 
-  it('a ceiling\'s pick, needed bigger than its session loaded it: reloaded in the session at that context, and kept there', async () => {
+  it('the largest\'s pick, needed bigger than its session loaded it: reloaded in the session at that context, and kept there', async () => {
     await start({
-      models: [{ id: 'qwen3.8-27b-8bit', paramsB: 27, contextDefault: 12288, maxModelLen: 12288, maxContext: { tokens: 131072, cardAffords: 375595 } }],
+      models: [{ id: 'qwen4-35b-a3b', paramsB: 35, contextDefault: 12288, maxModelLen: 12288, maxContext: { tokens: 131072, cardAffords: 375595 } }],
       version: SESSION_CONTEXT,
     });
     await chat.withRun(async () => {
-      expect(await chat.maxLocalContext('mac', 'qwen3.8-27b-8bit')).toBe(131072);
-      await chat.withModel(undefined, 'max-27b', async () => {
-        await chat.chat({ model: 'local:max-27b', prompt: 'x', loadContext: 49152 });
+      expect(await chat.maxLocalContext('mac', 'qwen4-35b-a3b')).toBe(131072);
+      await chat.withModel(undefined, 'largest', async () => {
+        await chat.chat({ model: 'local:largest', prompt: 'x', loadContext: 49152 });
       }, { provider: 'local', loadContext: 49152 });
     });
-    expect(fake.sessions.opened).toEqual([expect.objectContaining({ act: 'generate', maxParamsB: 27, model: 'qwen3.8-27b-8bit', context: 12288 })]);
+    expect(fake.sessions.opened).toEqual([expect.objectContaining({ act: 'generate', model: 'qwen4-35b-a3b', context: 12288 })]);
     // One reload, of the pick, at the bigger context; the chat finds it held there.
-    expect(fake.jobs.map((j) => [j.type, j.model, j.params])).toEqual([['load-model', 'qwen3.8-27b-8bit', { context: 49152 }]]);
-    expect((await chat.modelsOn('mac', true)).find((m) => m.id === 'qwen3.8-27b-8bit')?.maxModelLen).toBe(49152);
+    expect(fake.jobs.map((j) => [j.type, j.model, j.params])).toEqual([['load-model', 'qwen4-35b-a3b', { context: 49152 }]]);
+    expect((await chat.modelsOn('mac', true)).find((m) => m.id === 'qwen4-35b-a3b')?.maxModelLen).toBe(49152);
   });
 
   it('maxLocalContext: max_context.tokens, never past card_affords; null for a row that states none', async () => {
@@ -217,10 +225,10 @@ describe('CrucibleChatService: one server', () => {
     expect(await chat.maxLocalContext('mac', 'nope')).toBeNull();
   });
 
-  it('a concrete 27B id is that one model (only a STORED choice reads as the ceiling)', async () => {
-    await start({ models: [{ id: 'qwen3.8-27b-4bit', paramsB: 27 }, { id: 'qwen3.8-27b-8bit', paramsB: 27 }] });
-    await chat.chat({ model: 'local:qwen3.8-27b-8bit', prompt: 'x' });
-    expect(fake.chatBodies()[0]).toMatchObject({ model: 'qwen3.8-27b-8bit' });
+  it('a concrete model id is that one model, never the server\'s pick', async () => {
+    await start({ models: [{ id: 'qwen3.5-9b', paramsB: 9 }, { id: 'qwen4-35b-a3b', paramsB: 35 }] });
+    await chat.chat({ model: 'local:qwen3.5-9b', prompt: 'x' });
+    expect(fake.chatBodies()[0]).toMatchObject({ model: 'qwen3.5-9b' });
     expect(fake.requestsTo('/v1/resolve', 'GET')).toHaveLength(0);
   });
 

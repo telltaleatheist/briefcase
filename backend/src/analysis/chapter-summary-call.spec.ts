@@ -26,7 +26,7 @@ describe('Pass 2 chapter summary call', () => {
 
     const result = await (service as unknown as {
       analyzeChapterWithRetry(config: unknown, text: string, title: string, n: number, prev: string, custom?: string): Promise<{ title: string; summary: string }>;
-    }).analyzeChapterWithRetry({ provider: 'local', model: 'qwen3.8-27b-8bit' }, 'Some words.', 'A debate', 1, '');
+    }).analyzeChapterWithRetry({ provider: 'local', model: 'qwen4-35b-a3b' }, 'Some words.', 'A debate', 1, '');
 
     expect(result).toMatchObject({ title: 'Opening statements', summary: 'Both sides state their case.' });
     expect(calls).toHaveLength(1);

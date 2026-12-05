@@ -285,7 +285,7 @@ suite('VideoChatService on a library database', () => {
 
   /** A local model in a run of its own: what withModel was asked to load it at, and what each chat carried. */
   function localModel(stated: number, max: number | null, extras: Record<string, unknown> = {}) {
-    const local = { target: { model: 'qwen3.8-27b-8bit', route: 'local', upstream: null, bareModel: 'qwen3.8-27b-8bit' }, server: null, mappedFrom: null };
+    const local = { target: { model: 'qwen4-35b-a3b', route: 'local', upstream: null, bareModel: 'qwen4-35b-a3b' }, server: null, mappedFrom: null };
     const held: Array<{ loadContext?: number }> = [];
     const askedMax: string[] = [];
     return {
@@ -302,7 +302,7 @@ suite('VideoChatService on a library database', () => {
         },
         statedLocalContext: async () => ({ tokens: stated }),
         maxLocalContext: async (_server: string, model: string) => { askedMax.push(model); return max; },
-        modelsOn: async () => [{ id: 'qwen3.8-27b-8bit', resident: false, maxModelLen: stated }],
+        modelsOn: async () => [{ id: 'qwen4-35b-a3b', resident: false, maxModelLen: stated }],
         ...extras,
       },
     };
@@ -312,7 +312,7 @@ suite('VideoChatService on a library database', () => {
     const model = localModel(32768, 131072);
     const { service, requests, phases } = await setup(['There.'], model.extras);
     const thread = service.createThread('v1', null);
-    await service.ask(thread.id, 'Budget?', 'local:qwen3.8-27b-8bit');
+    await service.ask(thread.id, 'Budget?', 'local:qwen4-35b-a3b');
     expect(model.held).toEqual([{ loadContext: undefined }]);
     expect(requests[0].loadContext).toBeUndefined();
     expect(model.askedMax).toEqual([]);
@@ -323,12 +323,12 @@ suite('VideoChatService on a library database', () => {
     const model = localModel(2048, 131072);
     const { service, requests, phases } = await setup(['There.'], model.extras);
     const thread = service.createThread('v1', null);
-    await service.ask(thread.id, 'Budget?', 'local:qwen3.8-27b-8bit');
+    await service.ask(thread.id, 'Budget?', 'local:qwen4-35b-a3b');
     const loadContext = model.held[0].loadContext!;
     // The need here is about 10K tokens (a short transcript, four tools, the reply's room and a few rounds'): +8K, in steps of 4096.
     expect(loadContext).toBe(20480);
     expect(requests[0].loadContext).toBe(loadContext);
-    expect(model.askedMax).toEqual(['qwen3.8-27b-8bit']);
+    expect(model.askedMax).toEqual(['qwen4-35b-a3b']);
     expect(phases[0]).toBe('loading-model');
   });
 
@@ -336,18 +336,18 @@ suite('VideoChatService on a library database', () => {
     const model = localModel(2048, 4096);
     const { service, requests } = await setup([], model.extras);
     const thread = service.createThread('v1', null);
-    const tooSmall = await refusal(service.ask(thread.id, 'Summarise?', 'local:qwen3.8-27b-8bit'));
+    const tooSmall = await refusal(service.ask(thread.id, 'Summarise?', 'local:qwen4-35b-a3b'));
     expect(tooSmall).toMatchObject({ status: 422, code: 'context_too_small' });
-    expect(tooSmall.message).toMatch(/more than local:qwen3\.8-27b-8bit can take at most \(4,096\)\. Pick a model with a larger context, or start a new conversation\./);
+    expect(tooSmall.message).toMatch(/more than local:qwen4-35b-a3b can take at most \(4,096\)\. Pick a model with a larger context, or start a new conversation\./);
     expect(model.held).toEqual([]);
     expect(requests).toHaveLength(0);
   });
 
   it('a model already resident at a context that holds the need: used as it is, no reload', async () => {
-    const model = localModel(2048, 131072, { modelsOn: async () => [{ id: 'qwen3.8-27b-8bit', resident: true, maxModelLen: 49152 }] });
+    const model = localModel(2048, 131072, { modelsOn: async () => [{ id: 'qwen4-35b-a3b', resident: true, maxModelLen: 49152 }] });
     const { service, requests } = await setup(['There.'], model.extras);
     const thread = service.createThread('v1', null);
-    await service.ask(thread.id, 'Budget?', 'local:qwen3.8-27b-8bit');
+    await service.ask(thread.id, 'Budget?', 'local:qwen4-35b-a3b');
     expect(model.held).toEqual([{ loadContext: 49152 }]);
     expect(requests[0].loadContext).toBe(49152);
   });
@@ -365,7 +365,7 @@ suite('VideoChatService on a library database', () => {
     const model = localModel(32768, 32768);
     const { service, requests } = await setup([toolTag('search', { pattern: 'Trump' }), 'There is one.'], model.extras);
     const thread = service.createThread('v1', null);
-    await service.ask(thread.id, 'Trump?', 'local:qwen3.8-27b-8bit');
+    await service.ask(thread.id, 'Trump?', 'local:qwen4-35b-a3b');
     expect(requests[0].messages[0].content).toContain('TRANSCRIPT:\n[1] Welcome back to the show, everybody.\n[2] Today we start');
     const results = requests[1].messages[requests[1].messages.length - 1].content;
     expect(results).toContain('[3] 00:10:00 Then Trump posted about the ruling late last night.');
@@ -383,7 +383,7 @@ suite('VideoChatService on a library database', () => {
       'Marked "Trump on ruling 50".',
     ], model.extras, { srt: LONG_SRT });
     const thread = service.createThread('v1', null);
-    const sent = await service.ask(thread.id, 'Where does Trump come up first?', 'local:qwen3.8-27b-8bit');
+    const sent = await service.ask(thread.id, 'Where does Trump come up first?', 'local:qwen4-35b-a3b');
     // Loaded as it is: the paged need (about 24K) fits the 32,768 it loads at.
     expect(model.held).toEqual([{ loadContext: undefined }]);
     const system = requests[0].messages[0].content;
@@ -428,7 +428,7 @@ suite('VideoChatService on a library database', () => {
     };
     const { service } = await setup([], { ...model.extras, chat }, { srt: LONG_SRT });
     const thread = service.createThread('v1', null);
-    await service.ask(thread.id, 'Summarise the whole video.', 'local:qwen3.8-27b-8bit');
+    await service.ask(thread.id, 'Summarise the whole video.', 'local:qwen4-35b-a3b');
     expect(requests.length).toBeGreaterThan(15);
     for (const req of requests) expect(req.messages.reduce((n: number, m: any) => n + m.content.length, 0) / 3.5).toBeLessThanOrEqual(32768 - 4096);
     const last = requests[requests.length - 1].messages.map((m: any) => m.content).join('\n');
@@ -451,10 +451,10 @@ suite('VideoChatService on a library database', () => {
       statedLocalContext: async (server: string) => { pinned.statedLocalContext.push(server); return { tokens: 32768 }; },
     });
     const thread = service.createThread('v1', null);
-    await service.ask(thread.id, 'Budget?', 'local:qwen3.8-27b-8bit', { server: 'pc' });
+    await service.ask(thread.id, 'Budget?', 'local:qwen4-35b-a3b', { server: 'pc' });
     expect(pinned).toEqual({ effectiveTarget: ['pc', 'pc'], withModel: ['pc'], nativeToolsFor: ['pc'], statedLocalContext: ['pc'] });
     expect(requests[0].server).toBe('pc');
-    expect(await refusal(service.ask(thread.id, 'Budget?', 'local:qwen3.8-27b-8bit', { server: 'nas' }))).toMatchObject({ status: 400, code: 'unknown_server' });
+    expect(await refusal(service.ask(thread.id, 'Budget?', 'local:qwen4-35b-a3b', { server: 'nas' }))).toMatchObject({ status: 400, code: 'unknown_server' });
     service.onModuleDestroy();
   });
 

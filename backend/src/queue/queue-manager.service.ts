@@ -25,7 +25,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { atomicReplaceFile } from '../common/utils/temp-file.util';
 import { isParked } from '../crucible/llm/errors';
-import { ceilingWords } from '../crucible/llm/target';
+import { LARGEST_WORDS } from '../crucible/llm/target';
 import { isAsrUnavailable } from '../crucible/asr/crucible-asr-job';
 import { isTranscriptionRetryable, type WhisperRoute } from '../media/whisper.service';
 import { CrucibleReadinessService, crucibleTasksIn } from '../crucible/readiness.service';
@@ -950,7 +950,7 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
         abort: new AbortController(),
         message: JOB_TASK_TYPES.has(task.type)
           ? `Sending to Crucible on ${placement.server}...`
-          : `Reserving ${placement.target.ceilingB === undefined ? placement.target.model : ceilingWords(placement.target.ceilingB)} on ${placement.server}...`,
+          : `Reserving ${placement.target.largest === true ? LARGEST_WORDS : placement.target.model} on ${placement.server}...`,
       }),
     };
 

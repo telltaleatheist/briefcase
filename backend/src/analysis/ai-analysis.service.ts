@@ -869,7 +869,7 @@ export class AIAnalysisService {
         'utf-8',
       );
 
-      // A stored 27B quantisation runs as the 27B ceiling (target.ts storedChoice), read once here.
+      // A legacy size ceiling runs as the largest (target.ts storedChoice), read once here.
       const aiConfig: AIProviderConfig = storedChoice({ provider, model });
 
       // Per-task model routing. Metadata tasks are narrow and cheap, so they can
@@ -887,7 +887,7 @@ export class AIAnalysisService {
       // routed model's context and silently truncate its prompt.
       // Through Crucible a 'local' model is one in the server's catalog, served
       // at the context its manifest sizes for this host: read it once per model.
-      // A size ceiling whose pick the run's session loaded is sized at the
+      // The largest, whose pick the run's session loaded, is sized at the
       // context that session reports (crucibleContextWindow).
       const crucibleLocalContext = new Map<string, number>();
       // An ollama choice the serving Crucible has a model of its own for runs

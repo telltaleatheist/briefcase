@@ -2,7 +2,7 @@ import { isClaudeCliValue, splitAiModelValue } from './ai-model-value';
 
 describe('splitAiModelValue', () => {
   it('splits each provider, crucible: as local, and a bare id as local', () => {
-    expect(splitAiModelValue('local:max-27b')).toEqual({ aiProvider: 'local', aiModel: 'max-27b' });
+    expect(splitAiModelValue('local:largest')).toEqual({ aiProvider: 'local', aiModel: 'largest' });
     expect(splitAiModelValue('crucible:qwen3.5-9b')).toEqual({ aiProvider: 'local', aiModel: 'qwen3.5-9b' });
     expect(splitAiModelValue('claude:claude-sonnet-5')).toEqual({ aiProvider: 'claude', aiModel: 'claude-sonnet-5' });
     expect(splitAiModelValue('ollama:qwen3:14b')).toEqual({ aiProvider: 'ollama', aiModel: 'qwen3:14b' });
