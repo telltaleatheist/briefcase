@@ -133,8 +133,12 @@ describe('every generateText call site, through Crucible', () => {
     await expect(provider.generateText('p', { provider: 'openai', model: 'gpt-5.1' }, 'title')).rejects.toThrow(/upstream_unconfigured/);
   });
 
-  it('a local model\'s analysis window is the context the server states for it, capped at 32K', async () => {
-    await expect(provider.crucibleContextWindow('qwen3.5-9b')).resolves.toBe(32768);
+  it('a local model\'s analysis window is the context the server states for it, uncapped', async () => {
+    await fake.close();
+    fake = await startFakeCrucible({ models: [{ id: 'qwen4-35b-a3b', paramsB: 35, contextDefault: 204_800, maxModelLen: 204_800 }] });
+    h.registry.remove('mac');
+    h.registry.add({ name: 'mac', url: fake.url, token: fake.token });
+    await expect(provider.crucibleContextWindow('qwen4-35b-a3b')).resolves.toBe(204_800);
   });
 });
 
@@ -148,7 +152,7 @@ describe('a whole analysis through Crucible', () => {
   const SEGMENTS = LINES.map((text, i) => ({ start: i * 30, end: i * 30 + 30, text }));
 
   /** The snap engine's scorer stage, faked: two chapters. The LLM stages are what is under test. */
-  function analysis(): AIAnalysisService {
+  function analysis(chapters?: NonNullable<SnapStageResult['chapters']>['chapters']): AIAnalysisService {
     const snap = {
       run: async (): Promise<SnapStageResult> => ({
         transcript: null,
@@ -156,7 +160,7 @@ describe('a whole analysis through Crucible', () => {
         timings: { startMs: 0, prepareMs: 0, chaptersMs: 0, totalMs: 0 },
         labelMassGated: { chapters: 0, refine: 0, total: 0 },
         chapters: {
-          chapters: [
+          chapters: chapters ?? [
             { startSeconds: 0, endSeconds: 60, title: 'Pasta', label: 'Pasta', sentenceRange: [0, 2], isAd: false },
             { startSeconds: 60, endSeconds: 120, title: 'Travel', label: 'Travel', sentenceRange: [2, 4], isAd: false },
           ],
@@ -222,6 +226,35 @@ describe('a whole analysis through Crucible', () => {
     expect(fake.sessions.opened).toEqual([expect.objectContaining({ model: 'qwen4-35b-a3b', context: 16_384 })]);
     expect(effectiveContexts(logged)).toEqual([16_384]);
     expect(logged.some((m) => /Crucible chose qwen4-35b-a3b.*loaded at 16384 tokens/.test(m))).toBe(true);
+  });
+
+  it('a two-hour chapter on the largest at 200K is read whole: nothing past 32K is cut off', async () => {
+    await fake.close();
+    fake = await startFakeCrucible({
+      version: '2.0.19',
+      models: [{ id: 'qwen3.5-9b', paramsB: 9 }, { id: 'qwen4-35b-a3b', paramsB: 35, contextDefault: 204_800, maxModelLen: 204_800 }],
+      chatReplies: { '*': '{"title":"A chapter","summary":"About it.","verdict":"skip","flags":[],"people":[],"topics":["cooking"],"hook":"Hook.","body":"Body.","description":"Desc.","tags":["x"]}' },
+    });
+    h.registry.remove('mac');
+    h.registry.add({ name: 'mac', url: fake.url, token: fake.token });
+    // 240 thirty-second segments of ~460 characters: two hours, ~110K characters,
+    // past the old 32K window's ~83K-character chapter cap.
+    const filler = 'and then we talked at length about the recipe, the sauce, the timing and the plating of every single dish we made today, '.repeat(4);
+    const segments = Array.from({ length: 240 }, (_, i) => ({ start: i * 30, end: i * 30 + 30, text: `Segment ${i} ${filler}` }));
+    segments[239] = { ...segments[239], text: 'THE VERY LAST WORDS OF THE CHAPTER.' };
+    const out = path.join(tempDir('analysis-out-'), 'analysis.txt');
+    const warned: string[] = [];
+    const spy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(function (this: unknown, message: unknown) { warned.push(String(message)); });
+    try {
+      await analysis([{ startSeconds: 0, endSeconds: 7200, title: 'Cooking', label: 'Cooking', sentenceRange: [0, 240], isAd: false }]).analyzeTranscript({
+        provider: 'local', model: 'largest', transcript: segments.map((x) => x.text).join(' '), segments, outputFile: out, categories: [{ name: 'misinformation' } as never],
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(fake.sessions.opened).toEqual([expect.objectContaining({ model: 'qwen4-35b-a3b', context: 204_800 })]);
+    expect(warned.filter((m) => /truncating/.test(m))).toEqual([]);
+    expect(fake.chatBodies().some((b) => JSON.stringify(b['messages']).includes('THE VERY LAST WORDS OF THE CHAPTER.'))).toBe(true);
   });
 
   /** Every `[Model Limits] effective ctx=` figure logged, deduplicated. */

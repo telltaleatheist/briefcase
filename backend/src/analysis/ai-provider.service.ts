@@ -13,7 +13,6 @@ import { CrucibleFieldMissing } from '../crucible/errors';
 import { CrucibleBusyError, CrucibleChatCancelled, CrucibleChatError, CrucibleNoVenueError, CrucibleParkedError } from '../crucible/llm/errors';
 import { crucibleUnavailableCause } from '../crucible/transport-failure';
 import { crucibleTargetOf, storedChoice, type CrucibleTarget } from '../crucible/llm/target';
-import { CRUCIBLE_ANALYSIS_CONTEXT } from '../crucible/llm/ollama-map';
 import { ClaudeCliError, ClaudeCliService, claudeCliModelOf } from '../claude-cli/claude-cli.service';
 import { CLOUD_CONTEXT_TOKENS, fitContext, type FittedContext } from '../crucible/llm/context-fit';
 import { claudeCliTransport, crucibleTransport } from '../video-chat/video-chat-transport';
@@ -184,13 +183,16 @@ export class AIProviderService {
    * Crucible 2.0.19 may load it under its stated context when the card can't
    * hold that); else what the server STATES (CrucibleChatService.statedLocalContext:
    * the row's served context, or this host's ceiling, which chat() then loads
-   * it at). Capped at 32K (a larger chunk is slower on a local card for no
-   * gain). Never a guessed number: a server that states none of them is
+   * it at). NOT capped: the window is what is actually loaded, so a chapter
+   * is read whole up to it (the 32K cap cut a long chapter's tail off once the
+   * 35B ran at 200K-1M; the user, 2026-12-05). The 32K stays only where
+   * Briefcase picks a LOAD context (ollama-map rule 4, statedLocalContext's
+   * host-ceiling fallback), where bigger costs memory. Never a guessed number: a server that states none of them is
    * refused by name (CrucibleFieldMissing); a model it does not list is
    * refused as unknown; a server that can't be read parks or fails as a chat would.
    */
   async crucibleContextWindow(model: string, loadContext?: number): Promise<number> {
-    if (loadContext !== undefined) return Math.min(loadContext, CRUCIBLE_ANALYSIS_CONTEXT);
+    if (loadContext !== undefined) return loadContext;
     let target = crucibleTargetOf('local', model);
     let venue: string | null = null;
     let stated: { tokens: number } | null;
@@ -198,7 +200,7 @@ export class AIProviderService {
     try {
       // The largest (local:largest) sizes as the model the server picks for it, on the server it picked it on.
       const chosen = await this.crucibleChat.effectiveTarget(target);
-      if (chosen.context !== undefined) return Math.min(chosen.context, CRUCIBLE_ANALYSIS_CONTEXT);
+      if (chosen.context !== undefined) return chosen.context;
       target = chosen.target;
       venue = chosen.server ?? await this.crucibleChat.venueFor(target);
       listed = (await this.crucibleChat.modelsOn(venue)).some((m) => m.id === target.model);
@@ -215,7 +217,7 @@ export class AIProviderService {
         `a context for ${target.model} (maxModelLen / contextDefault on GET /v1/models, or its context_ceilings row on GET /v1/capability)`,
         'size the analysis chunks for it');
     }
-    return Math.min(stated.tokens, CRUCIBLE_ANALYSIS_CONTEXT);
+    return stated.tokens;
   }
 
   // Pricing per 1M tokens (as of May 2025)
