@@ -71,7 +71,8 @@
     "app:version": "node scripts/app-version.js",
     "release": "node scripts/release-all.js",
     "publish:update": "node scripts/publish-update.js",
-    "check:update": "node scripts/check-update.js"
+    "check:update": "node scripts/check-update.js",
+    "deploy": "node scripts/deploy.js"
   },
   "keywords": [
     "video",

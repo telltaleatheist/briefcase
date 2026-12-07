@@ -7,6 +7,32 @@ How a build of Briefcase reaches the **Update** button in an installed copy. Thi
 getting the mac going ... configure it so down the line we can easily build for windows and push updates"). Everything
 below works for the Mac today; [Adding Windows](#adding-windows) is what's left for the day it ships.
 
+## Deploying a change
+
+After committing a change, on the Mac, in `/Volumes/Callisto/Projects/Briefcase`:
+
+```
+npm run deploy
+```
+
+That is the whole job (`scripts/deploy.js`). It:
+
+1. refuses uncommitted changes to tracked files, and any branch but main;
+2. pushes main if it is ahead of origin;
+3. writes the release notes from the commit subjects since the last release, features first; they are what the
+   Update dialog shows;
+4. builds the signed, notarized DMG, publishes it, promotes it, checks it the way an installed copy sees it, and
+   refreshes the /tools download (`release-all.js --promote`). This takes about 10-15 minutes, mostly Apple's notary.
+
+Installed copies then show **Update X** at their next start, or at once from **Check for updates**.
+
+- `npm run deploy -- --dry-run` shows the version and the notes, and does nothing.
+- `npm run deploy -- --notes notes.md` uses your own notes (Markdown) instead.
+- The version comes from the commits: a `feat:` subject makes the next middle number, anything else the next last
+  number (see [The version](#the-version)). Write the subject with that in mind.
+- To try a release before anyone is offered it, publish a candidate instead: see
+  [The normal release](#the-normal-release-one-command-on-the-mac).
+
 ## How an update reaches an installed Briefcase
 
 ```
@@ -168,6 +194,7 @@ fix a bad release, release a newer one.
 | `app-updater.json` | the app's catalog key and the catalog addresses, shipped in resources |
 | `scripts/app-version.js` | the version, `<major>.<features>.<fixes>`, from the commits |
 | `scripts/run-builder.js` | electron-builder at that version, never publishing |
+| `scripts/deploy.js` | `npm run deploy`: push, notes, then release-all `--promote` |
 | `scripts/release-all.js` | a release, from the Mac (`--win` adds the PC's Windows build) |
 | `scripts/build-win.js` | the Windows build, on the PC, at a given commit |
 | `scripts/publish-update.js` | upload one platform's installer to `v<version>`; `--promote-only` |
