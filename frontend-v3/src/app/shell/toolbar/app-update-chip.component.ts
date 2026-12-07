@@ -31,6 +31,7 @@ import { QueueService } from '../../services/queue.service';
         [class.pulse]="updates.phase() === 'idle'"
         [disabled]="updates.phase() !== 'idle'"
         [attr.aria-label]="'Update Briefcase to ' + a.release!.version.text"
+        title="See what's new, then update (Briefcase closes for about a minute)"
         (click)="press()">
         @switch (updates.phase()) {
           @case ('downloading') {
@@ -45,6 +46,7 @@ import { QueueService } from '../../services/queue.service';
         type="button"
         class="update quiet"
         [disabled]="updates.phase() !== 'idle'"
+        title="Look for a newer Briefcase"
         (click)="checkNow()">
         {{ updates.phase() === 'checking' ? 'Checking…' : 'Check for updates' }}
       </button>
