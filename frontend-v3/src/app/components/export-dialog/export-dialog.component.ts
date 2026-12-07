@@ -8,6 +8,7 @@ import { TourService } from '../../services/tour.service';
 import { getApiBase } from '../../core/runtime-url';
 import { formatHms, formatSpanLength } from '../../core/format';
 import { shownRows } from './export-list';
+import { ConfirmDialogService } from '../../ui/confirm/confirm-dialog.service';
 
 export interface ExportSection {
   id: string;
@@ -100,6 +101,8 @@ export class ExportDialogComponent implements OnInit, OnDestroy {
   availableCategories: string[] = [];
 
   private readonly API_BASE = getApiBase();
+
+  private readonly confirmDialog = inject(ConfirmDialogService);
 
   private tourService = inject(TourService);
   private http = inject(HttpClient);
@@ -502,18 +505,19 @@ export class ExportDialogComponent implements OnInit, OnDestroy {
     }
   }
 
-  private async confirmOverwrite(): Promise<boolean> {
-    return new Promise((resolve) => {
-      const confirmed = confirm(
-        'WARNING: This will permanently overwrite the original video file and delete ALL metadata including:\n\n' +
+  private confirmOverwrite(): Promise<boolean> {
+    return this.confirmDialog.confirm({
+      title: 'Overwrite the Original?',
+      message:
+        'This permanently replaces the original video file with only the highlighted section, and deletes ALL its metadata:\n\n' +
         '• Transcript\n' +
         '• Analysis sections\n' +
         '• Custom markers\n' +
-        '• All other metadata\n\n' +
-        'The video file will be replaced with only the highlighted section.\n\n' +
-        'This action CANNOT be undone. Are you sure you want to continue?'
-      );
-      resolve(confirmed);
+        '• All other metadata',
+      detail: 'This cannot be undone.',
+      icon: 'warning',
+      confirmLabel: 'Overwrite',
+      tone: 'danger',
     });
   }
 

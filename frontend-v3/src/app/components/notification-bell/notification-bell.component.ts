@@ -4,6 +4,7 @@ import { NotificationService, Notification } from '../../services/notification.s
 import { Router } from '@angular/router';
 import { ElectronService } from '../../services/electron.service';
 import { IconName, UiIconComponent } from '../../ui';
+import { ConfirmDialogService } from '../../ui/confirm/confirm-dialog.service';
 
 @Component({
   selector: 'app-notification-bell',
@@ -13,6 +14,7 @@ import { IconName, UiIconComponent } from '../../ui';
   styleUrls: ['./notification-bell.component.scss']
 })
 export class NotificationBellComponent {
+  private readonly confirmDialog = inject(ConfirmDialogService);
   private notificationService = inject(NotificationService);
   private router = inject(Router);
   private electronService = inject(ElectronService);
@@ -71,10 +73,14 @@ export class NotificationBellComponent {
   /**
    * Clear all notifications
    */
-  clearAll() {
-    if (confirm('Clear all notifications?')) {
-      this.notificationService.clearAll();
-    }
+  async clearAll() {
+    const go = await this.confirmDialog.confirm({
+      title: 'Clear Notifications',
+      message: 'Clear all notifications?',
+      icon: 'bell',
+      confirmLabel: 'Clear All',
+    });
+    if (go) this.notificationService.clearAll();
   }
 
   /**

@@ -13,6 +13,7 @@ import { QueueService } from '../../services/queue.service';
 import { MenuOverlayService, UiButtonComponent, UiIconComponent } from '../../ui';
 import { CapacityStripComponent } from './capacity-strip.component';
 import { QueueRowComponent } from './queue-row.component';
+import { ConfirmDialogService } from '../../ui/confirm/confirm-dialog.service';
 
 /**
  * The queue page: what can run at once (the capacity strip), then the jobs in
@@ -32,6 +33,7 @@ import { QueueRowComponent } from './queue-row.component';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class QueuePageComponent {
+  private readonly confirmDialog = inject(ConfirmDialogService);
   private readonly queue = inject(QueueService);
   private readonly run = inject(QueueRunService);
   readonly selection = inject(QueueSelectionStore);
@@ -127,9 +129,16 @@ export class QueuePageComponent {
     void this.run.start(this.groups().waiting.map(j => j.id));
   }
 
-  removeWaiting(): void {
+  async removeWaiting(): Promise<void> {
     const waiting = this.groups().waiting;
-    if (!confirm(`Remove the ${waiting.length} ${waiting.length === 1 ? 'item' : 'items'} waiting for Start?`)) return;
+    const go = await this.confirmDialog.confirm({
+      title: 'Remove Waiting Items',
+      message: `Remove the ${waiting.length} ${waiting.length === 1 ? 'item' : 'items'} waiting for Start?`,
+      icon: 'trash',
+      confirmLabel: 'Remove',
+      tone: 'danger',
+    });
+    if (!go) return;
     waiting.forEach(j => this.queue.removeJob(j.id));
   }
 

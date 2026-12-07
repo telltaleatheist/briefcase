@@ -12,3 +12,5 @@ export { type IconName } from './icon/icons';
 export { UiMenuComponent } from './menu/ui-menu.component';
 export { MenuOverlayService } from './menu/menu-overlay.service';
 export type { MenuEntry, MenuItem } from './menu/menu-entry';
+export { UiConfirmDialogComponent } from './confirm/ui-confirm-dialog.component';
+export { ConfirmDialogService, type ConfirmOptions } from './confirm/confirm-dialog.service';

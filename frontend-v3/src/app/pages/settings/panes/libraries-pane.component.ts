@@ -7,6 +7,7 @@ import { ElectronService } from '../../../services/electron.service';
 import { NotificationService } from '../../../services/notification.service';
 import { ManagerTabComponent } from '../../../components/manager-tab/manager-tab.component';
 import { UiButtonComponent } from '../../../ui';
+import { ConfirmDialogService } from '../../../ui/confirm/confirm-dialog.service';
 
 /**
  * Settings → Libraries: everything about libraries in one place.
@@ -25,6 +26,7 @@ import { UiButtonComponent } from '../../../ui';
   templateUrl: './libraries-pane.component.html'
 })
 export class LibrariesPaneComponent {
+  private readonly confirmDialog = inject(ConfirmDialogService);
   private libraryService = inject(LibraryService);
   private electronService = inject(ElectronService);
   private notifications = inject(NotificationService);
@@ -128,14 +130,20 @@ export class LibrariesPaneComponent {
 
   // ── Delete ──────────────────────────────────────────────────────────────
 
-  remove(library: Library): void {
+  async remove(library: Library): Promise<void> {
     if (this.isCurrent(library)) {
       this.notifications.info('Not removed', 'Switch to another library before removing the active one.');
       return;
     }
-    if (!confirm(`Remove “${library.name}” from Briefcase?\n\nThe library folder and its files stay on disk — this only removes it from the list.`)) {
-      return;
-    }
+    const go = await this.confirmDialog.confirm({
+      title: 'Remove Library',
+      message: `Remove “${library.name}” from Briefcase?`,
+      detail: 'The library folder and its files stay on disk; this only removes it from the list.',
+      icon: 'trash',
+      confirmLabel: 'Remove',
+      tone: 'danger',
+    });
+    if (!go) return;
     this.libraryService.deleteLibrary(library.id)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({

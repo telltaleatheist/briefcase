@@ -15,19 +15,16 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { UpdaterClient, type UpdatePhase, type UpdaterState } from '@owen/app-updater/client';
 import type { UpdaterApi } from '@owen/app-updater/preload';
+import { ConfirmDialogService } from '../ui/confirm/confirm-dialog.service';
 import { NotificationService } from './notification.service';
 
 export type AppUpdateCheck = NonNullable<UpdaterState['available']>;
 
-/** What the preload exposes: the library's calls plus Briefcase's native confirm dialog. */
-interface BriefcaseUpdaterApi extends UpdaterApi {
-  confirm(words: { title: string; message: string; detail: string; warn: boolean }): Promise<boolean>;
-}
-
 @Injectable({ providedIn: 'root' })
 export class AppUpdateService {
   private readonly notifications = inject(NotificationService);
-  private readonly api: BriefcaseUpdaterApi | undefined = AppUpdateService.mainWindowApi();
+  private readonly dialog = inject(ConfirmDialogService);
+  private readonly api: UpdaterApi | undefined = AppUpdateService.mainWindowApi();
   private readonly client = new UpdaterClient(this.api, 'Briefcase');
 
   /** False in a browser or a popout window: no button there. */
@@ -46,9 +43,9 @@ export class AppUpdateService {
     });
   }
 
-  private static mainWindowApi(): BriefcaseUpdaterApi | undefined {
+  private static mainWindowApi(): UpdaterApi | undefined {
     const popout = window.location.pathname.includes('/editor') && window.location.search.includes('popout=true');
-    return popout ? undefined : ((window as any).electron?.appUpdater as BriefcaseUpdaterApi | undefined);
+    return popout ? undefined : ((window as any).electron?.appUpdater as UpdaterApi | undefined);
   }
 
   /** At start-up: how the last update went (as a notification), then a check. */
@@ -67,8 +64,8 @@ export class AppUpdateService {
   }
 
   /**
-   * The press on "Update X": the notes and what the update will stop, in a
-   * native dialog; then download, close, install, reopen. `busy` names running
+   * The press on "Update X": the notes and what the update will stop, in the
+   * app's confirm dialog; then download, close, install, reopen. `busy` names running
    * work the update would stop. Answers an error in words, or null.
    */
   async update(busy: string | null): Promise<string | null> {
@@ -81,10 +78,13 @@ export class AppUpdateService {
     }
     const words = this.client.confirmText();
     if (!words) return null;
-    const go = await this.api.confirm({
+    const go = await this.dialog.confirm({
       ...words,
       detail: (busy ? `${busy}; updating closes Briefcase and stops it. ` : '') + words.detail,
-      warn: !!busy,
+      icon: 'download',
+      confirmLabel: 'Update now',
+      cancelLabel: 'Not now',
+      tone: busy ? 'warning' : 'default',
     });
     if (!go) return null;
     const error = await this.client.downloadAndInstall();

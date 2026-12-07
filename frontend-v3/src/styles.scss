@@ -25,6 +25,12 @@
 // overlay container is position:static and panes render in document flow.
 @import '@angular/cdk/overlay-prebuilt.css';
 
+// The app's modal backdrop (ConfirmDialogService): the delete-items modal's dim and blur.
+.ui-dialog-backdrop {
+  background: rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(8px);
+}
+
 // Additional global styles
 body.marquee-selecting,
 body.marquee-selecting * {

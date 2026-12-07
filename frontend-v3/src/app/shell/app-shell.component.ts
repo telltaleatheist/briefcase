@@ -24,6 +24,7 @@ import { InspectorResizeDirective } from './inspector/inspector-resize.directive
 import { CruciblePromptComponent } from '../components/crucible-readiness/crucible-prompt.component';
 import { NewTabDialogComponent } from '../components/new-tab-dialog/new-tab-dialog.component';
 import { MenuEntry, MenuOverlayService } from '../ui';
+import { ConfirmDialogService } from '../ui/confirm/confirm-dialog.service';
 
 const SECTION_TITLES: Record<ShellSection, string> = {
   library: 'Library',
@@ -55,6 +56,7 @@ const SECTION_TITLES: Record<ShellSection, string> = {
   },
 })
 export class AppShellComponent {
+  private readonly confirmDialog = inject(ConfirmDialogService);
   readonly addSheet = inject(AddSheetStore);
   nav = inject(NavigationStore);
   selection = inject(SelectionStore);
@@ -142,14 +144,19 @@ export class AppShellComponent {
       { kind: 'item', id: 'delete', label: 'Delete Collection…', icon: 'trash', danger: true },
     ];
     this.menuOverlay.open({ x: payload.x, y: payload.y }, entries, id => {
-      if (id === 'delete') this.deleteCollection(payload.collection);
+      if (id === 'delete') void this.deleteCollection(payload.collection);
     });
   }
 
-  private deleteCollection(collection: VideoTab): void {
-    if (!confirm(`Delete the collection "${collection.name}"? This won't delete the videos in it.`)) {
-      return;
-    }
+  private async deleteCollection(collection: VideoTab): Promise<void> {
+    const go = await this.confirmDialog.confirm({
+      title: 'Delete Collection',
+      message: `Delete the collection "${collection.name}"? This won't delete the videos in it.`,
+      icon: 'trash',
+      confirmLabel: 'Delete',
+      tone: 'danger',
+    });
+    if (!go) return;
     this.tabsService.deleteTab(collection.id).subscribe({
       error: (err) => console.error('Failed to delete collection:', err)
     });

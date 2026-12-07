@@ -13,6 +13,7 @@ import { AiModelOptionsService } from '../../../services/ai-model-options.servic
 import { AiModelSelectComponent } from '../../../components/ai-model-select/ai-model-select.component';
 import { CrucibleUpstreamsComponent } from '../../../components/crucible-upstreams/crucible-upstreams.component';
 import type { AiTaskModels, AiTaskName, LegacyKeysView } from '@crucible-wire/ai-wire';
+import { ConfirmDialogService } from '../../../ui/confirm/confirm-dialog.service';
 
 interface AnalysisCategory {
   id: string;
@@ -88,6 +89,7 @@ const DEFAULT_CATEGORIES: AnalysisCategory[] = [
   templateUrl: './ai-pane.component.html'
 })
 export class AiPaneComponent {
+  private readonly confirmDialog = inject(ConfirmDialogService);
   private libraryService = inject(LibraryService);
   private destroyRef = inject(DestroyRef);
   private errorSurface = inject(ErrorSurface);
@@ -411,13 +413,27 @@ export class AiPaneComponent {
   }
 
   async deleteCategory(category: AnalysisCategory): Promise<void> {
-    if (!confirm(`Delete the “${category.name}” category?`)) return;
+    const go = await this.confirmDialog.confirm({
+      title: 'Delete Category',
+      message: `Delete the “${category.name}” category?`,
+      icon: 'trash',
+      confirmLabel: 'Delete',
+      tone: 'danger',
+    });
+    if (!go) return;
     this.categories.update(cats => cats.filter(c => c.id !== category.id));
     await this.saveCategories();
   }
 
   async resetCategories(): Promise<void> {
-    if (!confirm('Reset all categories to defaults? This will remove any custom categories.')) return;
+    const go = await this.confirmDialog.confirm({
+      title: 'Reset Categories',
+      message: 'Reset all categories to defaults? This removes any custom categories.',
+      icon: 'refresh',
+      confirmLabel: 'Reset',
+      tone: 'danger',
+    });
+    if (!go) return;
     this.categories.set([...DEFAULT_CATEGORIES]);
     await this.saveCategories();
   }
@@ -472,7 +488,14 @@ export class AiPaneComponent {
   }
 
   async resetAllPrompts(): Promise<void> {
-    if (!confirm('Reset all prompts to defaults? Your custom prompts will be lost.')) return;
+    const go = await this.confirmDialog.confirm({
+      title: 'Reset Prompts',
+      message: 'Reset all prompts to defaults? Your custom prompts will be lost.',
+      icon: 'refresh',
+      confirmLabel: 'Reset',
+      tone: 'danger',
+    });
+    if (!go) return;
     try {
       const response = await fetch(`${this.apiBase}/config/analysis-prompts/reset`, { method: 'POST' });
       if (response.ok) {

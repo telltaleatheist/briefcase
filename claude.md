@@ -138,6 +138,9 @@ If Crucible is not ready, AI actions are refused (409 `crucible_required`) and q
 
 ## Code Conventions
 
+### Dialogs
+No `window.confirm`, `alert` or `prompt`, and no native Electron message boxes for questions (Owen, 2026-12-07: "we use custom modals, no js alerts"). Ask with `ConfirmDialogService.confirm({...})` from `ui/confirm/` (the delete-items modal's look: icon, title, message, Cancel beside the action; `tone: 'danger'` for destructive actions). Report failures with `NotificationService`, not an alert.
+
 ### Time Formatting
 All timestamps in the UI must use the `HH:MM:SS` format (always showing hours with leading zeros). Example: `00:05:32` for 5 minutes and 32 seconds.
 

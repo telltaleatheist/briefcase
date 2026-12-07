@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { LibraryService } from '../../services/library.service';
 import { NotificationService } from '../../services/notification.service';
+import { ConfirmDialogService } from '../../ui/confirm/confirm-dialog.service';
 
 @Component({
   selector: 'app-ignore-file-modal',
@@ -12,6 +13,7 @@ import { NotificationService } from '../../services/notification.service';
   styleUrls: ['./ignore-file-modal.component.scss']
 })
 export class IgnoreFileModalComponent implements OnInit {
+  private readonly confirmDialog = inject(ConfirmDialogService);
   private libraryService = inject(LibraryService);
   private notificationService = inject(NotificationService);
 
@@ -77,10 +79,15 @@ export class IgnoreFileModalComponent implements OnInit {
     });
   }
 
-  rescanDatabase() {
-    if (!confirm('This will scan the database and remove entries that match ignore patterns. Files on disk will NOT be deleted. Continue?')) {
-      return;
-    }
+  async rescanDatabase() {
+    const go = await this.confirmDialog.confirm({
+      title: 'Remove Ignored Entries',
+      message: 'This scans the database and removes entries that match the ignore patterns.',
+      detail: 'Files on disk are not deleted.',
+      icon: 'refresh',
+      confirmLabel: 'Scan and Remove',
+    });
+    if (!go) return;
 
     this.isScanning.set(true);
     this.libraryService.scanAndRemoveIgnored().subscribe({

@@ -1,0 +1,109 @@
+// The delete-items modal's look (cascade.component.scss, .delete-modal), shared by every confirm.
+@use '../../../styles/variables' as *;
+
+:host { display: block; }
+
+.confirm-modal {
+  background: var(--bg-card);
+  border-radius: $radius-lg;
+  padding: $spacing-xl;
+  width: min(420px, calc(100vw - 32px));
+  max-height: calc(100vh - 96px);
+  display: flex;
+  flex-direction: column;
+  box-shadow: $shadow-xl;
+  border: 2px solid var(--border-color);
+  animation: slideUp 0.3s ease-out;
+
+  &.warning { border-color: var(--status-warn); }
+}
+
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(30px) scale(0.95); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.confirm-modal-header {
+  display: flex;
+  align-items: center;
+  gap: $spacing-md;
+  margin-bottom: $spacing-md;
+}
+
+.confirm-modal-icon {
+  flex-shrink: 0;
+  color: var(--accent);
+  .danger & { color: var(--error); }
+  .warning & { color: var(--status-warn); }
+}
+
+.confirm-modal-title {
+  font-size: $font-size-xl;
+  font-weight: $font-weight-bold;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.confirm-modal-message {
+  margin: 0 0 $spacing-md;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  font-size: $font-size-sm;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.confirm-modal-detail {
+  margin: 0;
+  font-size: $font-size-xs;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.confirm-modal-actions {
+  display: flex;
+  gap: $spacing-md;
+  margin-top: $spacing-lg;
+}
+
+.confirm-cancel-btn,
+.confirm-submit-btn {
+  flex: 1;
+  padding: $spacing-md;
+  border-radius: $radius-md;
+  font-size: $font-size-sm;
+  font-weight: $font-weight-semibold;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all $transition-fast;
+
+  &:active { transform: scale(0.98); }
+  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+}
+
+.confirm-cancel-btn {
+  background: transparent;
+  border: 2px solid var(--border-color);
+  color: var(--text-secondary);
+
+  &:hover { background: var(--bg-tertiary); color: var(--text-primary); }
+}
+
+.confirm-submit-btn {
+  background: var(--accent);
+  border: 2px solid var(--accent);
+  color: var(--ink-on-accent);
+
+  &:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+
+  .danger & {
+    background: var(--error);
+    border-color: var(--error);
+    color: white;
+    &:hover { filter: brightness(0.9); }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .confirm-modal { animation: none; }
+}

@@ -19,6 +19,8 @@ import { LibraryService } from '../../services/library.service';
 import { TourService } from '../../services/tour.service';
 import { CascadeComponent } from '../cascade/cascade.component';
 import { getApiBase } from '../../core/runtime-url';
+import { ConfirmDialogService } from '../../ui/confirm/confirm-dialog.service';
+import { NotificationService } from '../../services/notification.service';
 
 @Component({
   selector: 'app-video-info-page',
@@ -31,6 +33,10 @@ export class VideoInfoPageComponent implements OnInit, OnDestroy {
   private destroyed = false;
   private transcriptCopiedTimeout?: ReturnType<typeof setTimeout>;
   private contextMenuCloseHandler?: () => void;
+
+  private readonly notifications = inject(NotificationService);
+
+  private readonly confirmDialog = inject(ConfirmDialogService);
 
   private route = inject(ActivatedRoute);
   private router = inject(Router);
@@ -537,12 +543,12 @@ export class VideoInfoPageComponent implements OnInit, OnDestroy {
             this.isEditingDates = false;
           } else {
             console.error('Failed to save dates:', result.error);
-            alert('Failed to save dates: ' + result.error);
+            this.notifications.error('Dates not saved', String(result.error), true);
           }
         },
         error: (err) => {
           console.error('Error saving dates:', err);
-          alert('Error saving dates: ' + err.message);
+          this.notifications.error('Dates not saved', err.message, true);
         }
       });
     }
@@ -841,12 +847,12 @@ export class VideoInfoPageComponent implements OnInit, OnDestroy {
           this.cancelVideoSelection();
         } else {
           console.error('Failed to add children:', response.error);
-          alert('Failed to add children: ' + (response.error || 'Unknown error'));
+          this.notifications.error('Children not added', response.error || 'Unknown error', true);
         }
       },
       error: (err) => {
         console.error('Failed to add children:', err);
-        alert('Error adding children: ' + (err.error?.error || err.message || 'Unknown error'));
+        this.notifications.error('Children not added', err.error?.error || err.message || 'Unknown error', true);
       }
     });
   }
@@ -873,10 +879,15 @@ export class VideoInfoPageComponent implements OnInit, OnDestroy {
       });
   }
 
-  removeAllChildren(): void {
-    if (!confirm('Are you sure you want to remove all children from this video?')) {
-      return;
-    }
+  async removeAllChildren(): Promise<void> {
+    const go = await this.confirmDialog.confirm({
+      title: 'Remove Children',
+      message: 'Remove all children from this video?',
+      icon: 'link',
+      confirmLabel: 'Remove',
+      tone: 'danger',
+    });
+    if (!go) return;
 
     const currentId = this.videoId || this.route.snapshot.paramMap.get('id');
     this.http.post<any>(`${getApiBase()}/database/videos/${currentId}/remove-all-children`, {})
@@ -910,10 +921,15 @@ export class VideoInfoPageComponent implements OnInit, OnDestroy {
     });
   }
 
-  removeAllRelationships(): void {
-    if (!confirm('Are you sure you want to remove all parent and child relationships from this video?')) {
-      return;
-    }
+  async removeAllRelationships(): Promise<void> {
+    const go = await this.confirmDialog.confirm({
+      title: 'Remove Relationships',
+      message: 'Remove all parent and child relationships from this video?',
+      icon: 'link',
+      confirmLabel: 'Remove',
+      tone: 'danger',
+    });
+    if (!go) return;
 
     const currentId = this.videoId || this.route.snapshot.paramMap.get('id');
 

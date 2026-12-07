@@ -45,8 +45,6 @@ interface ElectronAPI {
     install: () => Promise<AppUpdaterAnswer>;
     outcome: () => Promise<AppUpdaterAnswer>;
     onProgress: (callback: (p: { got: number; total: number }) => void) => () => void;
-    /** The native "Update now?" dialog; true when the person agrees. */
-    confirm: (words: { title: string; message: string; detail: string; warn: boolean }) => Promise<boolean>;
   };
   // Settings API
   getSettings: () => Promise<any>;
@@ -126,7 +124,7 @@ contextBridge.exposeInMainWorld('electron', {
   getFilePathFromFile: (file: File) => webUtils.getPathForFile(file),
   openEditorWindow: (videoData: { videoId: string; videoPath?: string; videoTitle: string; startSeconds?: number }) => ipcRenderer.invoke('open-editor-window', videoData),
   // Briefcase's own update. A copy of @owen/app-updater/preload's calls (its
-  // CHANNELS), plus the confirm dialog, so this preload needs nothing but electron.
+  // CHANNELS), so this preload needs nothing but electron.
   appUpdater: {
     check: () => ipcRenderer.invoke('app-updater:check'),
     download: () => ipcRenderer.invoke('app-updater:download'),
@@ -139,8 +137,6 @@ contextBridge.exposeInMainWorld('electron', {
         ipcRenderer.removeListener('app-updater:progress', listener);
       };
     },
-    confirm: (words: { title: string; message: string; detail: string; warn: boolean }) =>
-      ipcRenderer.invoke('app-updater:confirm', words),
   },
   // Settings API
   getSettings: () => ipcRenderer.invoke('get-settings'),

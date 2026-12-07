@@ -5,6 +5,7 @@ import type { CrucibleSettingsView, UpstreamName } from '@crucible-wire/settings
 import { CrucibleService, type CrucibleRefusal } from '../../services/crucible.service';
 import { ElectronService } from '../../services/electron.service';
 import { UiButtonComponent } from '../../ui';
+import { ConfirmDialogService } from '../../ui/confirm/confirm-dialog.service';
 
 interface UpstreamRow {
   name: UpstreamName;
@@ -88,6 +89,7 @@ const ROWS: UpstreamRow[] = [
   `],
 })
 export class CrucibleUpstreamsComponent {
+  private readonly confirmDialog = inject(ConfirmDialogService);
   private readonly crucible = inject(CrucibleService);
   private readonly electron = inject(ElectronService);
 
@@ -180,7 +182,14 @@ export class CrucibleUpstreamsComponent {
   }
 
   async clear(row: UpstreamRow): Promise<void> {
-    if (!confirm(`Remove ${row.label} from ${this.server()}? Anything routed to it there stops working.`)) return;
+    const go = await this.confirmDialog.confirm({
+      title: `Remove ${row.label}`,
+      message: `Remove ${row.label} from ${this.server()}? Anything routed to it there stops working.`,
+      icon: 'trash',
+      confirmLabel: 'Remove',
+      tone: 'danger',
+    });
+    if (!go) return;
     this.busy.set(row.name);
     try {
       const view = await firstValueFrom(this.crucible.putSettings(this.server(), { upstreams: { [row.name]: null } }));

@@ -1,0 +1,19 @@
+<div class="confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="ui-confirm-title"
+     [class.warning]="tone() === 'warning'" [class.danger]="tone() === 'danger'">
+  <div class="confirm-modal-header">
+    @if (icon(); as name) {
+      <ui-icon class="confirm-modal-icon" [name]="name" [size]="18" />
+    }
+    <h3 id="ui-confirm-title" class="confirm-modal-title">{{ title() }}</h3>
+  </div>
+  @if (message()) {
+    <p class="confirm-modal-message">{{ message() }}</p>
+  }
+  @if (detail()) {
+    <p class="confirm-modal-detail">{{ detail() }}</p>
+  }
+  <div class="confirm-modal-actions">
+    <button type="button" class="confirm-cancel-btn" (click)="answered.emit(false)">{{ cancelLabel() }}</button>
+    <button type="button" class="confirm-submit-btn" (click)="answered.emit(true)">{{ confirmLabel() }}</button>
+  </div>
+</div>

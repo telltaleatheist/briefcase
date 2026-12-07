@@ -8,6 +8,7 @@ import { VideoWeek, VideoItem } from '../../models/video.model';
 import { TabsService } from '../../services/tabs.service';
 import { NotificationService } from '../../services/notification.service';
 import { LibraryService } from '../../services/library.service';
+import { ConfirmDialogService } from '../../ui/confirm/confirm-dialog.service';
 
 @Component({
   selector: 'app-tabs-tab',
@@ -17,6 +18,7 @@ import { LibraryService } from '../../services/library.service';
   styleUrls: ['./tabs-tab.component.scss']
 })
 export class TabsTabComponent {
+  private readonly confirmDialog = inject(ConfirmDialogService);
   private tabsService = inject(TabsService);
   private notificationService = inject(NotificationService);
   private libraryService = inject(LibraryService);
@@ -328,9 +330,14 @@ export class TabsTabComponent {
       }
 
       // Confirm deletion
-      if (!confirm(`Are you sure you want to delete the collection "${tabName}"? Items will remain in your library.`)) {
-        return;
-      }
+      const go = await this.confirmDialog.confirm({
+        title: 'Delete Collection',
+        message: `Delete the collection "${tabName}"? Items will remain in your library.`,
+        icon: 'trash',
+        confirmLabel: 'Delete',
+        tone: 'danger',
+      });
+      if (!go) return;
 
       // Delete the tab from backend
       await firstValueFrom(this.tabsService.deleteTab(tab.id));
