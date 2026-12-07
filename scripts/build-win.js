@@ -6,7 +6,7 @@
  *
  * Windows has to build its own: the backend ships its node_modules (better-sqlite3
  * and other native modules), and a build on the Mac would ship the Mac's binaries.
- * scripts/release-all.js runs this over ssh after fast-forwarding the PC's checkout,
+ * `scripts/release-all.js --win` runs this over ssh after fast-forwarding the PC's checkout,
  * then copies dist-electron/Briefcase-Setup-v<version>.exe back to the Mac.
  *
  * It refuses a checkout that is not exactly at <commit> or has changes: a version

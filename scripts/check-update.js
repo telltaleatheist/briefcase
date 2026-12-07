@@ -10,6 +10,7 @@
  *
  *   node scripts/check-update.js              # after --promote-only
  *   node scripts/check-update.js --download
+ *   node scripts/check-update.js --win        # Windows too, once Briefcase releases for it
  *
  * A candidate (not yet promoted) is invisible to the updater, which is the
  * point of a candidate; this reports it as "not offered" and says so.
@@ -19,8 +20,8 @@ const os = require('os');
 const path = require('path');
 
 const PLATFORMS = [
-  { platform: 'win32', arch: 'x64', label: 'Windows' },
   { platform: 'darwin', arch: 'arm64', label: 'Mac (Apple silicon)' },
+  ...(process.argv.includes('--win') ? [{ platform: 'win32', arch: 'x64', label: 'Windows' }] : []),
 ];
 
 async function main() {

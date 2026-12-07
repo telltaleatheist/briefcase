@@ -1,7 +1,11 @@
 # Releasing Briefcase
 
-How a build of Briefcase reaches the **Update** button in an installed copy, on Mac and Windows. This replaced
-electron-updater on 2026-12-07.
+How a build of Briefcase reaches the **Update** button in an installed copy. This replaced electron-updater on
+2026-12-07.
+
+**Briefcase ships on the Mac.** Windows is wired but not released yet (Owen, 2026-12-07: "lets just worry about
+getting the mac going ... configure it so down the line we can easily build for windows and push updates"). Everything
+below works for the Mac today; [Adding Windows](#adding-windows) is what's left for the day it ships.
 
 ## How an update reaches an installed Briefcase
 
@@ -59,9 +63,6 @@ feature or a bug fix").
 
 ## The normal release: one command on the Mac
 
-The Mac builds the signed, notarized DMG. The PC builds the Windows Setup over ssh: the backend ships its native
-modules (better-sqlite3), so Windows has to build its own. The Mac then publishes both.
-
 1. Commit and push.
 2. Write release notes (optional, Markdown). They are shown in the app's Update dialog.
 3. On the Mac, in `/Volumes/Callisto/Projects/Briefcase`:
@@ -71,22 +72,18 @@ modules (better-sqlite3), so Windows has to build its own. The Mac then publishe
    ```
 
    It fast-forwards to `origin/main`, refreshes dependencies, and refuses to go on if that changed a tracked file.
-   Then it builds the Mac DMG (signing and notarization take about 10-15 minutes) and runs
-   `scripts/build-win.js` on the PC. That script fast-forwards the PC's checkout to the same commit, runs `npm ci`,
-   builds, and copies the Setup back. Finally it uploads both files to `v<version>` as a candidate.
+   Then it builds the Mac DMG (signing and notarization take about 10-15 minutes) and uploads it to `v<version>` as a
+   candidate.
 4. **Try the candidate.** Install it from the release page, or keep it for the update test below.
 5. **Promote it**, then check it, then refresh the download page's stable-named copies:
 
    ```
    node scripts/publish-update.js --promote-only
-   node scripts/check-update.js             # what an installed Briefcase will see; --download also fetches both
-   node scripts/publish-app.js --mac && node scripts/publish-app.js --win
+   node scripts/check-update.js             # what an installed Briefcase will see; --download also fetches it
+   node scripts/publish-app.js --mac
    ```
 
-`release-all.js --promote` does steps 3 and 5 in one go. `--mac-only` and `--win-only` build one platform.
-
-The PC is the ssh alias `pc`, with its checkout at `C:/Users/tellt/Projects/briefcase`. Set `BRIEFCASE_WIN_HOST` and
-`BRIEFCASE_WIN_DIR` to use another machine or checkout.
+`release-all.js --promote` does steps 3 and 5 in one go.
 
 ## Signing the Mac app
 
@@ -114,7 +111,23 @@ as it did on 2026-12-07.
 Signing reads the login keychain, so build at the Mac (or from a Claude session in Owen's login session). Over ssh
 the login keychain is locked.
 
-## The Windows installer
+## Adding Windows
+
+The pieces are in place; nothing has been built or tested on Windows yet.
+
+- **Build on the PC.** The backend ships its native modules (better-sqlite3), so a Windows build made on the Mac
+  would carry the Mac's binaries. `node scripts/release-all.js --win` also runs `scripts/build-win.js` on the PC over
+  ssh: that fast-forwards the PC's checkout to the same commit, runs `npm install`, builds, and copies the Setup back
+  to the Mac, which publishes it to the same `v<version>`. `--win-only` builds only Windows. The PC is the ssh alias
+  `pc` with its checkout at `C:/Users/tellt/Projects/briefcase` (`BRIEFCASE_WIN_HOST`, `BRIEFCASE_WIN_DIR`).
+- **Add the file to the catalog.** Briefcase's catalog entry lists only `mac-arm64` today. Ask crucible pc 1 (it
+  owns the catalog) to add `"windows": "Briefcase-Setup-v{version}.exe"` to the `briefcase` entry and publish it.
+- **Then check both:** `node scripts/check-update.js --win`, and `node scripts/publish-app.js --win` for the download
+  page.
+- **Test the folder.** Install release N into a non-default folder, update through the button, and check that N+1
+  lands in that same folder (not a second copy in the default place) and that the shortcuts still open it.
+
+The installer itself:
 
 - It is an assisted NSIS installer (`allowToChangeInstallationDirectory`, `assets/installer.nsh`). An update runs
   the new Setup silently, in the same scope as the installed copy (`/currentuser` or `/allusers`).
@@ -129,9 +142,6 @@ The button can only be tested from a version that has it:
 2. Commit anything, push, release N+1 and promote it.
 3. In the running N, press **Check for updates**, then the pulsing **Update N+1**. Briefcase should close and reopen
    on N+1, with a notification saying it was updated.
-
-On Windows, also install N into a non-default folder first and check that N+1 lands in that same folder (not a
-second copy in the default place) and that the shortcuts still open it.
 
 Where to look when it does not work:
 
@@ -158,7 +168,7 @@ fix a bad release, release a newer one.
 | `app-updater.json` | the app's catalog key and the catalog addresses, shipped in resources |
 | `scripts/app-version.js` | the version, `<major>.<features>.<fixes>`, from the commits |
 | `scripts/run-builder.js` | electron-builder at that version, never publishing |
-| `scripts/release-all.js` | both platforms, from the Mac |
+| `scripts/release-all.js` | a release, from the Mac (`--win` adds the PC's Windows build) |
 | `scripts/build-win.js` | the Windows build, on the PC, at a given commit |
 | `scripts/publish-update.js` | upload one platform's installer to `v<version>`; `--promote-only` |
 | `scripts/check-update.js` | the live release as an installed Briefcase sees it |

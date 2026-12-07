@@ -1,13 +1,17 @@
 #!/usr/bin/env node
 /**
- * release-all.js — build and publish Briefcase for Mac AND Windows, from the Mac.
+ * release-all.js — build and publish Briefcase, from the Mac.
  *
- *   node scripts/release-all.js [--notes notes.md] [--promote] [--mac-only | --win-only]
+ *   node scripts/release-all.js [--notes notes.md] [--promote] [--win | --win-only]
+ *
+ * The Mac is the platform Briefcase ships on today (Owen, 2026-12-07: "lets just
+ * worry about getting the mac going"). Windows is wired but opt-in: --win also
+ * builds and publishes the Windows Setup on the PC, --win-only builds only that.
  *
  * 1. This checkout must be clean and at origin/main: a version names one commit
  *    (scripts/app-version.js), so both installers come from the same, pushed commit.
  * 2. The signed, notarized Mac DMG (package:mac:signed), here.
- * 3. The Windows Setup, on the PC over ssh (scripts/build-win.js): the backend
+ * 3. With --win: the Windows Setup, on the PC over ssh (scripts/build-win.js): the backend
  *    ships native modules, so Windows builds its own. The PC's checkout is
  *    fast-forwarded to the same commit first, and the Setup is copied back here.
  * 4. Both uploaded to v<version> as a candidate, wherever the catalog says.
@@ -19,7 +23,7 @@
  * BRIEFCASE_WIN_DIR (default C:/Users/tellt/Projects/briefcase). docs/RELEASING.md
  * has the whole procedure.
  */
-const { execSync } = require('child_process');
+const { execFileSync, execSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
@@ -48,14 +52,20 @@ function out(cmd) {
   return execSync(cmd, { cwd: ROOT, encoding: 'utf8' }).trim();
 }
 
-/** A PowerShell command on the PC, in its checkout. */
+/** A PowerShell command on the PC, in its checkout. Handed to ssh as one argument, so no local shell expands its `$`. */
 function onPc(ps) {
-  run(`ssh ${WIN_HOST} ${JSON.stringify(`cd '${WIN_DIR}'; ${ps}`)}`);
+  const remote = `cd '${WIN_DIR}'; ${ps}`;
+  console.log(`\n[release-all] $ ssh ${WIN_HOST} ${remote}`);
+  try {
+    execFileSync('ssh', [WIN_HOST, remote], { cwd: ROOT, stdio: 'inherit' });
+  } catch {
+    fail(`failed on ${WIN_HOST}: ${remote}`);
+  }
 }
 
 if (process.platform !== 'darwin') fail('run this on the Mac: only a Mac can sign and notarize the Mac app.');
 const doMac = !has('--win-only');
-const doWin = !has('--mac-only');
+const doWin = has('--win') || has('--win-only');
 const notesFile = valueOf('--notes');
 if (notesFile && !fs.existsSync(notesFile)) fail(`no notes file at ${notesFile}`);
 
@@ -95,7 +105,7 @@ if (doWin) run(`node scripts/publish-update.js --win${notes}`);
 
 if (has('--promote')) {
   run('node scripts/publish-update.js --promote-only');
-  run('node scripts/check-update.js');
+  run(`node scripts/check-update.js${doWin ? ' --win' : ''}`);
   if (doMac) run('node scripts/publish-app.js --mac');
   if (doWin) run('node scripts/publish-app.js --win');
   console.log(`\n[release-all] ${version} is released. Installed copies show Update on their next start, or at once from the title bar's Check for updates.`);
