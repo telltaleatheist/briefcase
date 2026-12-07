@@ -159,3 +159,5 @@ formatTime(seconds: number): string {
 - Frontend served from backend in packaged app
 - Binaries (ffmpeg, yt-dlp) downloaded into `utilities/` by the first-run wizard; AI runtimes come from Crucible
 - Settings stored via electron-store (not in SQLite)
+- Briefcase updates itself with `@owen/app-updater` (vendored in `vendor/`; wiring in `electron/update/`, the title bar's "Check for updates" / "Update X" button). Releases live wherever the catalog says (`app-updater.json`), and nothing installs until a person presses Update. `docs/RELEASING.md` has the release flow
+- **Versions are counted from commit subjects, never edited by hand**: `<major>.<features>.<fixes>` (`scripts/app-version.js`). package.json `"version"` stays `"<major>.0.0"` and changes only when Owen says to iterate. A commit whose subject starts `feat:` or `feat(<area>):` is a feature (something a person can now do that they couldn't before) and raises the middle number; every other commit (fixes, style, refactors, docs, tooling) raises the last. When in doubt, it is not `feat`

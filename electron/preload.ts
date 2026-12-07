@@ -9,6 +9,9 @@ interface EditorGroupInfo {
   isCurrent: boolean;
 }
 
+/** What every app-updater call answers (the library's `Answer`): a value, or an error in words. */
+type AppUpdaterAnswer = { ok: true; value: any } | { ok: false; error: string };
+
 // Define types for our exposed API
 interface ElectronAPI {
   openDirectoryPicker: () => Promise<{ canceled: boolean; filePaths: string[] }>;
@@ -29,13 +32,22 @@ interface ElectronAPI {
   openExternal: (url: string) => Promise<{ success: boolean; error?: string }>;
   copyFilesToClipboard: (filePaths: string[]) => Promise<{ success: boolean; error?: string }>;
   openInQuickTime: (filePath: string) => Promise<{ success: boolean; error?: string }>;
-  installUpdate: () => Promise<void>;
   selectDirectory: () => Promise<string | null>;
   selectVideoFile: () => Promise<{ canceled: boolean; filePaths: string[] }>;
   openFiles: (options: any) => Promise<{ canceled: boolean; filePaths: string[] }>;
   importFiles: (filePaths: string[]) => Promise<any>;
   getFilePathFromFile: (file: File) => string;
   openEditorWindow: (videoData: { videoId: string; videoPath?: string; videoTitle: string; startSeconds?: number }) => Promise<{ success: boolean; error?: string }>;
+  /** Briefcase's own update (@owen/app-updater; electron/update/app-self-update.ts). */
+  appUpdater: {
+    check: () => Promise<AppUpdaterAnswer>;
+    download: () => Promise<AppUpdaterAnswer>;
+    install: () => Promise<AppUpdaterAnswer>;
+    outcome: () => Promise<AppUpdaterAnswer>;
+    onProgress: (callback: (p: { got: number; total: number }) => void) => () => void;
+    /** The native "Update now?" dialog; true when the person agrees. */
+    confirm: (words: { title: string; message: string; detail: string; warn: boolean }) => Promise<boolean>;
+  };
   // Settings API
   getSettings: () => Promise<any>;
   updateSettings: (settings: any) => Promise<{ success: boolean; error?: string }>;
@@ -107,13 +119,29 @@ contextBridge.exposeInMainWorld('electron', {
   openExternal: (url: string) => ipcRenderer.invoke('open-external', url),
   copyFilesToClipboard: (filePaths: string[]) => ipcRenderer.invoke('copy-files-to-clipboard', filePaths),
   openInQuickTime: (filePath: string) => ipcRenderer.invoke('open-in-quicktime', filePath),
-  installUpdate: () => ipcRenderer.invoke('install-update'),
   selectDirectory: () => ipcRenderer.invoke('select-directory'),
   selectVideoFile: () => ipcRenderer.invoke('select-video-file'),
   openFiles: (options: any) => ipcRenderer.invoke('dialog:openFiles', options),
   importFiles: (filePaths: string[]) => ipcRenderer.invoke('import-files', filePaths),
   getFilePathFromFile: (file: File) => webUtils.getPathForFile(file),
   openEditorWindow: (videoData: { videoId: string; videoPath?: string; videoTitle: string; startSeconds?: number }) => ipcRenderer.invoke('open-editor-window', videoData),
+  // Briefcase's own update. A copy of @owen/app-updater/preload's calls (its
+  // CHANNELS), plus the confirm dialog, so this preload needs nothing but electron.
+  appUpdater: {
+    check: () => ipcRenderer.invoke('app-updater:check'),
+    download: () => ipcRenderer.invoke('app-updater:download'),
+    install: () => ipcRenderer.invoke('app-updater:install'),
+    outcome: () => ipcRenderer.invoke('app-updater:outcome'),
+    onProgress: (callback: (p: { got: number; total: number }) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, p: { got: number; total: number }) => callback(p);
+      ipcRenderer.on('app-updater:progress', listener);
+      return () => {
+        ipcRenderer.removeListener('app-updater:progress', listener);
+      };
+    },
+    confirm: (words: { title: string; message: string; detail: string; warn: boolean }) =>
+      ipcRenderer.invoke('app-updater:confirm', words),
+  },
   // Settings API
   getSettings: () => ipcRenderer.invoke('get-settings'),
   updateSettings: (settings: any) => ipcRenderer.invoke('update-settings', settings),
@@ -142,21 +170,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onSetupProgress: (callback: (event: any, data: any) => void) => {
     ipcRenderer.on('setup-progress', callback);
   }
-});
-
-// Listen for update events from main process
-ipcRenderer.on('update-available', () => {
-  // You can use a custom event to communicate with your Angular app
-  window.dispatchEvent(new CustomEvent('electron-update-available'));
-});
-
-ipcRenderer.on('update-downloaded', () => {
-  window.dispatchEvent(new CustomEvent('electron-update-downloaded'));
-});
-
-// Repeated update-check failures (surfaced after several consecutive errors)
-ipcRenderer.on('update-check-failed', (_, detail: { failures: number; message: string }) => {
-  window.dispatchEvent(new CustomEvent('electron-update-check-failed', { detail }));
 });
 
 // Backend crashed mid-session / recovered after the automatic restart

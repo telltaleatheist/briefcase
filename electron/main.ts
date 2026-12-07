@@ -10,7 +10,7 @@ import { TrayService } from './services/tray-service';
 import { UserDataMigration } from './services/user-data-migration';
 import { setupIpcHandlers } from './ipc/ipc-handlers';
 import { AppMenu } from './services/app-menu';
-import { UpdateService } from './services/update-service';
+import { registerAppSelfUpdate } from './update/app-self-update';
 import { LogUtil } from './utilities/log-util';
 
 /**
@@ -45,7 +45,6 @@ if (process.env.NODE_ENV === 'production') {
 
 let windowService: WindowService;
 let backendService: BackendService;
-let updateService: UpdateService;
 let trayService: TrayService;
 
 // "Press again to quit" confirmation state (Chrome-style double-press to quit)
@@ -204,11 +203,12 @@ app.whenReady().then(async () => {
     backendService = new BackendService();
     windowService = new WindowService();
     trayService = new TrayService(windowService);
-    updateService = new UpdateService(windowService);
 
-    // Set up IPC handlers — pass the single UpdateService so it isn't
-    // constructed twice (which would register duplicate autoUpdater listeners).
-    setupIpcHandlers(windowService, backendService, updateService);
+    setupIpcHandlers(windowService, backendService);
+    // Briefcase's own update: checked at every start and on request, installed
+    // only when a person presses Update. Its quit is a real one (no "press
+    // again" toast, backend child stopped) so the installer can replace files.
+    registerAppSelfUpdate(() => void gracefulExit(0));
 
     // The application menu, with File > Export… for the Cut Room.
     new AppMenu().install();
@@ -276,9 +276,6 @@ app.whenReady().then(async () => {
           }
         })();
       });
-
-      // Begin periodic auto-update checks (packaged builds only).
-      updateService.startPeriodicChecks();
     } else {
       // Backend failed twice - show error
       log.error('Backend failed to start after retry attempt');

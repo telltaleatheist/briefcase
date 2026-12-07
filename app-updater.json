@@ -1,0 +1,7 @@
+{
+  "app": "briefcase",
+  "catalogs": [
+    "https://owenmorgan.com/apps/catalog.json",
+    "https://raw.githubusercontent.com/telltaleatheist/crucible/main/catalog/apps.json"
+  ]
+}

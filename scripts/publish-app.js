@@ -19,8 +19,11 @@
  *   node scripts/publish-app.js --win --file "<path.exe>"  # upload a win .exe built/obtained elsewhere
  *   ... add --dry-run to preview without uploading.
  *
- * Version is NOT bumped here — run `npm run version:bump` first when you want a new
- * version, commit/push it, then build + publish. Requires `gh auth login` (or GITHUB_TOKEN).
+ * This is NOT the updater's release (that is scripts/publish-update.js, to wherever
+ * the catalog says; docs/RELEASING.md). It runs only on a release that is already
+ * promoted, so it never offers a candidate to anyone: scripts/release-all.js
+ * calls it after promoting. The version is scripts/app-version.js's, the one the
+ * build was stamped with. Requires `gh auth login` (or GITHUB_TOKEN).
  */
 const fs = require('fs');
 const os = require('os');
@@ -29,7 +32,7 @@ const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
 const pkg = require(path.join(ROOT, 'package.json'));
-const VERSION = pkg.version;
+const VERSION = require('./app-version').computeVersion();
 const REPO = process.env.BRIEFCASE_GH_REPO || 'telltaleatheist/briefcase';
 const OUT_DIR = path.join(ROOT, (pkg.build && pkg.build.directories && pkg.build.directories.output) || 'dist-electron');
 const TAG = `v${VERSION}`;
@@ -98,27 +101,23 @@ staged.forEach((s) => {
   console.log(`     permanent URL: https://github.com/${REPO}/releases/latest/download/${s.stable}`);
 });
 
-const releaseExists = (() => { try { sh('gh', ['release', 'view', TAG, '--repo', REPO]); return true; } catch { return false; } })();
+// The release must exist and be promoted already: marking a candidate "Latest" would promote it on the side.
+let state;
+try { state = JSON.parse(sh('gh', ['release', 'view', TAG, '--repo', REPO, '--json', 'isPrerelease,isDraft'])); }
+catch { fail(`release ${TAG} does not exist on ${REPO}. Publish it with scripts/publish-update.js and promote it first.`); }
+if (state.isPrerelease || state.isDraft) fail(`release ${TAG} is still a candidate. Promote it first: node scripts/publish-update.js --promote-only`);
 
 if (DRY) {
-  console.log(`\n[dry-run] release ${TAG} ${releaseExists ? 'exists' : 'would be created'}; would upload + mark --latest (clear prerelease); no upload performed.`);
+  console.log(`\n[dry-run] release ${TAG} is promoted; would upload + mark --latest; no upload performed.`);
   process.exit(0);
-}
-
-if (!releaseExists) {
-  console.log(`\n[publish-app] creating release ${TAG}…`);
-  execFileSync('gh', ['release', 'create', TAG, '--repo', REPO,
-    '--title', `Briefcase ${VERSION}`,
-    '--notes', `Briefcase ${VERSION} (beta). Unsigned build — SmartScreen / Gatekeeper may warn (false positive). macOS: right-click the app → Open.`,
-  ], { stdio: 'inherit' });
 }
 
 console.log(`\n[publish-app] uploading ${staged.length} stable asset(s) to ${TAG}…`);
 execFileSync('gh', ['release', 'upload', TAG, ...staged.map((s) => s.dst), '--clobber', '--repo', REPO], { stdio: 'inherit' });
 
-// Mark this release "Latest" and clear prerelease so /latest/download resolves to it.
-console.log(`[publish-app] marking ${TAG} as latest (clearing prerelease)…`);
-execFileSync('gh', ['release', 'edit', TAG, '--latest', '--prerelease=false', '--repo', REPO], { stdio: 'inherit' });
+// Mark this release "Latest" so /latest/download resolves to it.
+console.log(`[publish-app] marking ${TAG} as latest…`);
+execFileSync('gh', ['release', 'edit', TAG, '--latest', '--repo', REPO], { stdio: 'inherit' });
 
 console.log('\n[publish-app] done. Permanent /tools URLs (no edits needed on future releases):');
 staged.forEach((s) => console.log(`   https://github.com/${REPO}/releases/latest/download/${s.stable}`));

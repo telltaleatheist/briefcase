@@ -1,5 +1,7 @@
 # Build Troubleshooting Guide
 
+> **Releases and updates:** see `docs/RELEASING.md`. Since 2026-12-07 Briefcase updates through `@owen/app-updater`, not electron-updater, so `latest-mac.yml` and the `.blockmap` files below are no longer used, and the installers are named `Briefcase-v<version>-mac-arm64.dmg` and `Briefcase-Setup-v<version>.exe`.
+
 ## Common Build Issues
 
 ### "Cannot find Briefcase.exe" Error

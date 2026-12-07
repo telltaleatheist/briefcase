@@ -3,17 +3,14 @@
 import { ipcMain, dialog, shell, app } from 'electron';
 import { pathToFileURL } from 'url';
 import * as log from 'electron-log';
-import { autoUpdater } from 'electron-updater';
 import Store from 'electron-store';
 import { WindowService } from '../services/window-service';
 import { BackendService } from '../services/backend-service';
 import { DownloadService } from '../services/download-service';
-import { UpdateService } from '../services/update-service';
 import { WebCaptureService } from '../services/web-capture-service';
 
 // Create service instances
 let downloadService: DownloadService;
-let updateService: UpdateService;
 let webCaptureService: WebCaptureService;
 
 // Initialize electron-store for user settings
@@ -34,8 +31,7 @@ let windowServiceRef: WindowService;
  */
 export function setupIpcHandlers(
   windowService: WindowService,
-  backendService: BackendService,
-  update: UpdateService
+  backendService: BackendService
 ): void {
   // Store references for use in handlers
   backendServiceRef = backendService;
@@ -43,15 +39,10 @@ export function setupIpcHandlers(
 
   // Create services
   downloadService = new DownloadService(windowService);
-  // Reuse the single UpdateService constructed in main.ts — constructing a
-  // second one here would register duplicate autoUpdater listeners and fire
-  // every update event twice.
-  updateService = update;
   webCaptureService = new WebCaptureService();
 
   // Register handlers
   setupFileSystemHandlers();
-  setupUpdateHandlers();
   setupSettingsHandlers();
   setupWindowHandlers();
   setupWebCaptureHandlers();
@@ -355,16 +346,6 @@ function setupFileSystemHandlers(): void {
   // Get app paths
   ipcMain.handle('get-app-paths', () => {
     return downloadService.getAppPaths();
-  });
-}
-
-/**
- * Set up update-related IPC handlers
- */
-function setupUpdateHandlers(): void {
-  // Install update
-  ipcMain.handle('install-update', () => {
-    updateService.installUpdate();
   });
 }
 

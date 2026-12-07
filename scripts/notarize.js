@@ -23,7 +23,17 @@
  *     APPLE_APP_SPECIFIC_PASSWORD  app-specific password from appleid.apple.com
  *     APPLE_TEAM_ID                your Team ID (N7V7AT6CZ9)
  *
+ * The app-specific password: an explicit APPLE_APP_SPECIFIC_PASSWORD wins; then
+ * the login keychain item BOOKFORGE_NOTARIZE_ASP (the Apple ID's one current
+ * app-specific password, shared with BookForge; docs/RELEASING.md says how to
+ * replace it); then scripts/sign-env.sh. Apple revokes every app-specific
+ * password when the Apple ID password changes, so a copy in sign-env.sh goes
+ * stale; the keychain is the one place to renew it.
+ *
  * Escape hatch: set SKIP_NOTARIZE=1 to force-skip even when credentials exist.
+ *
+ * BRIEFCASE_RELEASE=1 (package:mac:signed, scripts/release-all.js) turns every
+ * skip into a failure: the updater installs only a signed, notarized app.
  */
 
 const fs = require('fs');
@@ -49,6 +59,20 @@ function loadCredentialsFile() {
   }
 }
 
+/** The login keychain's app-specific password, or undefined (not a Mac, no item, keychain locked). */
+function keychainPassword() {
+  try {
+    const pw = execFileSync('security', ['find-generic-password', '-s', 'BOOKFORGE_NOTARIZE_ASP', '-w'], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).toString().trim();
+    return pw || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const RELEASE = process.env.BRIEFCASE_RELEASE === '1' || process.env.BRIEFCASE_RELEASE === 'true';
+
 module.exports = async function notarizeHook(context) {
   const { electronPlatformName, appOutDir } = context;
 
@@ -57,11 +81,17 @@ module.exports = async function notarizeHook(context) {
   }
 
   if (process.env.SKIP_NOTARIZE === '1' || process.env.SKIP_NOTARIZE === 'true') {
+    if (RELEASE) throw new Error('[notarize] BRIEFCASE_RELEASE is set: a release must be notarized, so SKIP_NOTARIZE is refused.');
     console.log('[notarize] SKIP_NOTARIZE set — skipping notarization.');
     return;
   }
 
-  // Auto-load credentials from scripts/sign-env.sh so no manual `source` is needed.
+  // The keychain's password before sign-env.sh's (which may be a revoked one).
+  if (process.env.APPLE_APP_SPECIFIC_PASSWORD === undefined) {
+    const pw = keychainPassword();
+    if (pw) process.env.APPLE_APP_SPECIFIC_PASSWORD = pw;
+  }
+  // Auto-load the rest from scripts/sign-env.sh so no manual `source` is needed.
   loadCredentialsFile();
 
   const hasApiKey = Boolean(
@@ -76,6 +106,7 @@ module.exports = async function notarizeHook(context) {
   );
 
   if (!hasApiKey && !hasAppleId) {
+    if (RELEASE) throw new Error('[notarize] BRIEFCASE_RELEASE is set but no notarization credentials were found (docs/RELEASING.md).');
     console.warn(
       '[notarize] No notarization credentials found — skipping.\n' +
       '           The build is signed but NOT notarized; other Macs will warn on first launch.\n' +

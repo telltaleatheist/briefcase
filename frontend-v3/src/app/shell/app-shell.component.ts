@@ -7,6 +7,7 @@ import { LibraryItemsStore } from '../core/stores/library-items.store';
 import { WorkspaceActionsService, WorkspaceAction } from '../core/stores/workspace-actions.service';
 import { AddSheetStore } from '../core/stores/add-sheet.store';
 import { SystemEventsService } from '../core/stores/system-events.service';
+import { AppUpdateService } from '../services/app-update.service';
 import { LibraryService } from '../services/library.service';
 import { QueueService } from '../services/queue.service';
 import { TabsService, VideoTab } from '../services/tabs.service';
@@ -83,9 +84,12 @@ export class AppShellComponent {
     // "No library" until the user visited the Library.
     this.libraryService.getCurrentLibrary().pipe(takeUntilDestroyed()).subscribe();
 
-    // Backend crash/restart + auto-update lifecycle notifications
+    // Backend crash/restart notifications
     // (fallback-audit: these events previously had no renderer listeners).
     inject(SystemEventsService).start();
+
+    // Briefcase's own update: how the last one went, then this start's one check.
+    void inject(AppUpdateService).start();
   }
 
   // ── Read-only projections of the real service state (never library-page copies)

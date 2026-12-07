@@ -5,10 +5,9 @@ import { LibraryService } from '../../services/library.service';
 
 /**
  * Renderer half of the Electron system events (fallback-audit burn list):
- * backend crash/restart and auto-update lifecycle were previously either
- * silent (backend death) or entirely unwired (update events had zero
- * listeners anywhere in the frontend). In a LAN browser these events simply
- * never fire — no Electron gating needed.
+ * backend crash and restart, which were previously silent. In a LAN browser
+ * these events simply never fire — no Electron gating needed. Briefcase's own
+ * update is AppUpdateService's, not this.
  *
  * Instantiated once by the app shell; listeners live for the app's lifetime
  * (window-scoped events for a root service — nothing to tear down).
@@ -44,32 +43,6 @@ export class SystemEventsService {
         // Reconcile state that may have drifted while the backend was down.
         void this.queueService.refreshFromBackend();
         this.libraryService.getCurrentLibrary().subscribe();
-      });
-    });
-
-    window.addEventListener('electron-update-check-failed', event => {
-      const detail = (event as CustomEvent<{ failures?: number; message?: string }>).detail;
-      this.zone.run(() => {
-        this.notifications.warning(
-          'Update check failed',
-          detail?.message ?? 'Briefcase could not check for updates. Will retry later.'
-        );
-      });
-    });
-
-    window.addEventListener('electron-update-available', () => {
-      this.zone.run(() => {
-        this.notifications.info('Update available', 'Downloading the new version in the background…');
-      });
-    });
-
-    window.addEventListener('electron-update-downloaded', () => {
-      this.zone.run(() => {
-        this.notifications.info(
-          'Update ready',
-          'The new version installs when you quit Briefcase.',
-          true
-        );
       });
     });
   }
