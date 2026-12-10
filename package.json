@@ -72,7 +72,8 @@
     "release": "node scripts/release-all.js",
     "publish:update": "node scripts/publish-update.js",
     "check:update": "node scripts/check-update.js",
-    "deploy": "node scripts/deploy.js"
+    "deploy": "node scripts/deploy.js",
+    "binaries:ytdlp": "node scripts/update-ytdlp.js"
   },
   "keywords": [
     "video",

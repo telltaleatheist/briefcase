@@ -187,6 +187,26 @@ Mark it a prerelease again (`gh release edit v<version> --repo telltaleatheist/b
 then stops offering it. Copies that already updated stay where they are, because the updater only moves forward. To
 fix a bad release, release a newer one.
 
+## Updating yt-dlp (no app release needed)
+
+YouTube breaks old yt-dlp versions regularly. Briefcase installs yt-dlp as a component listed in the `binaries-v1`
+release's `manifest.json`, and about 30 seconds after every start it compares its installed copy with that manifest and
+installs a newer one in the background (`ComponentManagerService.refreshOutdated`). To ship a new yt-dlp:
+
+```bash
+npm run binaries:ytdlp                 # the latest yt-dlp, Mac (add --win for Windows, --dry-run to only check)
+git add assets/manifest.json && git commit -m "chore(binaries): yt-dlp <version>" && git push
+```
+
+The script checks yt-dlp's own SHA2-256SUMS, runs the binary once, uploads it under a versioned name and points the
+manifest at it. Each copy installs it into its own folder (`components/yt-dlp@<sha>`), so a download running on the
+old one finishes on the old one; the old folder is deleted at the next start.
+
+Downloads try several ways of asking YouTube (`backend/src/downloader/youtube-attempts.ts`: yt-dlp's own client, the
+same signed in with the Chrome profile from Settings → Downloads, then the mweb, android and web_safari clients) and
+stop early on failures no other way changes (a removed video, a rate limit). After updating yt-dlp, re-check which
+clients work and reorder that list if they changed.
+
 ## Files
 
 | file | does |
@@ -200,4 +220,5 @@ fix a bad release, release a newer one.
 | `scripts/publish-update.js` | upload one platform's installer to `v<version>`; `--promote-only` |
 | `scripts/check-update.js` | the live release as an installed Briefcase sees it |
 | `scripts/notarize.js` | the afterSign hook: notarize and staple |
+| `scripts/update-ytdlp.js` | `npm run binaries:ytdlp`: publish a newer yt-dlp; every copy installs it at its next start |
 | `scripts/publish-app.js` | a different thing: stable-named copies for the /tools download page, on a promoted release |

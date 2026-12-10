@@ -49,11 +49,12 @@
         {
           "platform": "darwin",
           "arch": "universal",
-          "url": "https://github.com/telltaleatheist/briefcase/releases/download/binaries-v1/yt-dlp-darwin-universal.tar.gz",
-          "file": "yt-dlp-darwin-universal.tar.gz",
-          "sha256": "6397a1b096b2746076bde0c275993b15959bd6319c57e78215d066b28aeb2f84",
-          "bytes": 63270192,
-          "entry": "yt-dlp_macos_dir/yt-dlp_macos"
+          "url": "https://github.com/telltaleatheist/briefcase/releases/download/binaries-v1/yt-dlp-darwin-universal-2026.12.06.tar.gz",
+          "file": "yt-dlp-darwin-universal-2026.12.06.tar.gz",
+          "sha256": "bb00af9cddfacdb7d440e43d7e10ea738698731081067d65844178027ce9373b",
+          "bytes": 53189270,
+          "entry": "yt-dlp_macos_dir/yt-dlp_macos",
+          "version": "2026.12.06"
         },
         {
           "platform": "win32",

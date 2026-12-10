@@ -22,6 +22,8 @@ export interface ComponentArtifact {
   bytes: number;
   /** Executable/file to invoke, relative to the extracted component dir. */
   entry: string;
+  /** The upstream version this archive holds (e.g. yt-dlp's "2026.12.06"), for the log and the record. */
+  version?: string;
 }
 
 export interface ManifestComponent {
@@ -53,6 +55,8 @@ export interface InstalledRecord {
   sha256: string;
   bytes: number;
   installedAt: string;
+  /** The manifest's version for it, when it named one. */
+  version?: string;
 }
 
 export interface InstalledManifest {

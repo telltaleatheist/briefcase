@@ -1,0 +1,87 @@
+/**
+ * The ways Briefcase asks YouTube for a video, in the order it tries them, and
+ * which failures end the trying. Pure: no I/O. Both the info lookup and the
+ * download walk this list (downloader.service.ts), so the two never disagree
+ * about what works.
+ *
+ * YouTube keeps changing what each of its "clients" (the web player, the
+ * Android app, the mobile site...) will hand out, and a client that works one
+ * month fails the next. So no single client is trusted: each attempt is tried
+ * in turn until one works, and a failure that no other way of asking can
+ * change (a removed video, a rate limit) stops the list at once.
+ *
+ * The order was measured on 2026-12-10, yt-dlp 2026.12.06, four videos:
+ * yt-dlp's own choice worked on every playable one at the best quality; mweb
+ * worked on all at 360p; android on two of three; web_safari on one. ios, tv,
+ * tv_simply and web failed on all of them, so they are not tried. Re-measure
+ * when yt-dlp is updated (scripts/update-ytdlp.js) and reorder here.
+ */
+
+export interface YouTubeAttempt {
+  /** For the log and the progress line. */
+  label: string;
+  /** yt-dlp's `player_client`, or null for yt-dlp's own choice (kept current by its maintainers). */
+  client: string | null;
+  /** Send the chosen Chrome profile's logins (Settings → Downloads): what "confirm you're not a bot", age gates and members-only videos want. */
+  cookies: boolean;
+}
+
+export const YOUTUBE_ATTEMPTS: readonly YouTubeAttempt[] = [
+  { label: "yt-dlp's choice", client: null, cookies: false },
+  { label: 'signed in', client: null, cookies: true },
+  { label: 'mobile web client', client: 'mweb', cookies: false },
+  { label: 'Android client', client: 'android', cookies: false },
+  { label: 'Safari client', client: 'web_safari', cookies: false },
+];
+
+/** The attempts to make. Without a browser to take logins from, the signed-in one is skipped. */
+export function youtubeAttempts(cookiesFromBrowser: string | null): YouTubeAttempt[] {
+  return YOUTUBE_ATTEMPTS.filter((a) => !a.cookies || !!cookiesFromBrowser);
+}
+
+/** The yt-dlp arguments for one attempt. */
+export function youtubeAttemptArgs(attempt: YouTubeAttempt, cookiesFromBrowser: string | null): string[] {
+  const args: string[] = [];
+  if (attempt.client) args.push('--extractor-args', `youtube:player_client=${attempt.client}`);
+  if (attempt.cookies && cookiesFromBrowser) args.push('--cookies-from-browser', cookiesFromBrowser);
+  return args;
+}
+
+/**
+ * Failures no other client or login will change: the video is gone, not out
+ * yet, or YouTube is rate-limiting this address (asking again, another way,
+ * only prolongs that).
+ */
+const FINAL = [
+  /This video is unavailable/i,
+  /video has been removed/i,
+  /account associated with this video has been terminated/i,
+  /no longer available/i,
+  /copyright claim/i,
+  /This live event will begin/i,
+  /Premieres in/i,
+  /try again later/i,
+  /HTTP Error 429/i,
+];
+
+export function isFinalYouTubeError(message: string): boolean {
+  return FINAL.some((re) => re.test(message));
+}
+
+/** A network blip: worth asking once more the same way before moving on. */
+const TRANSIENT = /timed out|Connection reset|Remote end closed|Temporary failure in name resolution|IncompleteRead|HTTP Error 5\d\d/i;
+
+export function isTransientError(message: string): boolean {
+  return !isFinalYouTubeError(message) && TRANSIENT.test(message);
+}
+
+/**
+ * The error to show when every attempt failed. The first attempt's (yt-dlp's
+ * own client) says the most about the video; a later client failing for its
+ * own reasons ("The page needs to be reloaded") says nothing useful. A login
+ * complaint from any attempt wins, since that one the person can fix.
+ */
+export function youtubeFailureMessage(errors: readonly string[]): string {
+  const login = errors.find((e) => /Sign in|logged-in|members-only|age-restricted|confirm your age/i.test(e));
+  return login ?? errors[0] ?? 'YouTube download failed';
+}

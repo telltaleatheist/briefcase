@@ -29,6 +29,14 @@ import {
 import { buildFormatSelector, buildMergedFormatSelector } from './format-selector';
 import { BrowserCookieProfileService } from './browser-cookie-profile.service';
 import { redditImageUrlFromError } from './reddit-image';
+import {
+  YouTubeAttempt,
+  isFinalYouTubeError,
+  isTransientError,
+  youtubeAttemptArgs,
+  youtubeAttempts,
+  youtubeFailureMessage,
+} from './youtube-attempts';
 
 /** yt-dlp errors that mean the site wanted a logged-in account. */
 const LOGIN_REQUIRED_ERROR = /account authentication is required|login required|log in|logged-in|sign in to confirm|use --cookies/i;
@@ -162,12 +170,15 @@ export class DownloaderService implements OnModuleInit {
   }
 
   /**
-   * Configure YouTube download with multiple fallback client methods
-   * Tries: default (yt-dlp's choice) -> android -> ios -> mweb -> web
+   * One YouTube download attempt's yt-dlp options: the format, then the client
+   * and login the attempt names (youtube-attempts.ts).
    */
-  private configureYouTubeDownload(ytDlpManager: YtDlpManager, options: DownloadOptions, clientType: string = 'default'): void {
-    this.logger.log(`Configuring YouTube download with client: ${clientType}`);
-
+  private configureYouTubeDownload(
+    ytDlpManager: YtDlpManager,
+    options: DownloadOptions,
+    attempt: YouTubeAttempt,
+    cookiesFromBrowser: string | null,
+  ): void {
     // Use QuickTime-compatible format (mp4 with avc1 video codec), aiming for
     // the user's quality (short side, so Shorts work) and taking the best
     // available when nothing is that small.
@@ -178,44 +189,10 @@ export class DownloaderService implements OnModuleInit {
       muxed: ['best[ext=mp4]', 'best'],
     });
     ytDlpManager.addOption('--format', format);
-    this.logger.log(cap === null ? 'YouTube format: best available' : `YouTube format: aiming for ${cap}p`);
 
-    // Set the player client based on type
-    switch (clientType) {
-      case 'android':
-        // Android client - works without cookies for most videos
-        ytDlpManager.addOption('--extractor-args', 'youtube:player_client=android');
-        this.logger.log('Using Android client (no cookies required)');
-        break;
-
-      case 'ios':
-        // iOS client - another alternative that often works
-        ytDlpManager.addOption('--extractor-args', 'youtube:player_client=ios');
-        this.logger.log('Using iOS client');
-        break;
-
-      case 'mweb':
-        // Mobile web client - lightweight fallback
-        ytDlpManager.addOption('--extractor-args', 'youtube:player_client=mweb');
-        this.logger.log('Using mobile web client');
-        break;
-
-      case 'web':
-        // Standard web client
-        ytDlpManager.addOption('--extractor-args', 'youtube:player_client=web');
-        this.logger.log('Using web client');
-        break;
-
-      case 'default':
-        // No client override - use yt-dlp default behavior
-        this.logger.log('Using yt-dlp default client');
-        break;
-
-      default:
-        // Fallback to android if unknown type
-        ytDlpManager.addOption('--extractor-args', 'youtube:player_client=android');
-        this.logger.log('Unknown client type, defaulting to Android');
-    }
+    const args = youtubeAttemptArgs(attempt, cookiesFromBrowser);
+    for (let i = 0; i < args.length; i += 2) ytDlpManager.addOption(args[i], args[i + 1]);
+    this.logger.log(`YouTube: ${attempt.label}, ${cap === null ? 'best available' : `aiming for ${cap}p`}`);
   }
 
   /**
@@ -813,8 +790,7 @@ export class DownloaderService implements OnModuleInit {
           this.logger.log(`Using cookies from ${cookiesFromBrowser} for Reddit authentication`);
         }
       } else if (options.url.includes('youtube.com') || options.url.includes('youtu.be')) {
-        // YouTube-specific configuration with fallback methods
-        this.configureYouTubeDownload(ytDlpManager, options);
+        // YouTube: each attempt builds its own run below (youtube-attempts.ts).
       } else if (options.url.includes('rumble.com')) {
         // Rumble-specific configuration: Use HLS formats to avoid .tar extension issues
         // Map quality to HLS format codes based on Rumble's format naming.
@@ -990,97 +966,95 @@ export class DownloaderService implements OnModuleInit {
         }
         // For YouTube (non-live, or livestream fallback), try multiple client methods if the first one fails
         if (!outputFile && (options.url.includes('youtube.com') || options.url.includes('youtu.be'))) {
-          // yt-dlp's own client choice first (the one kept current, and the best
-          // formats: android often has only 360p, or nothing selectable).
-          const clientMethods = ['default', 'android', 'ios', 'mweb', 'web'];
-          let lastError: Error | null = null;
+          // Each way of asking in turn (youtube-attempts.ts) until one makes the
+          // file; a failure no other way changes stops the list.
+          const errors: string[] = [];
 
-          for (const clientType of clientMethods) {
-            // Stop before spawning the next client if the job was cancelled
+          for (const attempt of youtubeAttempts(cookiesFromBrowser)) {
+            // Stop before spawning the next attempt if the job was cancelled
             // (a cancel can land between attempts, when no manager is registered).
             if (this.isDownloadCancelled(jobId)) {
-              this.logger.log(`Download cancelled — stopping YouTube client fallback for job ${jobId}`);
+              this.logger.log(`Download cancelled — stopping YouTube attempts for job ${jobId}`);
               throw new Error('Download was cancelled');
             }
-            try {
-              this.logger.log(`Attempting YouTube download with ${clientType} client...`);
+            this.logger.log(`YouTube download: trying ${attempt.label}`);
 
-              // Re-create ytDlpManager with new client configuration
-              const newYtDlpManager = new YtDlpManager();
-              newYtDlpManager.input(options.url).output(outputTemplate);
+            const attemptManager = new YtDlpManager();
+            attemptManager.input(options.url).output(outputTemplate);
 
-              const ffmpegPath = this.sharedConfigService.getFfmpegPath();
-              if (ffmpegPath) {
-                newYtDlpManager.addOption('--ffmpeg-location', ffmpegPath);
-              }
-
-              newYtDlpManager.addOption('--verbose')
-                            .addOption('--no-check-certificates')
-                            .addOption('--no-playlist')
-                            .addOption('--playlist-items', '1')  // Only download first video if multiple found
-                            .addOption('--force-overwrites');
-
-              if (options.convertToMp4) {
-                newYtDlpManager.addOption('--merge-output-format', 'mp4');
-              }
-
-              // Configure YouTube download with current client type
-              this.configureYouTubeDownload(newYtDlpManager, options, clientType);
-
-              // Update active downloads reference
-              if (jobId) {
-                this.trackDownload(jobId, newYtDlpManager);
-              }
-
-              // Set up progress tracking
-              newYtDlpManager.on('progress', (progress) => {
-                const elapsedMs = Date.now() - downloadStartTime;
-                this.eventService.emitDownloadProgress(
-                  progress.percent,
-                  `Downloading (${clientType} client)`,
-                  jobId,
-                  {
-                    speed: progress.downloadSpeed,
-                    eta: progress.eta,
-                    elapsedMs,
-                    totalSize: progress.totalSize,
-                    downloadedBytes: progress.downloadedBytes
-                  }
-                );
-              });
-
-              // Try this client method
-              const output = await newYtDlpManager.runWithRetry(2, 1000);
-              outputFile = await this.determineOutputFile(output, downloadFolder, downloadStartTime, outputTemplate);
-
-              if (outputFile && fs.existsSync(outputFile)) {
-                this.logger.log(`✓ Success with ${clientType} client!`);
-                break; // Success! Exit the loop
-              } else {
-                // No file was created - treat this as a failure
-                const errorMsg = `${clientType} client completed but no output file was created`;
-                this.logger.warn(`✗ ${errorMsg}`);
-                throw new Error(errorMsg);
-              }
-            } catch (error) {
-              lastError = error as Error;
-              this.logger.warn(`✗ ${clientType} client failed: ${lastError.message}`);
-
-              // A cancellation must not fall through to the next client — that
-              // would spawn a fresh process right after the user cancelled.
-              if (this.isDownloadCancelled(jobId) || lastError.message.includes('cancelled')) {
-                throw lastError;
-              }
-
-              // Continue to next client method
-              if (clientType !== clientMethods[clientMethods.length - 1]) {
-                this.logger.log(`Trying next client method...`);
-                continue;
-              } else {
-                // This was the last method, throw the error
-                throw lastError;
-              }
+            const ffmpegPath = this.sharedConfigService.getFfmpegPath();
+            if (ffmpegPath) {
+              attemptManager.addOption('--ffmpeg-location', ffmpegPath);
             }
+
+            attemptManager.addOption('--verbose')
+                          .addOption('--no-check-certificates')
+                          .addOption('--no-playlist')
+                          .addOption('--playlist-items', '1')  // Only download first video if multiple found
+                          .addOption('--force-overwrites');
+
+            if (options.convertToMp4) {
+              attemptManager.addOption('--merge-output-format', 'mp4');
+            }
+
+            this.configureYouTubeDownload(attemptManager, options, attempt, cookiesFromBrowser);
+
+            if (jobId) {
+              this.trackDownload(jobId, attemptManager);
+            }
+
+            attemptManager.on('progress', (progress) => {
+              const elapsedMs = Date.now() - downloadStartTime;
+              this.eventService.emitDownloadProgress(
+                progress.percent,
+                `Downloading (${attempt.label})`,
+                jobId,
+                {
+                  speed: progress.downloadSpeed,
+                  eta: progress.eta,
+                  elapsedMs,
+                  totalSize: progress.totalSize,
+                  downloadedBytes: progress.downloadedBytes
+                }
+              );
+            });
+
+            // A network blip earns the same attempt one more go; anything else
+            // moves on to the next attempt.
+            let failure: string | null = null;
+            for (let go = 1; go <= 2; go++) {
+              try {
+                const output = await attemptManager.run();
+                const made = await this.determineOutputFile(output, downloadFolder, downloadStartTime, outputTemplate);
+                if (made && fs.existsSync(made)) {
+                  outputFile = made;
+                  failure = null;
+                  break;
+                }
+                failure = `yt-dlp finished (${attempt.label}) but made no file`;
+              } catch (error) {
+                failure = error instanceof Error ? error.message : String(error);
+                if (this.isDownloadCancelled(jobId) || failure.includes('cancelled')) throw error;
+              }
+              if (go === 2 || !isTransientError(failure)) break;
+              this.logger.warn(`YouTube (${attempt.label}): ${failure.substring(0, 200)}; trying once more`);
+              await new Promise((resolve) => setTimeout(resolve, 2000));
+            }
+
+            if (outputFile) {
+              this.logger.log(`✓ YouTube download worked: ${attempt.label}`);
+              break;
+            }
+            errors.push(failure!);
+            this.logger.warn(`✗ YouTube (${attempt.label}) failed: ${failure!.substring(0, 300)}`);
+            if (isFinalYouTubeError(failure!)) {
+              this.logger.log('YouTube: no other way of asking changes this failure; stopping');
+              break;
+            }
+          }
+
+          if (!outputFile) {
+            throw new Error(youtubeFailureMessage(errors));
           }
         } else if (!outputFile) {
           // Non-YouTube download - use standard method with m3u8 fallback
@@ -2446,6 +2420,40 @@ export class DownloaderService implements OnModuleInit {
   /**
    * Get detailed video information
    */
+  /**
+   * A YouTube info lookup, each way of asking in turn (youtube-attempts.ts)
+   * until one answers. Every run is registered under the job, so a cancel
+   * aborts whichever is in flight.
+   */
+  private async lookUpYouTube(
+    makeLookup: (extra: string[]) => YtDlpManager,
+    jobId: string | undefined,
+    track: (manager: YtDlpManager) => void,
+  ): Promise<string> {
+    const cookies = this.browserCookieProfile.cookiesFromBrowser();
+    const errors: string[] = [];
+    for (const attempt of youtubeAttempts(cookies)) {
+      if (this.isDownloadCancelled(jobId)) throw new Error('Download was cancelled');
+      const manager = makeLookup(youtubeAttemptArgs(attempt, cookies));
+      if (jobId) {
+        this.activeDownloads.set(jobId, manager);
+        track(manager);
+      }
+      try {
+        const output = await manager.run();
+        if (errors.length) this.logger.log(`YouTube lookup worked: ${attempt.label}`);
+        return output;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (this.isDownloadCancelled(jobId) || message.includes('cancelled')) throw error;
+        errors.push(message);
+        this.logger.warn(`YouTube lookup (${attempt.label}) failed: ${message.substring(0, 300)}`);
+        if (isFinalYouTubeError(message)) break;
+      }
+    }
+    throw new Error(youtubeFailureMessage(errors));
+  }
+
   async getVideoInfo(url: string, jobId?: string): Promise<any> {
     // The yt-dlp manager we register under jobId so cancelDownload() can abort
     // the in-flight --dump-json process (Bug 14) — not just flag it after it
@@ -2501,51 +2509,42 @@ export class DownloaderService implements OnModuleInit {
       const startTime = Date.now();
       this.logger.log(`[TIMING] Fetching video info for URL: ${url}`);
 
-      // Create and configure YtDlpManager
-      const ytDlpManager = new YtDlpManager();
-      ytDlpManager
-        .input(url)
-        .addOption('--dump-json')
-        .addOption('--no-playlist')
-        .addOption('--flat-playlist')
-        .addOption('--skip-download')
-        .addOption('--no-warnings')
-        .addOption('--no-check-certificates')
-        .addOption('--extractor-retries', '2')
-        .addOption('--socket-timeout', '10');
-
-      // Add referer if we detected an embed
-      if (referer) {
-        ytDlpManager.addOption('--referer', referer);
-      }
-
       // Embeds, Vimeo and Reddit want the browser login (Reddit refuses anonymous
       // requests with "Account authentication is required").
       const isReddit = url.includes('reddit.com');
-      if (referer || url.includes('vimeo.com') || isReddit) {
-        const cookiesFromBrowser = this.browserCookieProfile.cookiesFromBrowser();
-        ytDlpManager.addOption('--cookies-from-browser', cookiesFromBrowser);
-        this.logger.log(`Using cookies from ${cookiesFromBrowser} for metadata retrieval`);
-      }
+      const isYouTube = url.includes('youtube.com') || url.includes('youtu.be');
+      const loginCookies = referer || url.includes('vimeo.com') || isReddit
+        ? this.browserCookieProfile.cookiesFromBrowser()
+        : null;
+      if (loginCookies) this.logger.log(`Using cookies from ${loginCookies} for metadata retrieval`);
 
-      // YouTube: yt-dlp's own client choice, which its maintainers keep working
-      // as YouTube changes. Forcing the android client here failed whole jobs
-      // (2026-12-10, _k1B5jnBNIE): android listed a format it then could not
-      // select, so the lookup died with "Requested format is not available"
-      // before the download (which has client fallbacks) ever ran. A lookup
-      // only wants the metadata, so a format it cannot pick is no reason to fail.
-      if (url.includes('youtube.com') || url.includes('youtu.be')) {
-        ytDlpManager.addOption('--ignore-no-formats-error');
-      }
-
-      // For Twitter/X, let yt-dlp use its default API (syndication API is slow now)
-      // Removed: twitter:api=syndication - it was causing 20+ second delays
-
-      // For Facebook, reduce timeout for metadata since it can be very slow
-      if (url.includes('facebook.com') || url.includes('fb.watch')) {
-        ytDlpManager.addOption('--socket-timeout', '5'); // Shorter timeout for Facebook
-        ytDlpManager.addOption('--extractor-retries', '0'); // No retries for metadata - fail fast
-      }
+      // One lookup run; `extra` is a YouTube attempt's client and login.
+      const makeLookup = (extra: string[] = []): YtDlpManager => {
+        const m = new YtDlpManager();
+        m.input(url)
+          .addOption('--dump-json')
+          .addOption('--no-playlist')
+          .addOption('--flat-playlist')
+          .addOption('--skip-download')
+          .addOption('--no-warnings')
+          .addOption('--no-check-certificates')
+          .addOption('--extractor-retries', '2')
+          .addOption('--socket-timeout', '10');
+        if (referer) m.addOption('--referer', referer);
+        if (loginCookies) m.addOption('--cookies-from-browser', loginCookies);
+        // YouTube: no --ignore-no-formats-error. It would also hide "This video
+        // is unavailable" behind a placeholder title, and a client with no
+        // usable format is handled by trying the next one (lookUpYouTube).
+        // Twitter/X: yt-dlp's default API (the syndication API took 20+ s).
+        // Facebook can be very slow: fail fast.
+        if (url.includes('facebook.com') || url.includes('fb.watch')) {
+          m.addOption('--socket-timeout', '5');
+          m.addOption('--extractor-retries', '0');
+        }
+        for (let i = 0; i < extra.length; i += 2) m.addOption(extra[i], extra[i + 1]);
+        return m;
+      };
+      const ytDlpManager = makeLookup();
 
       const beforeRun = Date.now();
       this.logger.log(`[TIMING] Setup took ${beforeRun - startTime}ms, about to call ytDlpManager.run()`);
@@ -2561,7 +2560,9 @@ export class DownloaderService implements OnModuleInit {
       // Execute the command and get output
       let output: string;
       try {
-        output = await ytDlpManager.run();
+        output = isYouTube
+          ? await this.lookUpYouTube(makeLookup, jobId, (m) => { metadataManager = m; })
+          : await ytDlpManager.run();
       } catch (runError) {
         const runErrorMsg = runError instanceof Error ? runError.message : String(runError);
 

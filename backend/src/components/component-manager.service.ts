@@ -13,6 +13,14 @@
  *
  * Progress is emitted via EventEmitter2 ('component.download.*') and relayed to
  * the frontend by AppGateway → WebsocketService.
+ *
+ * Updates: an installed component whose archive is not the one the manifest
+ * names now (a different sha256) is replaced in the background shortly after
+ * boot. That is how a newer yt-dlp reaches every copy: publish it with
+ * scripts/update-ytdlp.js and each Briefcase picks it up at its next start.
+ * Each install lands in its own folder (components/<id>@<sha>), so a run still
+ * using the old binary is never pulled out from under; the old folder is
+ * removed at the following start, when nothing can be using it.
  */
 
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
@@ -42,6 +50,9 @@ export const BRIEFCASE_COMPONENTS: ReadonlySet<string> = new Set(['ffmpeg-tools'
 /** How long after boot the one-time retirement of P7's components starts. */
 const RETIREMENT_DELAY_MS = 15_000;
 
+/** How long after boot out-of-date components are replaced (after the retirement). */
+const REFRESH_DELAY_MS = 30_000;
+
 @Injectable()
 export class ComponentManagerService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ComponentManagerService.name);
@@ -54,6 +65,7 @@ export class ComponentManagerService implements OnModuleInit, OnModuleDestroy {
 
   private activeDownload: { componentId: string; controller: AbortController } | null = null;
   private retirementTimer: NodeJS.Timeout | null = null;
+  private refreshTimer: NodeJS.Timeout | null = null;
 
   constructor(private readonly eventEmitter: EventEmitter2) {
     const userDataPath =
@@ -75,6 +87,15 @@ export class ComponentManagerService implements OnModuleInit, OnModuleDestroy {
     }
     this.logger.log(`Components directory: ${this.componentsDir}`);
 
+    // Folders older installs left (nothing this run has started can be using
+    // them), then, a little later, anything the manifest has a newer copy of.
+    this.removeStaleFolders();
+    this.refreshTimer = setTimeout(() => {
+      this.refreshTimer = null;
+      void this.refreshOutdated();
+    }, REFRESH_DELAY_MS);
+    this.refreshTimer.unref?.();
+
     // Remove what P7 retired (whisper, llama, the NLI env, the scorer GGUF)
     // once, in the background: boot never waits on it and it never throws.
     // BRIEFCASE_KEEP_RETIRED=1 skips it (e.g. while a pre-P7 build on the same
@@ -93,6 +114,75 @@ export class ComponentManagerService implements OnModuleInit, OnModuleDestroy {
   onModuleDestroy() {
     if (this.retirementTimer) clearTimeout(this.retirementTimer);
     this.retirementTimer = null;
+    if (this.refreshTimer) clearTimeout(this.refreshTimer);
+    this.refreshTimer = null;
+  }
+
+  /**
+   * Replace every installed component whose archive differs from the one the
+   * manifest names now. In the background, one at a time; a failure leaves the
+   * installed copy in use and is tried again at the next start.
+   */
+  async refreshOutdated(): Promise<void> {
+    let components: ManifestComponent[];
+    try {
+      components = await this.getAllComponents();
+    } catch (error: any) {
+      this.logger.warn(`Component update check skipped: ${error.message}`);
+      return;
+    }
+    const installed = this.loadInstalled().components;
+    for (const component of components) {
+      const rec = installed[component.id];
+      const artifact = this.pickArtifact(component);
+      if (!rec || !artifact?.sha256 || !this.isInstalled(component.id)) continue;
+      if (rec.sha256 === artifact.sha256) continue;
+      const from = rec.version ?? rec.sha256.slice(0, 12);
+      const to = artifact.version ?? artifact.sha256.slice(0, 12);
+      this.logger.log(`Updating ${component.id}: ${from} → ${to}`);
+      try {
+        await this.install(component.id);
+        this.logger.log(`Updated ${component.id} to ${to}; downloads use it from now on`);
+      } catch (error: any) {
+        this.logger.warn(`Could not update ${component.id} (keeping ${from}): ${error.message}`);
+      }
+    }
+  }
+
+  /**
+   * Remove component folders no install record points to: what an update
+   * replaced during the last run. Only Briefcase's own folder names
+   * (<id> and <id>@<sha>) for the components this build uses.
+   */
+  private removeStaleFolders(): void {
+    let installed: InstalledManifest;
+    try {
+      installed = this.loadInstalled();
+    } catch {
+      return; // a corrupt installed.json: leave everything for a person to look at
+    }
+    const inUse = new Set(
+      Object.values(installed.components).map((rec) => path.resolve(rec.dir)),
+    );
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(this.componentsDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const match = /^([a-z0-9-]+)(@[0-9a-f]+)?$/.exec(entry.name);
+      if (!match || !BRIEFCASE_COMPONENTS.has(match[1])) continue;
+      const dir = path.resolve(this.componentsDir, entry.name);
+      if (inUse.has(dir)) continue;
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+        this.logger.log(`Removed a replaced component folder: ${entry.name}`);
+      } catch (error: any) {
+        this.logger.warn(`Could not remove ${entry.name}: ${error.message}`);
+      }
+    }
   }
 
   getComponentsDir(): string {
@@ -342,7 +432,9 @@ export class ComponentManagerService implements OnModuleInit, OnModuleDestroy {
     execFileSync('tar', ['-xf', archivePath, '-C', extractDir], { stdio: 'pipe' });
 
     this.emitProgress(id, 'install', artifact.bytes, artifact.bytes);
-    const finalDir = path.join(this.componentsDir, id);
+    // Its own folder per archive: a run still using the copy this replaces keeps
+    // its files (removeStaleFolders clears that one at the next start).
+    const finalDir = path.join(this.componentsDir, `${id}@${(artifact.sha256 || Date.now().toString(16)).slice(0, 12)}`);
     fs.rmSync(finalDir, { recursive: true, force: true });
     fs.renameSync(extractDir, finalDir);
 
@@ -366,6 +458,7 @@ export class ComponentManagerService implements OnModuleInit, OnModuleDestroy {
       sha256: artifact.sha256,
       bytes: artifact.bytes,
       installedAt: new Date().toISOString(),
+      ...(artifact.version ? { version: artifact.version } : {}),
     });
   }
 
