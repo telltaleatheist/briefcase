@@ -163,9 +163,9 @@ export class DownloaderService implements OnModuleInit {
 
   /**
    * Configure YouTube download with multiple fallback client methods
-   * Tries: android -> ios -> mweb -> web -> default
+   * Tries: default (yt-dlp's choice) -> android -> ios -> mweb -> web
    */
-  private configureYouTubeDownload(ytDlpManager: YtDlpManager, options: DownloadOptions, clientType: string = 'android'): void {
+  private configureYouTubeDownload(ytDlpManager: YtDlpManager, options: DownloadOptions, clientType: string = 'default'): void {
     this.logger.log(`Configuring YouTube download with client: ${clientType}`);
 
     // Use QuickTime-compatible format (mp4 with avc1 video codec), aiming for
@@ -990,7 +990,9 @@ export class DownloaderService implements OnModuleInit {
         }
         // For YouTube (non-live, or livestream fallback), try multiple client methods if the first one fails
         if (!outputFile && (options.url.includes('youtube.com') || options.url.includes('youtu.be'))) {
-          const clientMethods = ['android', 'ios', 'mweb', 'web', 'default'];
+          // yt-dlp's own client choice first (the one kept current, and the best
+          // formats: android often has only 360p, or nothing selectable).
+          const clientMethods = ['default', 'android', 'ios', 'mweb', 'web'];
           let lastError: Error | null = null;
 
           for (const clientType of clientMethods) {
@@ -2526,9 +2528,14 @@ export class DownloaderService implements OnModuleInit {
         this.logger.log(`Using cookies from ${cookiesFromBrowser} for metadata retrieval`);
       }
 
-      // For YouTube URLs, use android client for better reliability
+      // YouTube: yt-dlp's own client choice, which its maintainers keep working
+      // as YouTube changes. Forcing the android client here failed whole jobs
+      // (2026-12-10, _k1B5jnBNIE): android listed a format it then could not
+      // select, so the lookup died with "Requested format is not available"
+      // before the download (which has client fallbacks) ever ran. A lookup
+      // only wants the metadata, so a format it cannot pick is no reason to fail.
       if (url.includes('youtube.com') || url.includes('youtu.be')) {
-        ytDlpManager.addOption('--extractor-args', 'youtube:player_client=android');
+        ytDlpManager.addOption('--ignore-no-formats-error');
       }
 
       // For Twitter/X, let yt-dlp use its default API (syndication API is slow now)
