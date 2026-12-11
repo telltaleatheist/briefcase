@@ -118,6 +118,9 @@ export class TimelineRenderer {
     // Where an in-flight drag would land — under the playhead.
     this.drawMoveInsertion(ctx, scene, W, H);
 
+    // The skimmer, under the playhead...
+    this.drawSkimmer(ctx, scene, W, H);
+
     // Playhead over everything (ruler + tracks)...
     this.drawPlayhead(ctx, scene, W, H);
 
@@ -450,6 +453,21 @@ export class TimelineRenderer {
     const top = scene.lane.laneTop, bottom = scene.lane.laneTop + scene.lane.laneHeight;
     ctx.beginPath(); ctx.moveTo(x - 5, top); ctx.lineTo(x + 5, top); ctx.lineTo(x, top + 7); ctx.closePath(); ctx.fill();
     ctx.beginPath(); ctx.moveTo(x - 5, bottom); ctx.lineTo(x + 5, bottom); ctx.lineTo(x, bottom - 7); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+
+  /** The skimmer: a thin red line where the pointer is, as in Final Cut. */
+  private drawSkimmer(ctx: CanvasRenderingContext2D, scene: TimelineScene, W: number, H: number): void {
+    if (scene.skimTime === null) return;
+    const x = this.timeToX(scene, scene.skimTime);
+    if (x < -1 || x > W + 1) return;
+    ctx.save();
+    ctx.strokeStyle = '#ff453a';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x + 0.5, 0);
+    ctx.lineTo(x + 0.5, H);
+    ctx.stroke();
     ctx.restore();
   }
 

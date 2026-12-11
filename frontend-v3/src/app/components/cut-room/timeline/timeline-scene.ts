@@ -52,6 +52,8 @@ export interface TimelineScene {
   scrollOffset: number;
   pxPerSec: number;
   playheadTime: number;
+  /** The skimmer: where the pointer is over the timeline (timeline seconds), or null. */
+  skimTime: number | null;
   /** Where the clip row sits (CSS px): see storylineGeometry. */
   lane: StorylineGeometry;
   /** What an empty lane says. */

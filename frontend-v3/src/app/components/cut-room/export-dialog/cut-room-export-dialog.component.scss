@@ -1,0 +1,76 @@
+// The confirm dialog's look (ui-confirm-dialog.component.scss), wider, with one row per project.
+@use '../../../../styles/variables' as *;
+
+.confirm-modal { width: min(520px, calc(100vw - 32px)); }
+
+.rows {
+  list-style: none;
+  margin: $spacing-md 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-md;
+  overflow-y: auto;
+}
+
+.name {
+  display: flex;
+  align-items: center;
+  border: 2px solid var(--border-color);
+  border-radius: $radius-md;
+  background: var(--bg-tertiary);
+
+  &:focus-within { border-color: var(--accent); }
+
+  input {
+    flex: 1;
+    min-width: 0;
+    padding: $spacing-sm $spacing-md;
+    border: 0;
+    background: transparent;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: $font-size-sm;
+    outline: none;
+  }
+}
+
+.ext {
+  padding-right: $spacing-md;
+  font-size: $font-size-sm;
+  color: var(--text-secondary);
+}
+
+.meta {
+  display: flex;
+  justify-content: space-between;
+  gap: $spacing-md;
+  margin-top: 4px;
+  font-size: $font-size-xs;
+  color: var(--text-secondary);
+}
+
+.state.replaces { color: var(--status-warn); }
+
+.length { font-variant-numeric: tabular-nums; }
+
+.problem {
+  margin: $spacing-md 0 0;
+  font-size: $font-size-xs;
+  color: var(--error);
+}
+
+.confirm-submit-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+  &:active { transform: none; }
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

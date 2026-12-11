@@ -1,0 +1,74 @@
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { CutRoomExportDialog, CutRoomExportDialogComponent, ExportRow } from './cut-room-export-dialog.component';
+
+const ROWS: ExportRow[] = [
+  { id: 'p1', name: 'The news report', state: 'exported', length: 125 },
+  { id: 'p2', name: 'Compares Trump', state: 'new', length: 122 },
+];
+
+describe('CutRoomExportDialogComponent', () => {
+  let fixture: ComponentFixture<CutRoomExportDialogComponent>;
+  let answers: Array<Record<string, string> | null>;
+  const el = () => fixture.nativeElement as HTMLElement;
+  const inputs = () => Array.from(el().querySelectorAll<HTMLInputElement>('input'));
+  const exportButton = () => el().querySelector<HTMLButtonElement>('.confirm-submit-btn')!;
+  const type = (i: number, text: string) => {
+    inputs()[i].value = text;
+    inputs()[i].dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+  };
+
+  beforeEach(() => {
+    fixture = TestBed.createComponent(CutRoomExportDialogComponent);
+    fixture.componentRef.setInput('rows', ROWS);
+    answers = [];
+    fixture.componentInstance.answered.subscribe(a => answers.push(a));
+    fixture.detectChanges();
+  });
+
+  afterEach(() => fixture.destroy());
+
+  it('lists each project with its name, its .mp4, and whether exporting replaces an earlier file', () => {
+    expect(inputs().map(i => i.value)).toEqual(['The news report', 'Compares Trump']);
+    const states = Array.from(el().querySelectorAll('.state')).map(s => s.textContent!.trim());
+    expect(states[0]).toContain('replaces that file');
+    expect(states[1]).toBe('Not exported yet');
+    expect(exportButton().textContent!.trim()).toBe('Export 2');
+  });
+
+  it('Export answers the names as typed, cleaned of what a file name cannot hold', () => {
+    type(0, '  The news: report?  ');
+    exportButton().click();
+    expect(answers).toEqual([{ p1: 'The news report', p2: 'Compares Trump' }]);
+  });
+
+  it('will not export a blank name or two files with one name', () => {
+    type(0, '   ');
+    expect(exportButton().disabled).toBe(true);
+    expect(el().querySelector('.problem')!.textContent).toContain('needs a name');
+    type(0, 'compares trump');
+    expect(exportButton().disabled).toBe(true);
+    expect(el().querySelector('.problem')!.textContent).toContain('Two files');
+    exportButton().click();
+    expect(answers).toEqual([]);
+  });
+
+  it('Cancel answers null', () => {
+    el().querySelector<HTMLButtonElement>('.confirm-cancel-btn')!.click();
+    expect(answers).toEqual([null]);
+  });
+});
+
+describe('CutRoomExportDialog', () => {
+  it('opens over the app and resolves null on Escape, leaving nothing behind', async () => {
+    const dialog = TestBed.inject(CutRoomExportDialog);
+    const answer = dialog.open(ROWS);
+    await Promise.resolve();
+    const pane = document.querySelector('.cdk-overlay-pane app-cut-room-export-dialog');
+    expect(pane).not.toBeNull();
+    document.querySelector('.cdk-overlay-pane')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(await answer).toBeNull();
+    expect(document.querySelector('app-cut-room-export-dialog')).toBeNull();
+  });
+});

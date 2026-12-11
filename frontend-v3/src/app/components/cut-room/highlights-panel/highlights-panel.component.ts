@@ -31,7 +31,10 @@ export class HighlightsPanelComponent {
   /** The row being dragged out (drawn lifted). */
   readonly draggingKey = input<string | null>(null);
 
-  /** + on a row: add it to the open project. */
+  /**
+   * + on a row: a new project of that highlight alone (Owen, 2026-12-11). Dragging it onto the
+   * timeline, E, or the menu's Add to… put it in the open project instead.
+   */
   readonly add = output<HighlightRow[]>();
   /** Add all to project: what the list shows now (the search and chips applied), in its order. */
   readonly addAll = output<HighlightRow[]>();
@@ -60,7 +63,9 @@ export class HighlightsPanelComponent {
 
   addTitle(): string {
     const name = this.projectName();
-    return name ? `Add to ${name} (E)` : 'Add to a new project (E)';
+    return name
+      ? `New project from this highlight (drag it onto the timeline, or press E, to add it to ${name})`
+      : 'New project from this highlight';
   }
 
   toggleChip(category: string): void {

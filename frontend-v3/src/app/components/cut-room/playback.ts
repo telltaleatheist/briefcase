@@ -51,6 +51,28 @@ export function loadPlayThrough(): boolean {
   }
 }
 
+/**
+ * Skimming (S, as in Final Cut): the preview follows the pointer across the timeline. On unless
+ * turned off, remembered like Play through.
+ */
+const SKIMMING_KEY = 'briefcase-cut-room-skimming';
+
+export function loadSkimming(): boolean {
+  try {
+    return localStorage.getItem(SKIMMING_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+export function saveSkimming(on: boolean): void {
+  try {
+    localStorage.setItem(SKIMMING_KEY, String(on));
+  } catch {
+    // Best-effort, as for Play through.
+  }
+}
+
 export function savePlayThrough(on: boolean): void {
   try {
     localStorage.setItem(PLAY_THROUGH_KEY, String(on));

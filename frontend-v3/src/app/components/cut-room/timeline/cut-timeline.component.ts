@@ -138,6 +138,13 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
 
   readonly edit = output<ProjectEdit>();
   readonly seek = output<number>();
+  /**
+   * Skimming (Final Cut's skimmer): the time under the pointer as it moves over the timeline with no
+   * button down, or null when it leaves or a press starts a gesture. The playhead stays put.
+   */
+  readonly skim = output<number | null>();
+  /** Whether the pointer skims (S turns it off and on). */
+  readonly skimming = input(true);
   /** A clip (or its side) was clicked, not dragged: select it. A click on a clip never moves the playhead. */
   readonly clipClick = output<{ id: string; additive: boolean; range: boolean }>();
   /** Right-click on the timeline: on a seam (`joinId`, the clip it joins into), a clip (`id`), or neither. The room opens its menu at the pointer. */
@@ -176,6 +183,8 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
   private resizeObserver?: ResizeObserver;
   private gesture: Gesture | null = null;
   private hoverEdge: { clipId: string; side: 'in' | 'out' } | null = null;
+  /** The skimmer's time, drawn and sent out as `skim`; null when the pointer is not skimming. */
+  private skimTime: number | null = null;
   /** The Blade under the pointer: where a click would cut. */
   private hoverBlade: { clipId: string; time: number; sourceTime: number; ok: boolean; lane: number } | null = null;
   /** Whether the view follows the playhead while it plays (see follow.ts). */
@@ -411,6 +420,7 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
       scrollOffset: this.scrollOffset,
       pxPerSec: this.pxPerSec,
       playheadTime: this.playheadTime(),
+      skimTime: this.skimTime,
       lane: rows.storyline,
       emptyText: this.emptyText(),
       dropAt,
@@ -714,6 +724,8 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
   // ── Gestures ──────────────────────────────────────────────────────────────
   onPointerDown(ev: PointerEvent): void {
     if (ev.button !== 0) return;
+    // A press is a click or a drag, not a skim: the preview goes back to the playhead.
+    this.skimTo(null);
     const { x, y } = this.local(ev);
     const project = this.project();
 
@@ -791,6 +803,9 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
   onCanvasHover(ev: PointerEvent): void {
     if (this.gesture) return;
     const { x, y } = this.local(ev);
+    this.skimTo(this.skimming() && this.layout.duration > 0 && ev.buttons === 0
+      ? Math.max(0, Math.min(this.layout.duration, this.xToTime(x)))
+      : null);
     if (this.tool() === 'blade') {
       const blade = y < RULER_H ? null : this.bladeAt(x, y);
       const was = this.hoverBlade;
@@ -818,7 +833,16 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
       : 'default';
   }
 
+  /** Move the skimmer (null: take it away), redrawing and saying so only when it changed. */
+  private skimTo(time: number | null): void {
+    if (time === this.skimTime) return;
+    this.skimTime = time;
+    this.skim.emit(time);
+    this.requestRender();
+  }
+
   onCanvasLeave(): void {
+    this.skimTo(null);
     if ((this.hoverEdge || this.hoverBlade) && !this.gesture) {
       this.hoverEdge = null;
       this.hoverBlade = null;

@@ -24,11 +24,12 @@ import { CutRoomClipboard } from './cut-room-clipboard';
 import { TransitionKind, TransitionsPanelComponent } from './transitions-panel/transitions-panel.component';
 import { buildExportJobs, exportProblem } from './cut-room-export';
 import { CutRoomService, SaveStatus } from './cut-room.service';
+import { CutRoomExportDialog } from './export-dialog/cut-room-export-dialog.component';
 import { CutRoomSourcesService, PickableVideo } from './cut-room-sources.service';
 import { WordSnapService, readyWords, snapUnavailableReason } from '../word-snap/word-snap.service';
 import { SNAP_KEY, WordTimes } from '../word-snap/word-snap';
 import { previewLookAt } from './preview-look';
-import { clipIndexAt, loadPlayThrough, nextClipIndex, playStartTime, savePlayThrough } from './playback';
+import { clipIndexAt, loadPlayThrough, loadSkimming, nextClipIndex, playStartTime, savePlayThrough, saveSkimming } from './playback';
 import { CutTimelineComponent, ProjectEdit, TimelineDrop, TimelineTool } from './timeline/cut-timeline.component';
 import { ProjectRow, ProjectsPanelComponent } from './projects-panel/projects-panel.component';
 import { HighlightsPanelComponent } from './highlights-panel/highlights-panel.component';
@@ -102,6 +103,9 @@ function textHasKeys(target: EventTarget | null): boolean {
   return !!sel && !sel.isCollapsed && sel.toString().length > 0;
 }
 
+/** How long a skim's moment of sound plays after the pointer last moved (ms). */
+const SKIM_SOUND_MS = 140;
+
 /**
  * The Cut Room, Final Cut style: Projects on the left (one open at a time, each one finished
  * video), the viewer in the middle playing the open project, the Highlights on the right (this
@@ -112,6 +116,7 @@ function textHasKeys(target: EventTarget | null): boolean {
  * Cut Room service saves it; the room keeps only what is on screen (selections, the playhead,
  * what is being renamed or dragged).
  */
+
 @Component({
   selector: 'app-cut-room',
   standalone: true,
@@ -129,6 +134,7 @@ export class CutRoomComponent {
   private menus = inject(MenuOverlayService);
   private picker = inject(ImportPickerOverlay);
   private cutRooms = inject(CutRoomService);
+  private exportDialog = inject(CutRoomExportDialog);
   private sources = inject(CutRoomSourcesService);
   private wordSnap = inject(WordSnapService);
   private clipboard = inject(CutRoomClipboard);
@@ -191,6 +197,8 @@ export class CutRoomComponent {
   readonly black = signal(0);
   /** Play through: playback runs on from clip to clip to the end of the project, not just the clip. */
   readonly playThrough = signal(loadPlayThrough());
+  /** Skimming on (S): the preview follows the pointer over the timeline. */
+  readonly skimming = signal(loadSkimming());
   readonly exporting = signal(false);
 
   private rateIndex = 0;
@@ -200,6 +208,9 @@ export class CutRoomComponent {
   /** The video the preview element is loaded with, and a seek waiting for it to load. */
   private previewSource: string | null = null;
   private pendingCue: { time: number; play: boolean } | null = null;
+  /** Where the skimmer is (timeline seconds): the preview shows this instead of the playhead. */
+  private skimAt: number | null = null;
+  private skimSoundTimer: ReturnType<typeof setTimeout> | undefined;
   // Web Audio: the preview's volume can go past 100% like Scout's, and fades ramp it. Connected
   // clips' sound goes through `lanes` (the volume only: the storyline's fades are not theirs).
   private audio?: { ctx: AudioContext; gain: GainNode; lanes: GainNode };
@@ -412,6 +423,7 @@ export class CutRoomComponent {
     this.electron.setCutRoomShowing(true);
     const stopMenu = this.electron.onCutRoomExport(() => this.zone.run(() => void this.export()));
     destroyRef.onDestroy(() => {
+      clearTimeout(this.skimSoundTimer);
       stopMenu();
       this.electron.setCutRoomShowing(false);
       this.menus.close();
@@ -552,7 +564,7 @@ export class CutRoomComponent {
     return name ? `Add ${what} to ${name}` : `Add ${what} to a new project`;
   }
 
-  /** + on a row, Add all, E, or a drop: these highlights onto the open project (a new one if none is open). */
+  /** Add all, E, the menu's Add to…, or a drop: these highlights onto the open project (a new one if none is open). */
   addRows(rows: readonly HighlightRow[], gap: number | null = null): void {
     if (!this.ready() || !rows.length) return;
     const next = addHighlights(this.state(), this.highlightsOf(rows), this.durationOf, gap);
@@ -1028,10 +1040,24 @@ export class CutRoomComponent {
       this.notifications.info('Not yet', mutes, true);
       return;
     }
-    const ready = projects.filter(p => !exportProblem(p));
-    const jobs = buildExportJobs(ready, { videoId, libraryId, mutesOf: id => mutes.get(id) ?? [] });
+    const candidates = projects.filter(p => !exportProblem(p));
+    // Held from here: a second press of Export while the window is up does nothing.
     this.exporting.set(true);
     try {
+      const names = await this.exportDialog.open(candidates.map(p => ({
+        id: p.id,
+        name: p.name,
+        state: projectExportState(this.state(), p),
+        length: projectLength(p),
+      })));
+      if (!names) return;
+      // A name changed in the window renames its project (the file is named after it).
+      let state = this.state();
+      for (const p of candidates) if (names[p.id] && names[p.id] !== p.name) state = renameProject(state, p.id, names[p.id]);
+      if (state !== this.state()) this.commit(state, candidates.length === 1 ? 'Rename project' : 'Rename projects');
+      const ready = candidates.map(p => projectById(this.state(), p.id)).filter((p): p is CutProject => !!p && !exportProblem(p));
+      if (!ready.length) return;
+      const jobs = buildExportJobs(ready, { videoId, libraryId, mutesOf: id => mutes.get(id) ?? [] });
       await firstValueFrom(this.http.post(`${this.API_BASE}/queue/jobs/bulk`, { jobs, paused: false }));
       const n = jobs.length;
       const skipped = projects.length - ready.length;
@@ -1158,10 +1184,62 @@ export class CutRoomComponent {
     });
   }
 
+  /** What the preview shows: the skimmer's time while skimming, else the playhead's. */
+  private viewTime(): number {
+    return this.skimAt ?? this.playheadTime();
+  }
+
+  /**
+   * Skimming (Owen, 2026-12-11: "scrub/move the cursor across video and it plays, the way fcpx does
+   * it"): the preview shows the frame under the pointer, with a moment of its sound as it moves,
+   * and the playhead stays where it is. Off the timeline, the preview is back on the playhead.
+   * Playback has the preview to itself.
+   */
+  onSkim(t: number | null): void {
+    if (this.playing()) return;
+    this.skimAt = t;
+    this.showFrame();
+    if (t === null) this.stopSkimSound();
+    else this.skimSound();
+  }
+
+  /** A moment of sound where the skimmer is, as Final Cut's audio skimming plays. */
+  private skimSound(): void {
+    const video = this.previewRef?.nativeElement;
+    if (!video || this.pendingCue) return;
+    this.ensureAudio();
+    void this.audio?.ctx.resume().catch(error => console.warn('Cut Room preview: audio did not resume:', error));
+    video.playbackRate = 1;
+    if (video.paused) {
+      video.play().catch(error => {
+        // A seek or a new source interrupting it is not a failure.
+        if ((error as DOMException)?.name !== 'AbortError') console.warn('Cut Room skimming: no sound:', error);
+      });
+    }
+    clearTimeout(this.skimSoundTimer);
+    this.skimSoundTimer = setTimeout(() => this.zone.run(() => this.stopSkimSound()), SKIM_SOUND_MS);
+  }
+
+  /** The pointer stopped (or left): quiet, and on the frame it points at (the sound ran past it). */
+  private stopSkimSound(): void {
+    clearTimeout(this.skimSoundTimer);
+    this.skimSoundTimer = undefined;
+    if (this.playing()) return;
+    this.previewRef?.nativeElement.pause();
+    this.showFrame();
+  }
+
+  /** S: skimming on or off. Remembered for next time. */
+  toggleSkimming(): void {
+    this.skimming.update(on => !on);
+    saveSkimming(this.skimming());
+    if (!this.skimming()) this.onSkim(null);
+  }
+
   /** Put the preview on the frame under the playhead. */
   private showFrame(): void {
     const layout = this.layout();
-    const t = this.playheadTime();
+    const t = this.viewTime();
     const p = layout.clips[clipIndexAt(layout, t)];
     if (p) this.cue(p.clip.videoId, p.clip.in + Math.max(0, Math.min(p.end, t) - p.start), false);
     this.applyLook();
@@ -1177,6 +1255,10 @@ export class CutRoomComponent {
   play(): void {
     const layout = this.layout();
     if (!this.previewRef || !layout.clips.length) return;
+    // Playing takes the preview from the skimmer.
+    this.skimAt = null;
+    clearTimeout(this.skimSoundTimer);
+    this.skimSoundTimer = undefined;
     this.playheadTime.set(playStartTime(layout, this.playheadTime(), this.playThrough()));
     this.piece = clipIndexAt(layout, this.playheadTime());
     this.ensureAudio();
@@ -1243,7 +1325,7 @@ export class CutRoomComponent {
   };
 
   private applyLook(): void {
-    const look = previewLookAt(this.layout(), this.playheadTime());
+    const look = previewLookAt(this.layout(), this.viewTime());
     this.black.set(look.black);
     const level = Math.max(0, this.volume()) * look.gain;
     if (this.audio) this.audio.gain.gain.value = level;
@@ -1284,7 +1366,7 @@ export class CutRoomComponent {
    */
   private syncLanes(): void {
     const layout = this.layout();
-    const t = this.playheadTime();
+    const t = this.viewTime();
     const playing = this.playing();
     const now = connectedAt(layout, t);
     const soon = layout.connected.filter(p => p.start > t && p.start - t <= LANE_PREROLL_SECONDS && p.start < layout.duration);
@@ -1436,6 +1518,9 @@ export class CutRoomComponent {
     } else if (key === 'p') {
       event.preventDefault();
       this.togglePlayThrough();
+    } else if (key === 's' && !event.altKey) {
+      event.preventDefault();
+      this.toggleSkimming();
     } else if (key === SNAP_KEY && !event.altKey) {
       event.preventDefault();
       this.toggleSnapToWords();

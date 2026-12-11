@@ -69,13 +69,16 @@ describe('CutRoomComponent: adding highlights', () => {
     expect(rows[0].querySelector('.used')).toBeNull();
   });
 
-  it('+ adds a highlight to the end of the open project, and its tooltip names it', () => {
+  it('+ makes a new project of that highlight alone, leaving the open one as it was', () => {
     const plus = el().querySelectorAll<HTMLButtonElement>('app-highlights-panel .row .plus')[1];
-    expect(plus.title).toBe('Add to Cold open (E)');
+    expect(plus.title).toBe('New project from this highlight (drag it onto the timeline, or press E, to add it to Cold open)');
+    const before = room.state().projects.length;
     plus.click();
     expect(edits.length).toBe(1);
-    expect(order(edits[0])).toEqual(['b', 'b']);
-    expect(edits[0].label).toBe('Add highlight to Cold open');
+    expect(edits[0].next.projects.length).toBe(before + 1);
+    expect(order(edits[0])).toEqual(['b']);
+    expect(edits[0].next.projects.find(p => p.name === 'Cold open')!.clips.map(c => c.sectionId)).toEqual(['b']);
+    expect(edits[0].label).toBe('New Project from highlight');
   });
 
   it('Add all adds everything listed, in order, as one undo step', () => {

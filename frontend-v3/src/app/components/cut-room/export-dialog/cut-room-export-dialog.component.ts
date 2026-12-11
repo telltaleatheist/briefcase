@@ -1,0 +1,160 @@
+import { AfterViewInit, ChangeDetectionStrategy, Component, ElementRef, Injectable, computed, inject, input, output, signal } from '@angular/core';
+import { Overlay } from '@angular/cdk/overlay';
+import { ComponentPortal } from '@angular/cdk/portal';
+import { merge } from 'rxjs';
+import { filter } from 'rxjs/operators';
+import { formatHms } from '../../../core/format';
+import { UiIconComponent } from '../../../ui/icon/ui-icon.component';
+import type { ProjectExportState } from '../cut-room-model';
+
+/** One project about to be exported, as the window lists it. */
+export interface ExportRow {
+  id: string;
+  name: string;
+  state: ProjectExportState;
+  /** How long it plays (seconds). */
+  length: number;
+}
+
+/** Characters a file name can't hold (the backend drops them too). */
+const NOT_IN_FILE_NAMES = /[<>:"/\\|?*]/g;
+
+const STATE_NOTE: Record<ProjectExportState, string> = {
+  new: 'Not exported yet',
+  changed: 'Changed since its last export: this replaces that file',
+  exported: 'Exported already and unchanged: exporting again replaces that file',
+};
+
+/**
+ * The Cut Room's Export window (Owen, 2026-12-11: "i expected an export window to appear with the
+ * option to change filenames ... a dialogue that confirms thats what the user wants to do"). Each
+ * project to export, with the name its file takes (editable: it renames the project) and whether
+ * exporting replaces an earlier export. Nothing is queued until Export is pressed here, so a
+ * second press of Export lands on this window, not in the queue.
+ *
+ * Dumb: rows in, `answered` out (the names, by project id, or null for cancel). The service below
+ * opens it and owns the overlay, the backdrop and Escape.
+ */
+@Component({
+  selector: 'app-cut-room-export-dialog',
+  standalone: true,
+  imports: [UiIconComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <form class="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="cut-export-title" (submit)="submit($event)">
+      <div class="confirm-modal-header">
+        <ui-icon class="confirm-modal-icon" name="download" [size]="18" />
+        <h3 id="cut-export-title" class="confirm-modal-title">{{ rows().length === 1 ? 'Export project' : 'Export ' + rows().length + ' projects' }}</h3>
+      </div>
+      <p class="confirm-modal-detail">Each project becomes one file, named after it, in this week's clips folder, added to the library under this video.</p>
+      <ul class="rows">
+        @for (row of rows(); track row.id; let i = $index) {
+          <li class="row">
+            <label class="name">
+              <span class="sr-only">File name for {{ row.name }}</span>
+              <input type="text" [value]="names()[row.id] ?? row.name" (input)="setName(row.id, $any($event.target).value)"
+                     spellcheck="false" autocomplete="off" [attr.data-first]="i === 0 ? '' : null" />
+              <span class="ext">.mp4</span>
+            </label>
+            <div class="meta">
+              <span class="state" [class.replaces]="row.state !== 'new'">{{ note(row.state) }}</span>
+              <span class="length">{{ formatHms(row.length) }}</span>
+            </div>
+          </li>
+        }
+      </ul>
+      @if (problem(); as p) {
+        <p class="problem">{{ p }}</p>
+      }
+      <div class="confirm-modal-actions">
+        <button type="button" class="confirm-cancel-btn" (click)="answered.emit(null)">Cancel</button>
+        <button type="submit" class="confirm-submit-btn" [disabled]="!!problem()">{{ rows().length === 1 ? 'Export' : 'Export ' + rows().length }}</button>
+      </div>
+    </form>
+  `,
+  styleUrls: ['../../../ui/confirm/ui-confirm-dialog.component.scss', './cut-room-export-dialog.component.scss'],
+})
+export class CutRoomExportDialogComponent implements AfterViewInit {
+  readonly rows = input.required<readonly ExportRow[]>();
+  /** The names to export as, by project id, or null: cancelled. */
+  readonly answered = output<Record<string, string> | null>();
+
+  readonly formatHms = formatHms;
+  readonly names = signal<Record<string, string>>({});
+  private readonly host = inject(ElementRef<HTMLElement>);
+
+  /** Why Export can't go ahead as typed, or null. */
+  readonly problem = computed(() => {
+    const names = this.rows().map(r => clean(this.names()[r.id] ?? r.name));
+    if (names.some(n => !n)) return 'Every file needs a name.';
+    const seen = new Set<string>();
+    for (const n of names) {
+      const key = n.toLowerCase();
+      if (seen.has(key)) return `Two files would both be called "${n}": give one another name.`;
+      seen.add(key);
+    }
+    return null;
+  });
+
+  note(state: ProjectExportState): string {
+    return STATE_NOTE[state];
+  }
+
+  setName(id: string, value: string): void {
+    this.names.update(n => ({ ...n, [id]: value }));
+  }
+
+  submit(event: Event): void {
+    event.preventDefault();
+    if (this.problem()) return;
+    const out: Record<string, string> = {};
+    for (const r of this.rows()) out[r.id] = clean(this.names()[r.id] ?? r.name);
+    this.answered.emit(out);
+  }
+
+  /** The first name is focused and selected, ready to retype; Enter exports, Escape cancels. */
+  ngAfterViewInit(): void {
+    const first = this.host.nativeElement.querySelector('input[data-first]') as HTMLInputElement | null;
+    first?.focus();
+    first?.select();
+  }
+}
+
+function clean(name: string): string {
+  return name.replace(NOT_IN_FILE_NAMES, '').replace(/\s+/g, ' ').trim();
+}
+
+/** Opens the Export window over the blurred app, as ConfirmDialogService opens a question. */
+@Injectable({ providedIn: 'root' })
+export class CutRoomExportDialog {
+  private readonly overlay = inject(Overlay);
+
+  /** The names to export as, by project id, or null when cancelled (Cancel, Escape, the backdrop). */
+  open(rows: readonly ExportRow[]): Promise<Record<string, string> | null> {
+    const ref = this.overlay.create({
+      positionStrategy: this.overlay.position().global().centerHorizontally().centerVertically(),
+      scrollStrategy: this.overlay.scrollStrategies.block(),
+      hasBackdrop: true,
+      backdropClass: 'ui-dialog-backdrop',
+      panelClass: 'ui-dialog-overlay',
+    });
+    const dialog = ref.attach(new ComponentPortal(CutRoomExportDialogComponent));
+    dialog.setInput('rows', rows);
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (answer: Record<string, string> | null) => {
+        if (done) return;
+        done = true;
+        sub.unsubscribe();
+        ref.dispose();
+        resolve(answer);
+      };
+      const sub = merge(
+        ref.backdropClick(),
+        ref.keydownEvents().pipe(filter((e) => e.key === 'Escape')),
+        ref.detachments(),
+      ).subscribe(() => finish(null));
+      sub.add(dialog.instance.answered.subscribe((answer) => finish(answer)));
+    });
+  }
+}
