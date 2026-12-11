@@ -1,3 +1,4 @@
+import { writeWhole } from '../common/utils/write-whole';
 // Briefcase/backend/src/ffmpeg/ffmpeg.service.ts
 import { Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
@@ -1244,9 +1245,18 @@ export class FfmpegService {
       });
     }
 
+    // Written under a name of its own and moved into place once whole (writeWhole).
+    return writeWhole(request.outputPath, (partialPath) => this.runStory(request, sources, partialPath));
+  }
+
+  private async runStory(
+    request: Parameters<FfmpegService['renderStory']>[0],
+    sources: StorySource[],
+    outputPath: string,
+  ): Promise<{ duration: number; fileSize: number }> {
     const args = buildStoryArgs({
       sources,
-      outputPath: request.outputPath,
+      outputPath,
       pieces: request.pieces,
       joins: request.joins,
       overlays: request.overlays,
@@ -1270,6 +1280,6 @@ export class FfmpegService {
       }
     }
     request.onProgress?.(100);
-    return { duration, fileSize: fs.statSync(request.outputPath).size };
+    return { duration, fileSize: fs.statSync(outputPath).size };
   }
 }

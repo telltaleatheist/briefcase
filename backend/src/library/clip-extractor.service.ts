@@ -11,6 +11,7 @@ import {
   type FfmpegProgress,
 } from '../bridges';
 import { fitNameBytes, MAX_NAME_BYTES } from '../common/utils/filename-date.util';
+import { writeWhole } from '../common/utils/write-whole';
 
 export interface MuteSectionInput {
   startSeconds: number;
@@ -162,12 +163,14 @@ export class ClipExtractorService {
         });
       }
 
-      // Extract clip using FFmpeg
-      await this.runFFmpegExtraction(
+      // Extract clip using FFmpeg, under a name of its own until it is whole
+      // (writeWhole): a second export of the same clip, or the import, never
+      // meets a half-written file.
+      await writeWhole(outputPath, (partialPath) => this.runFFmpegExtraction(
         request.videoPath,
         startTime,
         duration,
-        outputPath,
+        partialPath,
         request.reEncode || false,
         request.scale,
         request.muteSections,
@@ -175,7 +178,7 @@ export class ClipExtractorService {
         request.quality || 'medium',
         request.cropAspectRatio,
         request.stripBlackBars,
-      );
+      ));
 
       // Get file stats
       const stats = await fs.stat(outputPath);

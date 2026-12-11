@@ -29,6 +29,8 @@ import { LARGEST_WORDS } from '../crucible/llm/target';
 import { isAsrUnavailable } from '../crucible/asr/crucible-asr-job';
 import { isTranscriptionRetryable, type WhisperRoute } from '../media/whisper.service';
 import { CrucibleReadinessService, crucibleTasksIn } from '../crucible/readiness.service';
+import { sameExportInFlight } from './duplicate-export';
+import { trashFile } from '../common/utils/trash-file';
 import {
   CLOUD_LANE,
   CrucibleLanesService,
@@ -529,6 +531,13 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
     // HTTP 409) when it could never run as things stand. A staged (paused) job
     // is checked when it is started instead.
     if (!paused) this.assertCrucibleFor([job]);
+    // The same export asked for again while the first is still queued or
+    // running: that job already makes this file.
+    const already = paused ? undefined : sameExportInFlight(job, this.jobQueue.values());
+    if (already) {
+      this.logger.log(`Not adding a second copy of export job ${already.id}: the same export is already ${already.status}`);
+      return already.id;
+    }
     const jobId = uuidv4();
 
     const fullJob: QueueJob = {
@@ -2374,6 +2383,10 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
       });
       this.logger.log(`[EXPORT-STORY] Rendered ${outputPath}: ${rendered.duration.toFixed(3)}s, ${(rendered.fileSize / 1024 / 1024).toFixed(2)} MB`);
 
+      // Exporting a project again replaces its previous export: done before the
+      // import, so the new file can take the name it had.
+      if (opts.projectId) await this.replacePreviousExport(job, opts.projectId, outputPath, exportWarnings);
+
       const imported = await this.importExport(outputPath, parentVideoId, 'EXPORT-STORY');
       if (imported.error) return { success: false, error: imported.error };
       // Importing files the export under its library name (the date prefix): note where it is now.
@@ -2391,6 +2404,44 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
     } catch (error) {
       this.logger.error(`[EXPORT-STORY] Failed: ${(error as Error).message}`);
       return { success: false, error: (error as Error).message };
+    }
+  }
+
+  /**
+   * Exporting a Cut Room project again overwrites its previous export (Owen,
+   * 2026-12-11: "if they choose to again, it overwrites the old one").
+   *
+   * The file the project's last export made (as noted on the project) leaves
+   * the library, and the file goes to the Trash, where it can be put back.
+   * This only happens once the new file is whole on disk, and only in the
+   * library the job ran in, when that library is the open one. Anything that
+   * can't be done becomes a warning on the job, and the new export stands
+   * either way.
+   */
+  private async replacePreviousExport(job: QueueJob, projectId: string, newPath: string, exportWarnings: string[]): Promise<void> {
+    const active = this.libraryManager.getActiveLibrary();
+    const libraryId = job.libraryId ?? active?.id;
+    const library = this.libraryManager.getAllLibraries().find((lib) => lib.id === libraryId);
+    if (!library || !active || library.id !== active.id) return;
+    let oldPath: string | null;
+    try {
+      oldPath = this.databaseService.getCutRoomExportAt(library.databasePath, projectId);
+    } catch {
+      return;
+    }
+    if (!oldPath || path.resolve(oldPath) === path.resolve(newPath)) return;
+    try {
+      const clipsRoot = this.libraryService.getLibraryPaths().clipsDir;
+      const wanted = path.resolve(oldPath);
+      const old = this.databaseService.getAllVideos({ includeChildren: true }).find((v: any) =>
+        v.current_path && path.resolve(this.databaseService.toAbsolutePath(String(v.current_path), clipsRoot)) === wanted);
+      if (fs.existsSync(oldPath)) await trashFile(oldPath);
+      if (old?.id) this.databaseService.deleteVideo(String(old.id));
+      this.logger.log(`[EXPORT-STORY] Replaced the previous export: ${oldPath} (in the Trash)`);
+    } catch (error) {
+      const warning = `Exported, but the previous export of this project (${oldPath}) was not replaced: ${(error as Error).message}. Both are in the library.`;
+      this.logger.warn(`[EXPORT-STORY] ${warning}`);
+      exportWarnings.push(warning);
     }
   }
 
