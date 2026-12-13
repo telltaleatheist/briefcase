@@ -1218,7 +1218,12 @@ export class CutRoomComponent {
       return;
     }
     if (Math.abs(video.currentTime - time) > 0.04) video.currentTime = time;
-    if (play && video.paused) this.startVideo(video);
+    if (!play) return;
+    // Already going (skimming leaves it playing at the pointer's rate): back to the play rate, or it
+    // would play the whole clip at the skim's speed, stretched (Owen, 2026-12-13: it sounded "like
+    // the person is cramming the mic up to their mouth").
+    if (video.paused) this.startVideo(video);
+    else video.playbackRate = L_RATES[this.rateIndex];
   }
 
   /** The preview's video has loaded: make the seek (and play) that was waiting for it. */
