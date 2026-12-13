@@ -1247,9 +1247,13 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
    * through the same list the user sees.
    */
   private displayedPreviewItems(): PreviewItem[] {
-    return this.displayedWeeks()
+    // In Collections, the collection's list: the preview must find the video Space was pressed on
+    // there, or it stays on the last one it showed (from the Library).
+    const weeks = this.activeTab() === 'tabs' ? (this.tabsTabComponent?.tabWeeks() ?? []) : this.displayedWeeks();
+    const seen = new Set<string>();
+    return weeks
       .flatMap(week => week.videos)
-      .filter(v => !v.id.startsWith('queue-'))
+      .filter(v => !v.id.startsWith('queue-') && !seen.has(v.id) && !!seen.add(v.id))
       .map(v => ({
         id: v.id,
         name: v.name,
@@ -1955,10 +1959,9 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
     // Update the preview modal's selected ID
     this.previewSelectedId.set(videoId);
 
-    // Update cascade's selection and scroll to the item
-    if (this.cascadeComponent) {
-      this.cascadeComponent.highlightAndScrollToVideoId(videoId);
-    }
+    // The list the preview came from follows it (Collections has its own).
+    const list = this.activeTab() === 'tabs' ? this.tabsTabComponent?.cascade : this.cascadeComponent;
+    list?.highlightAndScrollToVideoId(videoId);
   }
 
   /**

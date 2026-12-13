@@ -535,7 +535,13 @@ export class VideoPreviewModalComponent implements AfterViewChecked {
 
   @Input() set previewItems(value: PreviewItem[]) {
     this.items.set(value);
+    // Stay on the chosen video wherever it sits in the new list.
+    const idx = this.wantedId ? value.findIndex(item => item.id === this.wantedId) : -1;
+    if (idx >= 0) this.currentIndex.set(idx);
   }
+
+  /** The video asked for (selectedId), so a new list keeps it. */
+  private wantedId: string | undefined;
 
   // Refresh key - increment to force reload of current video (e.g., after path update)
   @Input() set refreshKey(value: number) {
@@ -554,6 +560,7 @@ export class VideoPreviewModalComponent implements AfterViewChecked {
 
   @Input() set selectedId(value: string | undefined) {
     if (!value) return;
+    this.wantedId = value;
     const items = this.items();
     const idx = items.findIndex(item => item.id === value);
     if (idx >= 0) {
