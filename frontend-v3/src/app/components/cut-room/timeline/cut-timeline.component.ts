@@ -54,13 +54,19 @@ const BLADE_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
 
 /** How far (CSS px) a press moves before it is a drag rather than a click. */
 const DRAG_THRESHOLD_PX = 4;
+/** How long the view takes to ease back into range after a trim held it past the start (ms). */
+const SETTLE_VIEW_MS = 180;
 /** A clip dragged this far above or below the timeline comes out of the project. */
 const REMOVE_MARGIN_PX = 36;
 
 type Gesture =
   | { kind: 'scrub' }
   /** A press on a clip's side: a click (select the clip) until it moves, then a trim. */
-  | { kind: 'trim'; id: string; side: 'in' | 'out'; x0: number; t0: number; before: CutProject; moved: boolean; additive: boolean; range: boolean }
+  | {
+      kind: 'trim'; id: string; side: 'in' | 'out'; x0: number; t0: number; before: CutProject; moved: boolean; additive: boolean; range: boolean;
+      /** A storyline clip's start being trimmed: its end when the trim began, and the view's scroll then (holdTrimView). */
+      endAt: number | null; scrollAt: number;
+    }
   | { kind: 'press'; id: string; x0: number; y0: number; t0: number; additive: boolean; range: boolean }
   /**
    * A clip dragged along the timeline (to reorder it, or to move it in or between lanes), up or
@@ -143,6 +149,8 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
    * button down, or null when it leaves or a press starts a gesture. The playhead stays put.
    */
   readonly skim = output<number | null>();
+  /** A trim (that moved) was let go: its last edit has been sent. */
+  readonly trimEnd = output<void>();
   /** Whether the pointer skims (S turns it off and on). */
   readonly skimming = input(true);
   /** A clip (or its side) was clicked, not dragged: select it. A click on a clip never moves the playhead. */
@@ -200,6 +208,8 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
   marquee: MarqueeBox | null = null;
   /** The frame loop scrolling the view while a marquee is held past a side. */
   private autoScrollRaf = 0;
+  /** The frame loop easing the view back into range after a trim (settleTrimView). */
+  private settleRaf = 0;
   cursor = 'default';
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────
@@ -221,6 +231,7 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     this.watchWaveforms();
     this.fitIfReady();
     this.followPlayhead();
+    this.holdTrimView();
     if (this.tool() !== 'blade') {
       this.hoverBlade = null;
       if (this.cursor === BLADE_CURSOR) this.cursor = 'default';
@@ -234,6 +245,7 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     this.resizeObserver?.disconnect();
     this.detachWindow();
     cancelAnimationFrame(this.autoScrollRaf);
+    cancelAnimationFrame(this.settleRaf);
   }
 
   /** Redraw as each clip's waveform arrives (and as deep zoom's detail does). */
@@ -563,6 +575,35 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
    * user has scrolled or zoomed the view since playback or a seek (see follow.ts), or is in the
    * middle of a gesture on the timeline.
    */
+  /**
+   * Trimming a storyline clip's start, as Final Cut's timeline does it (Owen, 2026-12-13): the
+   * clip's end and everything after it stay where they are on screen, and what is before it moves
+   * (the view scrolls with the trim), so the edge stays under the pointer. Held past the start of
+   * the timeline while the trim lasts; settleTrimView brings it back into range after.
+   */
+  private holdTrimView(): void {
+    const g = this.gesture;
+    if (g?.kind !== 'trim' || g.endAt === null) return;
+    const placed = this.layout.clips.find(p => p.clip.id === g.id);
+    if (placed) this.scrollOffset = g.scrollAt + (placed.end - g.endAt);
+  }
+
+  /** After a trim: ease the view back into its scroll range, if the trim took it past it. */
+  private settleTrimView(): void {
+    const from = this.scrollOffset;
+    const to = this.clampScroll(from);
+    if (Math.abs(to - from) < 1e-6) return;
+    const t0 = performance.now();
+    const step = (now: number) => {
+      const k = Math.min(1, (now - t0) / SETTLE_VIEW_MS);
+      this.scrollOffset = from + (to - from) * (1 - Math.pow(1 - k, 3));
+      this.requestRender();
+      this.settleRaf = k < 1 ? requestAnimationFrame(step) : 0;
+    };
+    cancelAnimationFrame(this.settleRaf);
+    this.zone.runOutsideAngular(() => { this.settleRaf = requestAnimationFrame(step); });
+  }
+
   private followPlayhead(): void {
     if (!this.playing() || this.gesture) return;
     const to = followScroll(this.following, this.playheadTime(), this.scrollOffset, this.viewportSec);
@@ -756,9 +797,12 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
     if (project && edge) {
       ev.preventDefault();
       const c = edge.clip.clip;
+      const onStoryline = this.layout.clips.find(p => p.clip.id === c.id);
+      cancelAnimationFrame(this.settleRaf);
       this.gesture = {
         kind: 'trim', id: c.id, side: edge.side, x0: ev.clientX, t0: edge.side === 'in' ? c.in : c.out, before: project,
         moved: false, additive: isMultiPick(ev), range: ev.shiftKey,
+        endAt: edge.side === 'in' && onStoryline ? onStoryline.end : null, scrollAt: this.scrollOffset,
       };
       this.attachWindow();
       this.requestRender();
@@ -920,7 +964,11 @@ export class CutTimelineComponent implements AfterViewInit, OnChanges, OnDestroy
       const project = this.project();
       if (g.kind === 'trim') {
         if (!g.moved) this.clipClick.emit({ id: g.id, additive: g.additive, range: g.range });
-        else if (project && project !== g.before) this.edit.emit({ next: project, label: g.side === 'in' ? 'Trim start' : 'Trim end', before: g.before });
+        else {
+          if (project && project !== g.before) this.edit.emit({ next: project, label: g.side === 'in' ? 'Trim start' : 'Trim end', before: g.before });
+          this.trimEnd.emit();
+          this.settleTrimView();
+        }
       } else if (g.kind === 'press') {
         this.clipClick.emit({ id: g.id, additive: g.additive, range: g.range });
       } else if (g.kind === 'move') {

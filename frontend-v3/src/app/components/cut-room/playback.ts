@@ -38,6 +38,25 @@ export function playStartTime(layout: TimelineLayout, t: number, playThrough: bo
   return t >= piece.end - AT_END_SECONDS ? piece.start : t;
 }
 
+/**
+ * Where the moment at `t` in one cut of the project is in another: the same clip's same source
+ * second (a trim changes where everything after it sits). Playback held on the old cut through a
+ * trim goes on from here when the trim ends (Owen, 2026-12-13: "it just keeps playing where it was
+ * while i adjust it and the cursor jumps to the new spot"). `cut`: that moment was trimmed away, and
+ * `time` is the nearest of what is left of its clip (its start, or its end). Null: the clip is gone.
+ */
+export function carryPlayhead(from: TimelineLayout, to: TimelineLayout, t: number): { time: number; index: number; cut: boolean } | null {
+  const p = from.clips[clipIndexAt(from, t)];
+  if (!p) return null;
+  const source = p.clip.in + (Math.max(p.start, Math.min(p.end, t)) - p.start);
+  const index = to.clips.findIndex(c => c.clip.id === p.clip.id);
+  const q = to.clips[index];
+  if (!q) return null;
+  if (source < q.clip.in) return { time: q.start, index, cut: true };
+  if (source > q.clip.out) return { time: q.end, index, cut: true };
+  return { time: q.start + (source - q.clip.in), index, cut: false };
+}
+
 // ── The toggle, remembered like the app's other view preferences (localStorage) ──
 
 const PLAY_THROUGH_KEY = 'briefcase-cut-room-play-through';

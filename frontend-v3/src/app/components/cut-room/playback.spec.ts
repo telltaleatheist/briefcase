@@ -1,5 +1,5 @@
 import { CutProject, ProjectClip, layoutProject } from './cut-room-model';
-import { clipIndexAt, loadPlayThrough, nextClipIndex, playStartTime, savePlayThrough } from './playback';
+import { carryPlayhead, clipIndexAt, loadPlayThrough, nextClipIndex, playStartTime, savePlayThrough } from './playback';
 
 const clip = (id: string, start: number, end: number): ProjectClip =>
   ({ id, videoId: 'v', sectionId: id, in: start, out: end, text: id, category: 'hate', boxStart: start, boxEnd: end, join: 'fade' });
@@ -61,6 +61,28 @@ describe('Cut Room playback', () => {
       expect(loadPlayThrough()).toBe(true);
       savePlayThrough(false);
       expect(loadPlayThrough()).toBe(false);
+    });
+  });
+
+  describe('carrying the playhead across a trim', () => {
+    // b trimmed at its start by 4 s (104-110): c and d now sit 4 s earlier.
+    const trimmed = layoutProject({ ...project, clips: project.clips.map(c => (c.id === 'b' ? { ...c, in: 104 } : c)) });
+
+    it('keeps the same moment: the same clip, the same source second, where it now sits', () => {
+      expect(carryPlayhead(layout, trimmed, 25)).toEqual({ time: 21, index: 2, cut: false });
+      expect(carryPlayhead(layout, trimmed, 17)).toEqual({ time: 13, index: 1, cut: false });
+      expect(carryPlayhead(layout, trimmed, 5)).toEqual({ time: 5, index: 0, cut: false });
+    });
+
+    it('a moment trimmed away goes to the nearest of what is left of its clip', () => {
+      expect(carryPlayhead(layout, trimmed, 12)).toEqual({ time: 10, index: 1, cut: true });
+      const shortened = layoutProject({ ...project, clips: project.clips.map(c => (c.id === 'b' ? { ...c, out: 105 } : c)) });
+      expect(carryPlayhead(layout, shortened, 18)).toEqual({ time: 15, index: 1, cut: true });
+    });
+
+    it('null when the clip is gone', () => {
+      const without = layoutProject({ ...project, clips: project.clips.filter(c => c.id !== 'c') });
+      expect(carryPlayhead(layout, without, 25)).toBeNull();
     });
   });
 });

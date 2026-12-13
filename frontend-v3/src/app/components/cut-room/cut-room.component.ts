@@ -14,8 +14,8 @@ import { MenuOverlayService } from '../../ui/menu/menu-overlay.service';
 import { MenuEntry } from '../../ui/menu/menu-entry';
 import { UiIconComponent } from '../../ui/icon/ui-icon.component';
 import {
-  CutProject, CutRoomState, EMPTY_CUT_ROOM, JOIN_KINDS, JOIN_LABEL, JOIN_NAME, JoinKind, MIN_CLIP_SECONDS, PlacedConnected, ProjectClip,
-  ProjectExportState, SourcedHighlight, addHighlights, addSource, allClips, bladeTargets, clipOrder, commonJoin, connectHighlights, connectedAt,
+  CutProject, CutRoomState, EMPTY_CUT_ROOM, JOIN_KINDS, JOIN_LABEL, JOIN_NAME, JoinKind, MIN_CLIP_SECONDS, PlacedClip, PlacedConnected, ProjectClip,
+  ProjectExportState, SourcedHighlight, TimelineLayout, addHighlights, addSource, allClips, bladeTargets, clipOrder, commonJoin, connectHighlights, connectedAt,
   copySelection, copyToProject, createProject, deleteProjects, duplicateProjects, hasCopied, joinProblem, joinTargets, layoutProject,
   markExported, newId, openProject, pasteGap, pasteIntoOpen, projectById, projectExportState, projectFromSelection, projectLength,
   projectsFromEach, removeClips, removeSource, renameProject, replaceProject, setJoins, setOpenProject, splitClip, splitProblem, videosUsed,
@@ -29,7 +29,8 @@ import { CutRoomSourcesService, PickableVideo } from './cut-room-sources.service
 import { WordSnapService, readyWords, snapUnavailableReason } from '../word-snap/word-snap.service';
 import { SNAP_KEY, WordTimes } from '../word-snap/word-snap';
 import { previewLookAt } from './preview-look';
-import { clipIndexAt, loadPlayThrough, loadSkimming, nextClipIndex, playStartTime, savePlayThrough, saveSkimming } from './playback';
+import { carryPlayhead, clipIndexAt, loadPlayThrough, loadSkimming, nextClipIndex, playStartTime, savePlayThrough, saveSkimming } from './playback';
+import { SkimMotion, skimMoved, skimStep } from './skimmer';
 import { CutTimelineComponent, ProjectEdit, TimelineDrop, TimelineTool } from './timeline/cut-timeline.component';
 import { ProjectRow, ProjectsPanelComponent } from './projects-panel/projects-panel.component';
 import { HighlightsPanelComponent } from './highlights-panel/highlights-panel.component';
@@ -102,9 +103,6 @@ function textHasKeys(target: EventTarget | null): boolean {
   const sel = typeof window !== 'undefined' ? window.getSelection() : null;
   return !!sel && !sel.isCollapsed && sel.toString().length > 0;
 }
-
-/** How long a skim's moment of sound plays after the pointer last moved (ms). */
-const SKIM_SOUND_MS = 140;
 
 /**
  * The Cut Room, Final Cut style: Projects on the left (one open at a time, each one finished
@@ -210,7 +208,18 @@ export class CutRoomComponent {
   private pendingCue: { time: number; play: boolean } | null = null;
   /** Where the skimmer is (timeline seconds): the preview shows this instead of the playhead. */
   private skimAt: number | null = null;
-  private skimSoundTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The pointer's skim (skimmer.ts), and the frame loop that moves the preview after it. */
+  private skimMotion: SkimMotion | null = null;
+  private skimRaf = 0;
+  /**
+   * The cut playback keeps to while a trim is held during playback (Owen, 2026-12-13: "it just
+   * keeps playing where it was while i adjust it"): the project as it was when the trim began.
+   * The playhead runs in its time; the timeline shows that moment in the cut as trimmed. When the
+   * trim ends, playback goes on from that moment's new place (settleTrim).
+   */
+  readonly heldLayout = signal<TimelineLayout | null>(null);
+  /** The trim ended during playback: the next frame settles it (the trimmed project has arrived by then). */
+  private trimEnded = false;
   // Web Audio: the preview's volume can go past 100% like Scout's, and fades ramp it. Connected
   // clips' sound goes through `lanes` (the volume only: the storyline's fades are not theirs).
   private audio?: { ctx: AudioContext; gain: GainNode; lanes: GainNode };
@@ -223,6 +232,16 @@ export class CutRoomComponent {
   // ── Derived ───────────────────────────────────────────────────────────────
   readonly project = computed(() => openProject(this.state()));
   readonly layout = computed(() => layoutProject(this.project()));
+  /** The cut playback follows: the held one through a trim, else the project's. */
+  private playLayout(): TimelineLayout {
+    return this.heldLayout() ?? this.layout();
+  }
+  /** Where the timeline draws the playhead: through a held trim, the playing moment in the cut as trimmed. */
+  readonly timelinePlayhead = computed(() => {
+    const held = this.heldLayout();
+    const t = this.playheadTime();
+    return held ? carryPlayhead(held, this.layout(), t)?.time ?? t : t;
+  });
   readonly projectLength = computed(() => this.layout().duration);
   readonly selectedIds = computed<ReadonlySet<string>>(() => {
     const p = this.project();
@@ -408,6 +427,8 @@ export class CutRoomComponent {
     effect(() => {
       const layout = this.layout();
       untracked(() => {
+        // Playback is on the held cut until the trim ends (settleTrim).
+        if (this.heldLayout()) return;
         if (this.playheadTime() > layout.duration) this.playheadTime.set(layout.duration);
         if (this.playing()) this.piece = clipIndexAt(layout, this.playheadTime());
         else this.showFrame();
@@ -423,7 +444,7 @@ export class CutRoomComponent {
     this.electron.setCutRoomShowing(true);
     const stopMenu = this.electron.onCutRoomExport(() => this.zone.run(() => void this.export()));
     destroyRef.onDestroy(() => {
-      clearTimeout(this.skimSoundTimer);
+      cancelAnimationFrame(this.skimRaf);
       stopMenu();
       this.electron.setCutRoomShowing(false);
       this.menus.close();
@@ -444,8 +465,50 @@ export class CutRoomComponent {
 
   /** An edit of the open project from the timeline. */
   onProjectEdit(e: ProjectEdit): void {
+    // A trim's first live step while playing: playback keeps to the cut as it was until the trim ends.
+    if (e.label === null && this.playing() && !this.heldLayout()) this.heldLayout.set(this.layout());
     const state = this.state();
     this.commit(replaceProject(state, e.next), e.label, e.before ? replaceProject(state, e.before) : undefined);
+  }
+
+  /** The timeline's trim ended. Playing: settled on the next frame, when the trimmed project is here. */
+  onTrimEnd(): void {
+    if (!this.heldLayout()) return;
+    if (this.playing()) this.trimEnded = true;
+    else this.settleTrim();
+  }
+
+  /**
+   * Playback leaves the held cut for the trimmed one, at the same moment: the same clip's same
+   * source second, where it now sits, so the picture and sound go straight on. When the trim cut
+   * that moment away, it goes on from the nearest of what is left of the clip.
+   */
+  private settleTrim(): void {
+    const from = this.heldLayout();
+    if (!from) return;
+    this.heldLayout.set(null);
+    this.trimEnded = false;
+    const to = this.layout();
+    const carried = carryPlayhead(from, to, this.playheadTime());
+    if (!carried) {
+      this.pause();
+      this.playheadTime.set(Math.min(this.playheadTime(), to.duration));
+      this.showFrame();
+      return;
+    }
+    this.playheadTime.set(carried.time);
+    this.piece = carried.index;
+    if (!this.playing()) {
+      this.showFrame();
+      return;
+    }
+    if (carried.cut) {
+      const q = to.clips[carried.index];
+      this.cue(q.clip.videoId, q.clip.in + (carried.time - q.start), true);
+    }
+    this.applyLook();
+    this.syncLanes();
+    this.timeline?.refresh();
   }
 
   // ── Projects ──────────────────────────────────────────────────────────────
@@ -1191,42 +1254,74 @@ export class CutRoomComponent {
 
   /**
    * Skimming (Owen, 2026-12-11: "scrub/move the cursor across video and it plays, the way fcpx does
-   * it"): the preview shows the frame under the pointer, with a moment of its sound as it moves,
-   * and the playhead stays where it is. Off the timeline, the preview is back on the playhead.
-   * Playback has the preview to itself.
+   * it"): the preview follows the pointer, picture and sound, and the playhead stays where it is.
+   * Off the timeline, the preview is back on the playhead. Playback has the preview to itself.
+   * The preview flows after the pointer rather than seeking at every move (skimmer.ts).
    */
   onSkim(t: number | null): void {
     if (this.playing()) return;
-    this.skimAt = t;
-    this.showFrame();
-    if (t === null) this.stopSkimSound();
-    else this.skimSound();
-  }
-
-  /** A moment of sound where the skimmer is, as Final Cut's audio skimming plays. */
-  private skimSound(): void {
-    const video = this.previewRef?.nativeElement;
-    if (!video || this.pendingCue) return;
-    this.ensureAudio();
-    void this.audio?.ctx.resume().catch(error => console.warn('Cut Room preview: audio did not resume:', error));
-    video.playbackRate = 1;
-    if (video.paused) {
-      video.play().catch(error => {
-        // A seek or a new source interrupting it is not a failure.
-        if ((error as DOMException)?.name !== 'AbortError') console.warn('Cut Room skimming: no sound:', error);
-      });
+    if (t === null) {
+      this.endSkim();
+      return;
     }
-    clearTimeout(this.skimSoundTimer);
-    this.skimSoundTimer = setTimeout(() => this.zone.run(() => this.stopSkimSound()), SKIM_SOUND_MS);
+    this.skimAt = t;
+    this.skimMotion = skimMoved(this.skimMotion, t, performance.now());
+    this.applyLook();
+    this.syncLanes();
+    if (!this.skimRaf) this.zone.runOutsideAngular(() => { this.skimRaf = requestAnimationFrame(this.skimTick); });
   }
 
-  /** The pointer stopped (or left): quiet, and on the frame it points at (the sound ran past it). */
-  private stopSkimSound(): void {
-    clearTimeout(this.skimSoundTimer);
-    this.skimSoundTimer = undefined;
+  /** One frame of skimming: the preview plays, holds or seeks toward the pointer, until it rests on its frame. */
+  private readonly skimTick = () => {
+    this.skimRaf = 0;
+    const m = this.skimMotion;
+    const video = this.previewRef?.nativeElement;
+    const layout = this.layout();
+    const p = m ? layout.clips[clipIndexAt(layout, m.target)] : undefined;
+    if (!m || !video || !p || this.playing()) return;
+    const step = skimStep(m, this.shownTime(p, video), performance.now());
+    if (step.kind === 'play') {
+      this.ensureAudio();
+      void this.audio?.ctx.resume().catch(error => console.warn('Cut Room preview: audio did not resume:', error));
+      video.playbackRate = step.rate;
+      if (video.paused) {
+        video.play().catch(error => {
+          // A seek or a new source interrupting it is not a failure.
+          if ((error as DOMException)?.name !== 'AbortError') console.warn('Cut Room skimming: no sound:', error);
+        });
+      }
+    } else {
+      if (!video.paused) video.pause();
+      if (step.kind !== 'hold') {
+        const source = p.clip.in + (Math.max(p.start, Math.min(p.end, step.time)) - p.start);
+        if (this.previewSource !== p.clip.videoId || this.pendingCue) this.cue(p.clip.videoId, source, false);
+        // One seek at a time: the next frame after it lands seeks to wherever the pointer is then.
+        else if (!video.seeking && Math.abs(video.currentTime - source) > 0.02) video.currentTime = source;
+      }
+      // Resting on the pointer's frame: nothing to do until it moves again.
+      if (step.kind === 'rest' && !video.seeking && !this.pendingCue) return;
+    }
+    this.skimRaf = requestAnimationFrame(this.skimTick);
+  };
+
+  /** Where the preview is, in timeline time, when it is on clip `p`'s video within the clip; else null. */
+  private shownTime(p: PlacedClip, video: HTMLVideoElement): number | null {
+    if (this.previewSource !== p.clip.videoId || this.pendingCue || video.readyState < 1) return null;
+    const source = video.currentTime;
+    if (source < p.clip.in - 0.05 || source > p.clip.out + 0.05) return null;
+    return p.start + (source - p.clip.in);
+  }
+
+  /** The pointer left the timeline (or skimming went off): quiet, and back on the playhead's frame. */
+  private endSkim(): void {
+    cancelAnimationFrame(this.skimRaf);
+    this.skimRaf = 0;
+    this.skimMotion = null;
+    const was = this.skimAt !== null;
+    this.skimAt = null;
     if (this.playing()) return;
     this.previewRef?.nativeElement.pause();
-    this.showFrame();
+    if (was) this.showFrame();
   }
 
   /** S: skimming on or off. Remembered for next time. */
@@ -1256,9 +1351,10 @@ export class CutRoomComponent {
     const layout = this.layout();
     if (!this.previewRef || !layout.clips.length) return;
     // Playing takes the preview from the skimmer.
+    cancelAnimationFrame(this.skimRaf);
+    this.skimRaf = 0;
+    this.skimMotion = null;
     this.skimAt = null;
-    clearTimeout(this.skimSoundTimer);
-    this.skimSoundTimer = undefined;
     this.playheadTime.set(playStartTime(layout, this.playheadTime(), this.playThrough()));
     this.piece = clipIndexAt(layout, this.playheadTime());
     this.ensureAudio();
@@ -1277,6 +1373,8 @@ export class CutRoomComponent {
 
   pause(): void {
     this.playing.set(false);
+    // Paused mid-trim: the playhead goes to the playing moment's place in the trimmed cut.
+    if (this.heldLayout()) this.settleTrim();
     this.rateIndex = 0;
     cancelAnimationFrame(this.raf);
     this.previewRef?.nativeElement.pause();
@@ -1295,8 +1393,9 @@ export class CutRoomComponent {
    * (or of the project).
    */
   private readonly tick = () => {
+    if (this.trimEnded) this.zone.run(() => this.settleTrim());
     const video = this.previewRef?.nativeElement;
-    const layout = this.layout();
+    const layout = this.playLayout();
     const p = layout.clips[this.piece];
     if (!this.playing() || !video || !p) return;
     if (!this.pendingCue) {
@@ -1325,7 +1424,7 @@ export class CutRoomComponent {
   };
 
   private applyLook(): void {
-    const look = previewLookAt(this.layout(), this.viewTime());
+    const look = previewLookAt(this.playLayout(), this.viewTime());
     this.black.set(look.black);
     const level = Math.max(0, this.volume()) * look.gain;
     if (this.audio) this.audio.gain.gain.value = level;
@@ -1365,7 +1464,7 @@ export class CutRoomComponent {
    * Playing: each plays along, put back when it drifts more than LANE_DRIFT_SECONDS.
    */
   private syncLanes(): void {
-    const layout = this.layout();
+    const layout = this.playLayout();
     const t = this.viewTime();
     const playing = this.playing();
     const now = connectedAt(layout, t);
@@ -1388,7 +1487,8 @@ export class CutRoomComponent {
         continue;
       }
       const drift = Math.abs(m.el.currentTime - at);
-      if (!(active && playing) ? drift > 0.04 : drift > LANE_DRIFT_SECONDS) m.el.currentTime = at;
+      // Paused or skimming: one seek at a time (each landing re-syncs, below); playing: put back when it drifts.
+      if (!(active && playing) ? drift > 0.04 && !m.el.seeking : drift > LANE_DRIFT_SECONDS) m.el.currentTime = at;
       if (active && playing) {
         m.el.playbackRate = L_RATES[this.rateIndex];
         if (m.el.paused) m.el.play().catch(error => {
@@ -1413,6 +1513,9 @@ export class CutRoomComponent {
       if (m.pending !== null) el.currentTime = m.pending;
       m.pending = null;
       this.zone.run(() => this.syncLanes());
+    });
+    el.addEventListener('seeked', () => {
+      if (!this.playing()) this.zone.run(() => this.syncLanes());
     });
     el.addEventListener('error', () => console.warn(`Cut Room preview: a connected clip's video did not load (${el.error?.message || el.error?.code})`));
     el.src = url;
