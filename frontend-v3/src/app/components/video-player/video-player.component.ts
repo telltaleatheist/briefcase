@@ -112,6 +112,8 @@ function isTextEntry(target: EventTarget | null): boolean {
  * and makes no marker (a hand on the mouse jitters a pixel or two).
  */
 const MIN_HIGHLIGHT_DRAG_PX = 5;
+/** How far a press on the timeline moves (px) before it is a scrub, not a click. */
+const SCRUB_START_PX = 3;
 
 /** What a marker made by dragging a highlight says and is filed under, until it is renamed. */
 const DRAG_MARKER_TEXT = 'New marker';
@@ -2964,6 +2966,13 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   // Dragging state
   private isDraggingTimeline = false;
   /**
+   * A press on the timeline or the playhead (Owen, 2026-12-13: holding a click while playing "keeps
+   * jumping back to that spot every few milliseconds"). The press seeks once and playback goes on
+   * from there; once the pointer really moves (SCRUB_START_PX) it is a scrub: playback holds, the
+   * frame follows the pointer, and playback resumes on release. The same spot is never sought twice.
+   */
+  private scrub: { downX: number; moved: boolean; resume: boolean; last: number | null } | null = null;
+  /**
    * The highlight-tool press in progress: the highlight before it (for undo),
    * where the pointer went down, and whether it has moved far enough to be a
    * drag (MIN_HIGHLIGHT_DRAG_PX) rather than a click.
@@ -2999,7 +3008,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
     } else {
       // Cursor tool - seek to position
       this.isDraggingTimeline = true;
-      this.seekToMousePosition(event);
+      this.beginScrub(event.clientX, this.timeAtMousePosition(event));
 
       document.body.style.cursor = 'ew-resize';
       document.addEventListener('mousemove', this.onDocumentMouseMove);
@@ -3031,7 +3040,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
       // Find the timeline element
       const timelineElement = document.querySelector('.track-content') as HTMLElement;
       if (timelineElement) {
-        this.seekToMousePosition(event, timelineElement);
+        this.scrubTo(event.clientX, this.timeAtMousePosition(event, timelineElement));
       }
     }
   }
@@ -3060,6 +3069,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
     }
 
     this.isDraggingTimeline = false;
+    this.endScrub();
     document.body.style.cursor = ''; // Reset cursor
     document.removeEventListener('mousemove', this.onDocumentMouseMove);
     document.removeEventListener('mouseup', this.onDocumentMouseUp);
@@ -3074,33 +3084,72 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
       return;
     }
 
-    // Only seek if not dragging and using cursor tool
-    if (!this.isDraggingTimeline && this.currentTool() === EditorTool.CURSOR) {
-      this.seekToMousePosition(event);
+    // The press already sought (onTimelineMouseDown). Seeking again here, on release, would
+    // throw playback back to where the press was.
+  }
+
+  /** The press (onTimelineMouseDown, the playhead's drag): seek there once; playback goes on. */
+  private beginScrub(clientX: number, time: number | null): void {
+    this.scrub = { downX: clientX, moved: false, resume: false, last: time };
+    if (time !== null) this.seekTo(time);
+  }
+
+  /** The pointer moved while pressed: once it really moves, playback holds and the frame follows it. */
+  private scrubTo(clientX: number, time: number | null): void {
+    const s = this.scrub;
+    if (!s || time === null) return;
+    if (!s.moved) {
+      if (Math.abs(clientX - s.downX) < SCRUB_START_PX) return;
+      s.moved = true;
+      if (this.editorState().isPlaying) {
+        s.resume = true;
+        this.togglePlayPause();
+      }
+    }
+    if (s.last !== null && Math.abs(time - s.last) < 0.001) return;
+    s.last = time;
+    this.seekTo(time);
+  }
+
+  /** Released: playback resumes from where the scrub left it, if it was playing. */
+  private endScrub(): void {
+    const s = this.scrub;
+    this.scrub = null;
+    if (s?.resume && !this.editorState().isPlaying) this.togglePlayPause();
+  }
+
+  /** The playhead's own drag, as the timeline's. */
+  onPlayheadDrag(e: { phase: 'start' | 'move' | 'end'; clientX: number; time: number }): void {
+    if (e.phase === 'start') {
+      this.scrub = { downX: e.clientX, moved: false, resume: false, last: null };
+    } else if (e.phase === 'move') {
+      this.scrubTo(e.clientX, e.time);
+    } else {
+      this.endScrub();
     }
   }
 
-  // Common method to seek based on mouse position
-  private seekToMousePosition(event: MouseEvent, element?: HTMLElement) {
+  /** The time under the pointer on the timeline's track, or null when the pointer is off it. */
+  private timeAtMousePosition(event: MouseEvent, element?: HTMLElement): number | null {
     const target = element || event.currentTarget as HTMLElement;
 
     // Look for the timeline track container which has the actual margins
     const trackContainer = target.querySelector('.timeline-track-container') ||
                           target.querySelector('app-timeline-track');
-    if (!trackContainer) return;
+    if (!trackContainer) return null;
 
     const containerRect = trackContainer.getBoundingClientRect();
     const clickX = event.clientX - containerRect.left;
     const trackWidth = containerRect.width;
 
-    if (clickX < 0 || clickX > trackWidth || trackWidth <= 0) return;
+    if (clickX < 0 || clickX > trackWidth || trackWidth <= 0) return null;
 
     const percentage = clickX / trackWidth;
     const zoomState = this.editorState().zoomState;
     const visibleDuration = this.editorState().duration / zoomState.level;
     const time = zoomState.offset + (percentage * visibleDuration);
 
-    this.seekTo(Math.max(0, Math.min(time, this.editorState().duration)));
+    return Math.max(0, Math.min(time, this.editorState().duration));
   }
 
   // Video player events

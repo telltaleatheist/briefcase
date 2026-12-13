@@ -13,7 +13,11 @@ export class TimelinePlayheadComponent {
   @Input() currentTime: number = 0;
   @Input() duration: number = 0;
   @Input() zoomState: ZoomState = { level: 1, offset: 0 };
-  @Output() seek = new EventEmitter<number>();
+  /**
+   * The handle's drag: start on the press, move as it goes (with the time under the pointer), end
+   * on release. Scout decides what a press and a drag do (hold playback while scrubbing, etc.).
+   */
+  @Output() drag = new EventEmitter<{ phase: 'start' | 'move' | 'end'; clientX: number; time: number }>();
 
   get playheadPosition(): number {
     if (this.duration <= 0) return 0;
@@ -38,6 +42,7 @@ export class TimelinePlayheadComponent {
     event.preventDefault();
     const container = (event.target as HTMLElement).closest('.timeline-playhead-container');
     if (!container) return;
+    this.drag.emit({ phase: 'start', clientX: event.clientX, time: this.currentTime });
 
     const onMouseMove = (e: MouseEvent) => {
       const rect = container.getBoundingClientRect();
@@ -51,10 +56,11 @@ export class TimelinePlayheadComponent {
 
       const newTime = visibleStart + (percentage * visibleDuration);
 
-      this.seek.emit(Math.max(0, Math.min(this.duration, newTime)));
+      this.drag.emit({ phase: 'move', clientX: e.clientX, time: Math.max(0, Math.min(this.duration, newTime)) });
     };
 
-    const onMouseUp = () => {
+    const onMouseUp = (e: MouseEvent) => {
+      this.drag.emit({ phase: 'end', clientX: e.clientX, time: this.currentTime });
       document.removeEventListener('mousemove', onMouseMove);
       document.removeEventListener('mouseup', onMouseUp);
     };
