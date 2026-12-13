@@ -36,8 +36,12 @@ export class HighlightsPanelComponent {
    * timeline, E, or the menu's Add to… put it in the open project instead.
    */
   readonly add = output<HighlightRow[]>();
+  /** The button beside +: add that highlight to the end of the open project (Owen, 2026-12-13). */
+  readonly addToProject = output<HighlightRow[]>();
   /** Add all to project: what the list shows now (the search and chips applied), in its order. */
   readonly addAll = output<HighlightRow[]>();
+  /** New project from each: one project per highlight the list shows now, in its order. */
+  readonly projectFromEach = output<HighlightRow[]>();
   /** A row was clicked: select it (⌘ adds or takes away, Shift ranges), in the shown order. */
   readonly pick = output<{ key: string; additive: boolean; range: boolean; order: string[] }>();
   /** A press on a row that may become a drag onto the timeline. */
@@ -58,14 +62,17 @@ export class HighlightsPanelComponent {
   readonly narrowed = computed(() => !!this.search().trim() || this.hidden().size > 0);
   readonly hasImports = computed(() => this.groups().some(g => !g.own));
   readonly addAllLabel = computed(() => (this.narrowed() ? `Add ${this.shownRows().length} shown to project` : 'Add all to project'));
+  readonly eachLabel = computed(() => (this.narrowed() ? `Project from each of ${this.shownRows().length}` : 'Project from each'));
 
   readonly formatHms = formatHms;
 
   addTitle(): string {
+    return 'New project from this highlight';
+  }
+
+  addToProjectTitle(): string {
     const name = this.projectName();
-    return name
-      ? `New project from this highlight (drag it onto the timeline, or press E, to add it to ${name})`
-      : 'New project from this highlight';
+    return name ? `Add to the end of ${name} (E, or drag it onto the timeline)` : 'Open a project to add highlights to it';
   }
 
   toggleChip(category: string): void {
@@ -96,6 +103,16 @@ export class HighlightsPanelComponent {
   onAdd(row: HighlightRow, ev: Event): void {
     ev.stopPropagation();
     this.add.emit([row]);
+  }
+
+  onAddToProject(row: HighlightRow, ev: Event): void {
+    ev.stopPropagation();
+    this.addToProject.emit([row]);
+  }
+
+  onProjectFromEach(): void {
+    const rows = this.shownRows();
+    if (rows.length) this.projectFromEach.emit(rows);
   }
 
   onAddAll(): void {

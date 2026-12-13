@@ -6,6 +6,10 @@
           [title]="narrowed() ? 'Add the highlights shown here to the end of the open project, in this order (⌘Z undoes it)' : 'Add every highlight here to the end of the open project, in this order (⌘Z undoes it)'">
     {{ addAllLabel() }}
   </button>
+  <button type="button" class="head-btn" [disabled]="!ready() || !shownRows().length" (click)="onProjectFromEach()"
+          [title]="narrowed() ? 'A new project for each highlight shown here, each holding that highlight alone (⌘Z undoes it)' : 'A new project for each highlight here, each holding that highlight alone (⌘Z undoes it)'">
+    {{ eachLabel() }}
+  </button>
   <button type="button" class="head-btn" [disabled]="!ready()" (click)="onImport($event)"
           title="Import from another video…: list another video's highlights here too, to use in these projects">
     <ui-icon name="import" [size]="13" />Import…
@@ -79,10 +83,16 @@
             <div class="used"><span class="dot"></span>{{ row.usage }}</div>
           }
         </div>
-        <button type="button" class="plus" [disabled]="!ready()" (click)="onAdd(row, $event)"
-                [title]="addTitle()" [attr.aria-label]="addTitle()">
-          <ui-icon name="plus" [size]="14" />
-        </button>
+        <div class="acts">
+          <button type="button" class="plus" [disabled]="!ready() || !projectName()" (click)="onAddToProject(row, $event)"
+                  [title]="addToProjectTitle()" [attr.aria-label]="addToProjectTitle()">
+            <ui-icon name="append" [size]="14" />
+          </button>
+          <button type="button" class="plus" [disabled]="!ready()" (click)="onAdd(row, $event)"
+                  [title]="addTitle()" [attr.aria-label]="addTitle()">
+            <ui-icon name="plus" [size]="14" />
+          </button>
+        </div>
       </div>
     }
   }

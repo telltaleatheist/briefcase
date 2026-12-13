@@ -41,6 +41,8 @@ export const ICONS = {
 
   // ── Actions ──────────────────────────────────────────────────────────────
   plus: p('M8 3v10M3 8h10'),
+  /** Add to the end of the open project: a clip with a plus after it. */
+  append: p(rect(1.5, 5, 7.5, 6, 1), 'M11 8h3.5M12.75 6.25v3.5'),
   minus: p('M3 8h10'),
   close: p('M4 4l8 8M12 4l-8 8'),
   bolt: p('M9 1.8 3.8 9h4l-1 5.2L12.2 7h-4z'),

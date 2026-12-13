@@ -16,6 +16,7 @@
 .head {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding: 8px 10px;
@@ -175,7 +176,7 @@
 
 .row {
   display: grid;
-  grid-template-columns: 3px minmax(0, 1fr) 26px;
+  grid-template-columns: 3px minmax(0, 1fr) auto;
   gap: 0 10px;
   align-items: start;
   padding: 8px 10px 8px 12px;
@@ -253,6 +254,12 @@
     border-radius: 50%;
     background: var(--accent);
   }
+}
+
+/** The row's two buttons: add to the open project, and a new project of it alone. */
+.acts {
+  display: flex;
+  gap: 4px;
 }
 
 .plus {

@@ -69,9 +69,29 @@ describe('CutRoomComponent: adding highlights', () => {
     expect(rows[0].querySelector('.used')).toBeNull();
   });
 
+  const rowButtons = (i: number) => el().querySelectorAll('app-highlights-panel .row')[i].querySelectorAll<HTMLButtonElement>('.plus');
+  const headButton = (text: string) => Array.from(el().querySelectorAll<HTMLButtonElement>('app-highlights-panel .head-btn')).find(b => b.textContent!.includes(text))!;
+
+  it('the button beside + adds a highlight to the end of the open project, and its tooltip names it', () => {
+    const add = rowButtons(1)[0];
+    expect(add.title).toBe('Add to the end of Cold open (E, or drag it onto the timeline)');
+    add.click();
+    expect(edits.length).toBe(1);
+    expect(order(edits[0])).toEqual(['b', 'b']);
+    expect(edits[0].label).toBe('Add highlight to Cold open');
+  });
+
+  it('Project from each makes one project per highlight listed, as one undo step', () => {
+    const before = room.state().projects.length;
+    headButton('Project from each').click();
+    expect(edits.length).toBe(1);
+    expect(edits[0].next.projects.length).toBe(before + 4);
+    expect(edits[0].label).toBe('New Project from each (4)');
+  });
+
   it('+ makes a new project of that highlight alone, leaving the open one as it was', () => {
-    const plus = el().querySelectorAll<HTMLButtonElement>('app-highlights-panel .row .plus')[1];
-    expect(plus.title).toBe('New project from this highlight (drag it onto the timeline, or press E, to add it to Cold open)');
+    const plus = rowButtons(1)[1];
+    expect(plus.title).toBe('New project from this highlight');
     const before = room.state().projects.length;
     plus.click();
     expect(edits.length).toBe(1);
