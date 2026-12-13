@@ -232,26 +232,18 @@ export class CascadeComponent implements OnDestroy {
   // Delete behavior: 'options' shows 3-option modal, 'simple' emits directly
   @Input() deleteMode: 'options' | 'simple' = 'options';
 
-  // Tabs mode: show "Remove from Tab" instead of delete for tabs view
-  @Input() tabsMode = false;
-
   @Output() selectionChanged = new EventEmitter<{ count: number; ids: Set<string> }>();
   @Output() videoAction = new EventEmitter<{ action: string; videos: VideoItem[] }>();
   @Output() childClicked = new EventEmitter<{ parent: VideoItem; child: VideoChild }>();
   @Output() itemsReordered = new EventEmitter<{ weekLabel: string; videos: VideoItem[] }>();
   @Output() previewRequested = new EventEmitter<VideoItem>();
-  @Output() headerAction = new EventEmitter<{ action: string; weekLabel: string }>();
-  @Output() videoMovedToTab = new EventEmitter<{ videoIds: string[]; sourceTabName: string; targetTabName: string }>();
+  /** Library layout: a group header was right-clicked (the host decides what, if anything, its menu offers). */
+  @Output() headerMenuRequested = new EventEmitter<{ x: number; y: number; weekLabel: string }>();
 
   @ViewChild(CdkVirtualScrollViewport) private viewport?: CdkVirtualScrollViewport;
 
   // Track expanded items for children
   expandedItems = signal<Set<string>>(new Set());
-
-  // Drag-drop state for tabs mode
-  draggingFromTab = signal<string | null>(null);
-  draggingVideoIds = signal<string[]>([]);
-  dragOverTab = signal<string | null>(null);
 
   /**
    * Scroll to the top of the list (where processing queue items are)
@@ -287,7 +279,6 @@ export class CascadeComponent implements OnDestroy {
   contextMenuVisible = signal(false);
   contextMenuPosition = signal<ContextMenuPosition>({ x: 0, y: 0 });
   contextMenuVideo = signal<VideoItem | null>(null);
-  contextMenuHeader = signal<VideoWeek | null>(null);
 
   // Filename modal
   filenameModalVisible = signal(false);
@@ -511,21 +502,6 @@ export class CascadeComponent implements OnDestroy {
   }
 
   contextMenuActions = computed<VideoContextMenuAction[]>(() => {
-    // Check if this is a header context menu
-    const header = this.contextMenuHeader();
-    if (header) {
-      // Header-specific actions only exist for tab headers (tabs mode);
-      // library week headers have no actions.
-      if (!this.tabsMode) {
-        return [];
-      }
-      return [
-        { label: 'Open All in Scout', icon: '▶️', action: 'openAllInScout' },
-        { label: 'Rename Collection', icon: '✏️', action: 'renameTab' },
-        { label: 'Delete Collection', icon: '🗑️', action: 'deleteTab' }
-      ];
-    }
-
     const count = this.selectedCount();
     const video = this.contextMenuVideo();
     const hasSuggestedTitle = video?.suggestedTitle && video.suggestedTitle !== video.name;
@@ -727,11 +703,7 @@ export class CascadeComponent implements OnDestroy {
       actions.push(...this.aiActions({ label: `Generate Title with AI${countSuffix}`, icon: '', action: 'analyzeWebpage' }));
 
       actions.push({ label: '', icon: '', action: '', divider: true });
-      if (this.tabsMode) {
-        actions.push({ label: `Remove from Tab${countSuffix}`, icon: '✖️', action: 'removeFromTab' });
-      } else {
-        actions.push({ label: `Delete${countSuffix}`, icon: '🗑️', action: 'delete' });
-      }
+      actions.push({ label: `Delete${countSuffix}`, icon: '🗑️', action: 'delete' });
 
       return actions;
     }
@@ -808,12 +780,7 @@ export class CascadeComponent implements OnDestroy {
     // Final divider and delete/remove
     actions.push({ label: '', icon: '', action: '', divider: true });
 
-    // Show "Remove from Tab" in tabs mode, otherwise "Delete"
-    if (this.tabsMode) {
-      actions.push({ label: `Remove from Tab${countSuffix}`, icon: '✖️', action: 'removeFromTab' });
-    } else {
-      actions.push({ label: `Delete${countSuffix}`, icon: '🗑️', action: 'delete' });
-    }
+    actions.push({ label: `Delete${countSuffix}`, icon: '🗑️', action: 'delete' });
 
     return actions;
   });
@@ -928,30 +895,18 @@ export class CascadeComponent implements OnDestroy {
     }
 
     this.contextMenuVideo.set(video);
-    this.contextMenuHeader.set(null); // Clear header context
     this.contextMenuPosition.set({ x: event.clientX, y: event.clientY });
     this.contextMenuVisible.set(true);
   }
 
+  /** A group header's right-click: the host's menu (Collections: that collection's), never a row menu. */
   onHeaderContextMenu(week: VideoWeek, event: MouseEvent) {
     event.preventDefault();
     event.stopPropagation();
-
-    this.contextMenuHeader.set(week);
-    this.contextMenuVideo.set(null); // Clear video context
-    this.contextMenuPosition.set({ x: event.clientX, y: event.clientY });
-    this.contextMenuVisible.set(true);
+    this.headerMenuRequested.emit({ x: event.clientX, y: event.clientY, weekLabel: week.weekLabel });
   }
 
   onContextMenuAction(action: string) {
-    // Check if this is a header action
-    const header = this.contextMenuHeader();
-    if (header) {
-      this.headerAction.emit({ action, weekLabel: header.weekLabel });
-      this.closeContextMenu();
-      return;
-    }
-
     const video = this.contextMenuVideo();
     if (!video) return;
 
@@ -1944,9 +1899,6 @@ export class CascadeComponent implements OnDestroy {
     // A modified click on a row picks videos, never text.
     keepTextOutOfPick(event);
 
-    // Disable marquee selection in tabs mode (allows native drag/drop)
-    if (this.tabsMode) return;
-
     // Only start drag on left click
     if (event.button !== 0) return;
 
@@ -2453,109 +2405,5 @@ export class CascadeComponent implements OnDestroy {
 
     // Emit the reorder event
     this.itemsReordered.emit({ weekLabel, videos });
-  }
-
-  /**
-   * Track when drag starts in tabs mode
-   */
-  onTabDragStarted(event: DragEvent, video: VideoItem, weekLabel: string): void {
-    if (!this.tabsMode) return;
-
-    this.draggingFromTab.set(weekLabel);
-
-    // Set drag data for visual feedback
-    if (event.dataTransfer) {
-      event.dataTransfer.effectAllowed = 'move';
-      event.dataTransfer.setData('text/plain', video.id);
-    }
-
-    // If the dragged video is selected, move all selected videos from the same tab
-    // Otherwise, just move the single dragged video
-    const selected = this.selectedVideos();
-    const itemId = `${weekLabel}|${video.id}`;
-
-    if (selected.has(itemId) && selected.size > 1) {
-      // Get all selected video IDs that are from the same source tab
-      const videoIds = Array.from(selected)
-        .filter(id => id.startsWith(`${weekLabel}|`))
-        .map(id => id.split('|')[1]);
-      this.draggingVideoIds.set(videoIds);
-    } else {
-      this.draggingVideoIds.set([video.id]);
-    }
-  }
-
-  /**
-   * Handle drag ended (cleanup)
-   */
-  onTabDragEnded(): void {
-    this.draggingFromTab.set(null);
-    this.draggingVideoIds.set([]);
-    this.dragOverTab.set(null);
-  }
-
-  /**
-   * Handle when dragging enters a tab header drop zone
-   */
-  onTabDragEnter(weekLabel: string): void {
-    if (!this.tabsMode) return;
-    const sourceTab = this.draggingFromTab();
-    // Only show drop indicator if different from source
-    if (sourceTab && sourceTab !== weekLabel) {
-      this.dragOverTab.set(weekLabel);
-    }
-  }
-
-  /**
-   * Handle when dragging leaves a tab header drop zone
-   */
-  onTabDragLeave(weekLabel: string): void {
-    if (this.dragOverTab() === weekLabel) {
-      this.dragOverTab.set(null);
-    }
-  }
-
-  /**
-   * Handle drop on a tab header (move videos between tabs)
-   */
-  onDropToTab(event: DragEvent, targetTabName: string): void {
-    // Outside Collections this header is not a drop target: let the drop bubble
-    // to the library page, which imports it and clears its drop cover.
-    if (!this.tabsMode) return;
-
-    event.preventDefault();
-    event.stopPropagation();
-
-    const sourceTabName = this.draggingFromTab();
-    const videoIds = this.draggingVideoIds();
-
-    // Clear drag state
-    this.dragOverTab.set(null);
-
-    if (!sourceTabName || sourceTabName === targetTabName || videoIds.length === 0) {
-      return;
-    }
-
-    // Emit the move event
-    this.videoMovedToTab.emit({
-      videoIds,
-      sourceTabName,
-      targetTabName
-    });
-
-    // Clear selection after move
-    this.selectedVideos.set(new Set());
-    this.selectionChanged.emit({ count: 0, ids: new Set() });
-  }
-
-  /**
-   * Allow drop on tab headers
-   */
-  onTabDragOver(event: DragEvent, weekLabel: string): void {
-    if (!this.tabsMode) return;
-    const sourceTab = this.draggingFromTab();
-    if (sourceTab && sourceTab !== weekLabel) {
-      event.preventDefault(); // Allow drop
-    }
   }
 }

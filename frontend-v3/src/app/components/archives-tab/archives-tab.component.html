@@ -1,72 +1,60 @@
-<div class="archives-container">
-  <!-- Header with URL input -->
-  <div class="header-section">
-    <div class="url-input-container">
+<!-- Archives, in the Library's look: the browser bar (with the address to archive), then the list view. -->
+<div class="archives">
+  <div class="browser-bar">
+    <h2 class="bar-title">Archives</h2>
+    @if (archiveCount() > 0) {
+      <span class="bar-meta">{{ archiveCount() }} {{ archiveCount() === 1 ? 'page' : 'pages' }}</span>
+    }
+    <span class="grow"></span>
+    <label class="url">
+      <ui-icon name="link" [size]="13" />
       <input
         type="text"
-        class="url-input"
-        placeholder="Enter URL to archive..."
+        class="url-field"
+        placeholder="Paste a web address to archive"
+        aria-label="Web address to archive"
         [ngModel]="urlInput()"
         (ngModelChange)="urlInput.set($event)"
         (keyup.enter)="onUrlSubmit()"
         [disabled]="captureInProgress()"
       />
-      <button
-        class="btn-add"
-        (click)="onUrlSubmit()"
-        [disabled]="!urlInput() || captureInProgress()"
-      >
-        @if (captureInProgress()) {
-          Capturing...
-        } @else {
-          Archive
-        }
-      </button>
-    </div>
+    </label>
+    <ui-button variant="primary" [disabled]="!canArchive() || captureInProgress()" (pressed)="onUrlSubmit()">
+      <ui-icon name="archive" [size]="14" />{{ captureInProgress() ? 'Archiving…' : 'Archive' }}
+    </ui-button>
   </div>
 
-  <!-- Archives list grouped by week (Sunday-based, matching library page) -->
-  <div class="archives-content">
-    @if (isLoading()) {
-      <div class="loading-state">
-        <span class="loading-spinner">⏳</span>
-        <p>Loading archives...</p>
-      </div>
-    } @else if (loadError()) {
-      <div class="empty-state">
-        <span class="empty-icon">⚠️</span>
-        <p>Couldn't load archives</p>
-        <span class="empty-hint">{{ loadError() }}</span>
-        <button class="btn-backfill" (click)="retryLoad()">Retry</button>
-      </div>
-    } @else if (archiveWeeks().length === 0) {
-      <div class="empty-state">
-        <span class="empty-icon">🌐</span>
-        <p>No web archives yet</p>
-        <span class="empty-hint">Enter a URL above to archive a web page, or import existing .mhtml files</span>
-        <button class="btn-backfill" (click)="onBackfill()">
-          Scan for existing MHTML files
-        </button>
-      </div>
-    } @else {
-      <app-cascade
-        [weeks]="archiveWeeks()"
-        [showStatusIndicator]="false"
-        [showDeleteButton]="false"
-        [showDuration]="false"
-        [showEditButton]="false"
-        [showThumbnails]="true"
-        [showSuggestedTitle]="true"
-        [draggable]="false"
-        [deleteMode]="'simple'"
-        (selectionChanged)="onSelectionChanged($event)"
-        (videoAction)="onVideoAction($event)"
-      />
-    }
-  </div>
+  @if (isLoading() && archiveWeeks().length === 0) {
+    <div class="empty">
+      <p>Loading archives…</p>
+    </div>
+  } @else if (loadError()) {
+    <div class="empty">
+      <ui-icon class="empty-icon" name="warning" [size]="28" />
+      <h3>Couldn't load archives</h3>
+      <p>{{ loadError() }}</p>
+      <ui-button (pressed)="retryLoad()"><ui-icon name="refresh" [size]="14" />Try Again</ui-button>
+    </div>
+  } @else if (archiveWeeks().length === 0) {
+    <div class="empty">
+      <ui-icon class="empty-icon" name="archive" [size]="28" />
+      <h3>No web archives yet</h3>
+      <p>Paste a web address above to save a copy of the page as it is now. Pages you saved before (.mhtml files in the library folder) can be brought in with a scan.</p>
+      <ui-button (pressed)="onBackfill()"><ui-icon name="search" [size]="14" />Scan for Saved Pages</ui-button>
+    </div>
+  } @else {
+    <app-cascade
+      layout="library"
+      [weeks]="archiveWeeks()"
+      (selectionChanged)="onSelectionChanged($event)"
+      (videoAction)="onVideoAction($event)"
+      (contextMenuRequested)="contextMenuRequested.emit($event)"
+      (menuShortcut)="menuShortcut.emit($event)"
+    />
+  }
 </div>
 
-<!-- New Tab Dialog (for "Add to Tab > New Tab..." action) -->
+<!-- New Collection dialog (Add to Collection > New Collection…) -->
 <app-new-tab-dialog
   [show]="newTabDialogOpen()"
   (created)="onNewTabCreated($event)"

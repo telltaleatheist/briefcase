@@ -78,6 +78,12 @@ export interface SelectionMenuContext {
   readonly aiBlocked: string | null;
   /** Running in the desktop app (Show in Finder, Open in Media Player). */
   readonly desktop: boolean;
+  /**
+   * Shown in Collections: the collection the rows are listed under (its name), or `'listed'` in
+   * the all-collections view, where each row comes out of the collection it is listed in.
+   * Absent elsewhere: no Remove from Collection.
+   */
+  readonly inCollection?: string | 'listed';
 }
 
 const AI_STEPS: readonly NeedStep[] = ['transcribe', 'ai-analyze', 'align-words'];
@@ -105,7 +111,7 @@ function processEntry(id: string, label: string, steps: readonly NeedStep[], ctx
  * open-scout, open-browser, process:step:<type>, process:preset:<id>,
  * process-reveal, collection:new, collection:<id>, connect, show-in-finder,
  * copy-titles, info, transcript, media-player, rename, suggested-title,
- * discard-suggestions, refresh-thumbnail, generate-title, remove.
+ * discard-suggestions, refresh-thumbnail, generate-title, remove-from-collection, remove.
  */
 export function buildSelectionMenu(ctx: SelectionMenuContext): MenuEntry[] {
   const items = ctx.items;
@@ -198,6 +204,11 @@ export function buildSelectionMenu(ctx: SelectionMenuContext): MenuEntry[] {
 
   // ── Last, in red
   entries.push(divider);
+  if (ctx.inCollection) {
+    // Out of the collection only: the items stay in the library.
+    const from = ctx.inCollection === 'listed' ? 'its Collection' : `"${ctx.inCollection}"`;
+    entries.push({ kind: 'item', id: 'remove-from-collection', label: single ? `Remove from ${from}` : `Remove ${n} from ${ctx.inCollection === 'listed' ? 'their Collections' : from}`, icon: 'close' });
+  }
   entries.push({ kind: 'item', id: 'remove', label: single ? 'Remove from Library…' : `Remove ${n} from Library…`, icon: 'trash', shortcut: '⌘⌫', danger: true });
   return entries;
 }

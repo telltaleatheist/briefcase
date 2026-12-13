@@ -255,9 +255,10 @@ export class LibraryService {
   }
 
   /**
-   * Transform backend video to frontend VideoItem format
+   * Transform backend video to frontend VideoItem format (also used for a
+   * collection's videos, so their rows match the Library's)
    */
-  private transformVideo(video: any): VideoItem {
+  transformVideo(video: any): VideoItem {
     // Use poster for actual videos. For webpages, leave thumbnailUrl undefined
     // so the cascade renders the uniform 🌐 placeholder - all web archives
     // should look identical at a glance. Audio/document/image also have no

@@ -1,161 +1,63 @@
-@use '../../../styles/variables' as *;
+// Archives in the Library's look (styles/_browser-bar.scss; the list is the Library's list view).
+@use '../../../styles/browser-bar' as bar;
 
 :host {
   display: flex;
   flex-direction: column;
-  flex: 1;
+  height: 100%;
   min-height: 0;
-  width: 100%;
-  overflow: hidden;
 }
 
-.archives-container {
+.archives {
+  flex: 1;
   display: flex;
   flex-direction: column;
-  flex: 1;
   min-height: 0;
-  width: 100%;
-  background: var(--bg-primary);
-  overflow: hidden;
+  background: var(--surface-pane-2);
+  color: var(--ink);
+  font-size: var(--text-md);
+
+  > app-cascade {
+    flex: 1;
+    min-height: 0;
+  }
 }
 
-// Header with URL input
-.header-section {
-  flex-shrink: 0;
-  padding: $spacing-lg $spacing-xl;
-  border-bottom: 1px solid var(--border-color);
-  background: var(--bg-secondary);
-}
+.browser-bar { @include bar.browser-bar; }
+.bar-title { @include bar.bar-title; }
+.bar-meta { @include bar.bar-meta; }
+.grow { flex: 1; }
 
-.url-input-container {
+// The address field: the toolbar search's well.
+.url {
+  flex: 0 1 420px;
+  min-width: 160px;
+  height: var(--control-height);
   display: flex;
-  gap: $spacing-md;
   align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-well);
+  border: 1px solid var(--hairline-strong);
+  color: var(--ink-faint);
+
+  &:focus-within { border-color: var(--selection-ring); }
 }
 
-.url-input {
+.url-field {
   flex: 1;
-  padding: $spacing-sm $spacing-md;
-  border: 1px solid var(--border-color);
-  border-radius: $radius-md;
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: $font-size-base;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-md);
 
-  &:focus {
-    outline: none;
-    border-color: $primary-orange;
-  }
-
-  &:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-  }
+  &::placeholder { color: var(--ink-faint); }
+  &:disabled { opacity: 0.6; }
 }
 
-.btn-add {
-  padding: $spacing-sm $spacing-lg;
-  background: $primary-orange;
-  color: white;
-  border: none;
-  border-radius: $radius-md;
-  font-size: $font-size-sm;
-  font-weight: $font-weight-semibold;
-  cursor: pointer;
-  transition: all 0.15s;
-  white-space: nowrap;
-
-  &:hover:not(:disabled) {
-    background: darken($primary-orange, 8%);
-  }
-
-  &:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-  }
-}
-
-// Archives content area
-.archives-content {
-  flex: 1;
-  min-height: 0;
-  position: relative;
-  overflow: hidden;
-
-  app-cascade {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-    width: 100%;
-  }
-}
-
-// Loading state
-.loading-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: $spacing-4xl;
-  text-align: center;
-  color: var(--text-secondary);
-
-  .loading-spinner {
-    font-size: 3rem;
-    margin-bottom: $spacing-md;
-    animation: spin 2s linear infinite;
-  }
-}
-
-// Empty state
-.empty-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: $spacing-4xl;
-  text-align: center;
-  color: var(--text-secondary);
-
-  .empty-icon {
-    font-size: 3rem;
-    margin-bottom: $spacing-md;
-    opacity: 0.5;
-  }
-
-  p {
-    margin: 0 0 $spacing-xs;
-    font-size: $font-size-lg;
-    font-weight: $font-weight-semibold;
-  }
-
-  .empty-hint {
-    font-size: $font-size-sm;
-    color: var(--text-tertiary);
-    margin-bottom: $spacing-lg;
-  }
-}
-
-.btn-backfill {
-  padding: $spacing-sm $spacing-lg;
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-  border: 1px solid var(--border-color);
-  border-radius: $radius-md;
-  font-size: $font-size-sm;
-  font-weight: $font-weight-medium;
-  cursor: pointer;
-  transition: all 0.15s;
-
-  &:hover {
-    border-color: $primary-orange;
-    background: rgba($primary-orange, 0.1);
-    color: $primary-orange;
-  }
-}
-
-// Animations
-@keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
+.empty { @include bar.place-empty; }

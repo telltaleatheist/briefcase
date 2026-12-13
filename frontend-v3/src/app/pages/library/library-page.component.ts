@@ -131,6 +131,7 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
 
   @ViewChild(CascadeComponent) private cascadeComponent?: CascadeComponent;
   @ViewChild(TabsTabComponent) private tabsTabComponent?: TabsTabComponent;
+  @ViewChild(ArchivesTabComponent) private archivesTabComponent?: ArchivesTabComponent;
   @ViewChild(LibrarySearchFiltersComponent) private searchFilters?: LibrarySearchFiltersComponent;
 
   // Track videos with pending renames to avoid race conditions
@@ -195,12 +196,15 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
    */
   openSelectionMenu(event: { x: number; y: number; videos: VideoItem[] }): void {
     const { videos } = event;
+    // In Collections the menu also takes the selection out of the collection in view.
+    const inCollection = this.activeTab() === 'tabs' ? (this.tabsTabComponent?.activeCollection()?.name ?? 'listed') : undefined;
     const entries = buildSelectionMenu({
       items: videos,
       presets: this.pipelinePresets.presets(),
       collections: this.tabsService.recentTabs().map(t => ({ id: t.id, name: t.name })),
       aiBlocked: this.readiness.ready() ? null : this.readiness.reason(),
       desktop: this.electronService.isElectron,
+      inCollection,
     });
     this.menuOverlay.open({ x: event.x, y: event.y }, entries, id => this.runMenuItem(id, videos));
   }
@@ -213,7 +217,9 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
 
   /** Run a selection-menu item, through the actions the library already has. */
   private runMenuItem(id: string, videos: VideoItem[]): void {
-    const cascade = this.cascadeComponent;
+    // The list the menu came from: Collections and Archives have their own.
+    const place = this.activeTab();
+    const cascade = place === 'tabs' ? this.tabsTabComponent?.cascade : place === 'archives' ? this.archivesTabComponent?.cascade : this.cascadeComponent;
     if (id.startsWith('process:step:')) {
       const type = id.slice('process:step:'.length);
       if (type === 'align-words') this.alignWordsVideos(videos);
@@ -276,6 +282,9 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
         break;
       case 'refresh-thumbnail':
         this.refreshThumbnails(videos);
+        break;
+      case 'remove-from-collection':
+        void this.tabsTabComponent?.removeVideosFromCurrentTab(videos.map(v => v.id));
         break;
       case 'remove':
         cascade?.runVideoAction('delete', videos);
@@ -1600,8 +1609,9 @@ export class LibraryPageComponent implements OnInit, OnDestroy {
               if (this.cascadeComponent) {
                 this.cascadeComponent.removeVideosFromDisplay(idsToRemove);
               }
-              // Also reload to ensure sync
+              // Also reload to ensure sync (and Collections, when the delete came from there)
               this.loadLibrary();
+              void this.tabsTabComponent?.loadTabsData();
             }
           }
         },

@@ -1,5 +1,6 @@
 import { Controller, Get, Post, Delete, Patch, Logger, Body, Param, HttpException, HttpStatus } from '@nestjs/common';
 import { DatabaseService } from './database.service';
+import { readLibraryRowStatus, withRowStatus } from './library-row-status';
 
 /**
  * TabsController - REST API endpoints for video tabs management
@@ -152,7 +153,8 @@ export class TabsController {
   @Get(':id/videos')
   getTabVideos(@Param('id') id: string) {
     try {
-      return this.databaseService.getTabVideos(id);
+      // The Library's row status too (highlight counts, timed words), so a collection's rows read the same.
+      return withRowStatus(this.databaseService.getTabVideos(id), readLibraryRowStatus(this.databaseService.getDatabase()));
     } catch (error: any) {
       this.logger.error(`Failed to get tab videos: ${error?.message}`);
       throw new HttpException(

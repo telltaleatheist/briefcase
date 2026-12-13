@@ -1,79 +1,60 @@
-<!-- Collections Content -->
-<div class="tabs-content">
-  @if (activeCollection(); as active) {
-    <!-- Single-collection header: the run-of-show view -->
-    <div class="tabs-header">
-      <div class="header-info">
-        <button type="button" class="back-link" (click)="backToAll()">← All Collections</button>
-        <h2 class="tabs-title">{{ active.name }}</h2>
-        <p class="tabs-subtitle">
-          {{ activeCollectionCount() }} {{ activeCollectionCount() === 1 ? 'item' : 'items' }} · in run order
-        </p>
-      </div>
-      <div class="header-actions">
-        <button
-          class="btn-open-all"
-          [disabled]="activeCollectionCount() === 0"
-          (click)="openActiveInScout()"
-          title="Open every item in Scout, in order">
-          <span class="btn-icon">▶</span>
-          <span>Open All in Scout</span>
-        </button>
-        <button class="btn-quiet" (click)="renameActive()" title="Rename this collection">Rename</button>
-        <button class="btn-quiet danger" (click)="deleteActive()" title="Delete this collection (items stay in your library)">Delete</button>
-      </div>
-    </div>
-  } @else {
-    <!-- All-collections header -->
-    <div class="tabs-header">
-      <div class="header-info">
-        <h2 class="tabs-title">Collections</h2>
-        @if (allTabs().length > 0) {
-          <p class="tabs-subtitle">
-            {{ allTabs().length }} {{ allTabs().length === 1 ? 'collection' : 'collections' }}
-          </p>
-        }
-      </div>
-      <button class="btn-new-tab" (click)="openNewTabDialog([])">
-        <span class="btn-icon">➕</span>
-        <span>New Collection</span>
-      </button>
-    </div>
-  }
+<!-- Collections, in the Library's look: the browser bar, then the list view with status tags.
+     One collection (/collections/:id) is the run-of-show view; /collections lists them all. -->
+<div class="collections">
+  <div class="browser-bar">
+    @if (activeCollection(); as active) {
+      <ui-button variant="ghost" title="All collections" (pressed)="backToAll()">
+        <ui-icon name="back" [size]="14" />Collections
+      </ui-button>
+      <span class="bar-sep"></span>
+      <h2 class="bar-title" [title]="active.name">{{ active.name }}</h2>
+      <span class="bar-meta">{{ activeCollectionCount() }} {{ activeCollectionCount() === 1 ? 'item' : 'items' }} · in run order</span>
+      <span class="grow"></span>
+      <ui-button variant="primary" [disabled]="activeCollectionCount() === 0" title="Open every item in Scout, in order"
+                 (pressed)="openActiveInScout()">
+        <ui-icon name="scout" [size]="14" />Open All in Scout
+      </ui-button>
+      <ui-button variant="ghost" title="Rename this collection" (pressed)="renameActive()">
+        <ui-icon name="edit" [size]="14" />Rename
+      </ui-button>
+      <ui-button variant="ghost" title="Delete this collection (its items stay in your library)" (pressed)="deleteActive()">
+        <ui-icon name="trash" [size]="14" />Delete
+      </ui-button>
+    } @else {
+      <h2 class="bar-title">Collections</h2>
+      @if (allTabs().length > 0) {
+        <span class="bar-meta">{{ allTabs().length }} {{ allTabs().length === 1 ? 'collection' : 'collections' }} · right-click one for its menu</span>
+      }
+      <span class="grow"></span>
+      <ui-button variant="primary" (pressed)="openNewTabDialog([])">
+        <ui-icon name="plus" [size]="14" />New Collection
+      </ui-button>
+    }
+  </div>
 
-  <!-- Collections Cascade -->
-  @if (tabWeeks().length > 0) {
+  @if (hasItems()) {
     <app-cascade
+      layout="library"
       [weeks]="tabWeeks()"
-      [tabsMode]="true"
+      [rowJobs]="rowJobs()"
       (selectionChanged)="handleSelectionChanged($event)"
       (videoAction)="handleVideoAction($event)"
-      (headerAction)="handleHeaderAction($event)"
       (previewRequested)="handlePreviewRequested($event)"
-      (videoMovedToTab)="handleVideoMovedToTab($event)"
+      (contextMenuRequested)="contextMenuRequested.emit($event)"
+      (menuShortcut)="menuShortcut.emit($event)"
+      (headerMenuRequested)="openCollectionMenu($event)"
     />
-  }
-
-  <!-- Empty States -->
-  @if (activeCollection() === null && allTabs().length === 0) {
-    <div class="empty-state">
-      <div class="empty-icon">📑</div>
-      <h3 class="empty-title">No collections yet</h3>
-      <p class="empty-description">
-        Collections are working sets — gather the videos for one story, run through them in order, delete the collection when you're done. Click "New Collection" above or right-click any video to get started.
-      </p>
+  } @else {
+    <div class="empty">
+      <ui-icon class="empty-icon" name="collection" [size]="28" />
+      @if (activeCollection(); as active) {
+        <h3>"{{ active.name }}" is empty</h3>
+        <p>Add items from the Library: right-click a selection and choose Add to Collection, or use Add to Collection in the inspector.</p>
+      } @else {
+        <h3>No collections yet</h3>
+        <p>Collections are working sets: gather the videos for one story, run through them in order, and delete the collection when you're done. Click New Collection, or right-click videos in the Library.</p>
+      }
     </div>
-  }
-  @if (activeCollection(); as active) {
-    @if (activeCollectionCount() === 0) {
-      <div class="empty-state">
-        <div class="empty-icon">⬩</div>
-        <h3 class="empty-title">"{{ active.name }}" is empty</h3>
-        <p class="empty-description">
-          Add items from the Library — select videos and use "Add to Collection" in the inspector, or right-click and choose this collection.
-        </p>
-      </div>
-    }
   }
 </div>
 

@@ -60,6 +60,15 @@ describe('selectionTotals and the header', () => {
 describe('buildSelectionMenu', () => {
   const five = ['a', 'b', 'c', 'd', 'e'].map((id, i) => v(id, { hasTranscript: i < 3, hasAnalysis: i < 1, durationSeconds: 600 }));
 
+  it('in Collections, offers taking the selection out of the collection, just before Remove from Library', () => {
+    const one = buildSelectionMenu(ctx([v('a')], { inCollection: 'Run of show' }));
+    expect(ids(one).slice(-3)).toEqual(['divider', 'remove-from-collection', 'remove']);
+    expect(item(one, 'remove-from-collection')?.label).toBe('Remove from "Run of show"');
+    expect(item(one, 'remove-from-collection')?.danger).toBeFalsy();
+    expect(item(buildSelectionMenu(ctx([v('a'), v('b')], { inCollection: 'listed' })), 'remove-from-collection')?.label).toBe('Remove 2 from their Collections');
+    expect(item(buildSelectionMenu(ctx([v('a')])), 'remove-from-collection')).toBeUndefined();
+  });
+
   it('lays the menu out in order, Remove last and red', () => {
     const menu = buildSelectionMenu(ctx(five, { collections: [{ id: 't1', name: 'Run of show' }] }));
     expect(ids(menu)).toEqual([

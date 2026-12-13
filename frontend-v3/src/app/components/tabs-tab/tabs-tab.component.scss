@@ -1,205 +1,35 @@
-// Host element must participate in flex layout
+// Collections in the Library's look (styles/_browser-bar.scss; the list is the Library's list view).
+@use '../../../styles/browser-bar' as bar;
+
 :host {
   display: flex;
   flex-direction: column;
-  flex: 1;
   min-height: 0;
-  overflow: hidden;
 }
 
-.tabs-content {
+.collections {
   flex: 1;
   display: flex;
   flex-direction: column;
   min-height: 0;
-  overflow: hidden;
+  background: var(--surface-pane-2);
+  color: var(--ink);
+  font-size: var(--text-md);
 
-  app-cascade {
+  > app-cascade {
     flex: 1;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
+    min-height: 0;
   }
 }
 
-.tabs-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 24px;
-  border-bottom: 1px solid var(--border-color);
-  background: var(--bg-secondary);
+.browser-bar { @include bar.browser-bar; }
+.bar-title { @include bar.bar-title; }
+.bar-meta { @include bar.bar-meta; }
+.bar-sep { @include bar.bar-sep; }
+.grow { flex: 1; }
 
-  .header-info {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
+.empty { @include bar.place-empty; }
 
-  .tabs-title {
-    font-size: 20px;
-    font-weight: 600;
-    color: var(--text-primary);
-    margin: 0;
-  }
-
-  .tabs-subtitle {
-    font-size: 14px;
-    color: var(--text-secondary);
-    margin: 0;
-  }
-
-  .back-link {
-    align-self: flex-start;
-    border: 0;
-    background: none;
-    padding: 0;
-    font-family: inherit;
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--text-secondary);
-    cursor: pointer;
-
-    &:hover {
-      color: var(--primary-orange);
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--primary-orange);
-      outline-offset: 2px;
-    }
-  }
-
-  .header-actions {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-}
-
-.btn-open-all {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 16px;
-  background: var(--gradient-primary);
-  color: var(--text-inverse);
-  border: none;
-  border-radius: 8px;
-  font-family: inherit;
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
-
-  &:hover:not(:disabled) {
-    transform: translateY(-1px);
-    box-shadow: 0 4px 12px rgba(255, 107, 53, 0.3);
-  }
-
-  &:active:not(:disabled) {
-    transform: translateY(0);
-  }
-
-  &:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--primary-orange);
-    outline-offset: 2px;
-  }
-}
-
-.btn-quiet {
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  background: transparent;
-  padding: 9px 14px;
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: color 0.15s ease, border-color 0.15s ease;
-
-  &:hover {
-    color: var(--text-primary);
-    border-color: var(--border-dark, var(--border-color));
-  }
-
-  &.danger:hover {
-    color: var(--error);
-    border-color: var(--error);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--primary-orange);
-    outline-offset: 2px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .btn-open-all,
-  .btn-new-tab,
-  .btn-quiet {
-    transition: none;
-  }
-}
-
-.btn-new-tab {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 16px;
-  background: var(--primary-orange);
-  color: white;
-  border: none;
-  border-radius: 8px;
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.2s ease;
-
-  &:hover {
-    background: var(--primary-orange-hover, #ff7e47);
-    transform: translateY(-1px);
-    box-shadow: 0 4px 12px rgba(255, 107, 53, 0.3);
-  }
-
-  &:active {
-    transform: translateY(0);
-  }
-
-  .btn-icon {
-    font-size: 16px;
-  }
-}
-
-.empty-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 80px 24px;
-  text-align: center;
-
-  .empty-icon {
-    font-size: 64px;
-    margin-bottom: 16px;
-  }
-
-  .empty-title {
-    font-size: 24px;
-    font-weight: 600;
-    margin-bottom: 8px;
-    color: var(--text-primary);
-  }
-
-  .empty-description {
-    font-size: 16px;
-    color: var(--text-secondary);
-    max-width: 500px;
-  }
+@media (max-width: 700px) {
+  .bar-meta { display: none; }
 }

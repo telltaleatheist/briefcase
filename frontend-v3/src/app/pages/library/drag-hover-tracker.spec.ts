@@ -1,5 +1,4 @@
 import { fakeAsync, tick } from '@angular/core/testing';
-import { CascadeComponent } from '../../components/cascade/cascade.component';
 import { LibraryPageComponent } from './library-page.component';
 import { DRAG_HOVER_TIMEOUT_MS, DragHoverTracker } from './drag-hover-tracker';
 
@@ -47,24 +46,6 @@ describe('DragHoverTracker', () => {
 describe('file drops in the library', () => {
   const dragEvent = (type: string, init: DragEventInit = {}) =>
     new DragEvent(type, { bubbles: true, cancelable: true, ...init });
-
-  it('a week header outside Collections lets the drop reach the page', () => {
-    const page = document.createElement('div');
-    const header = document.createElement('div');
-    page.appendChild(header);
-    document.body.appendChild(page);
-
-    const reachedPage = jasmine.createSpy('pageDrop');
-    page.addEventListener('drop', reachedPage);
-    header.addEventListener('drop', e =>
-      CascadeComponent.prototype.onDropToTab.call({ tabsMode: false } as any, e as DragEvent, '2026-11-01'),
-    );
-
-    header.dispatchEvent(dragEvent('drop'));
-    page.remove();
-
-    expect(reachedPage).toHaveBeenCalledTimes(1);
-  });
 
   describe('dragleave', () => {
     let container: HTMLDivElement;

@@ -1,4 +1,4 @@
-import { Component, signal, computed, inject, input, effect } from '@angular/core';
+import { Component, ViewChild, signal, computed, inject, input, output, effect } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
@@ -9,11 +9,16 @@ import { TabsService } from '../../services/tabs.service';
 import { NotificationService } from '../../services/notification.service';
 import { LibraryService } from '../../services/library.service';
 import { ConfirmDialogService } from '../../ui/confirm/confirm-dialog.service';
+import { MenuOverlayService } from '../../ui/menu/menu-overlay.service';
+import { MenuEntry } from '../../ui/menu/menu-entry';
+import { UiIconComponent } from '../../ui/icon/ui-icon.component';
+import { UiButtonComponent } from '../../ui/button/ui-button.component';
+import { RowJob } from '../../core/library-status';
 
 @Component({
   selector: 'app-tabs-tab',
   standalone: true,
-  imports: [CommonModule, CascadeComponent, NewTabDialogComponent],
+  imports: [CommonModule, CascadeComponent, NewTabDialogComponent, UiIconComponent, UiButtonComponent],
   templateUrl: './tabs-tab.component.html',
   styleUrls: ['./tabs-tab.component.scss']
 })
@@ -23,6 +28,17 @@ export class TabsTabComponent {
   private notificationService = inject(NotificationService);
   private libraryService = inject(LibraryService);
   private router = inject(Router);
+  private menus = inject(MenuOverlayService);
+
+  /** The list (the workspace runs the right-click menu's items on it, as on the Library's). */
+  @ViewChild(CascadeComponent) cascade?: CascadeComponent;
+
+  /** Each video's job in the queue, for its row's status tags (as in the Library). */
+  rowJobs = input<ReadonlyMap<string, RowJob> | null>(null);
+  /** A row was right-clicked: the workspace opens the Library's menu for the selection, with Remove from Collection. */
+  readonly contextMenuRequested = output<{ x: number; y: number; videos: VideoItem[] }>();
+  /** A menu item's shortcut was pressed in the list. */
+  readonly menuShortcut = output<{ id: string; videos: VideoItem[] }>();
 
   // Input: callbacks for parent coordination
   onSelectionChanged = input<(event: { count: number; ids: Set<string> }) => void>();
@@ -84,6 +100,12 @@ export class TabsTabComponent {
     return (this.tabVideosMap().get(active.id) || []).length;
   });
 
+  /**
+   * Whether the list shows: one collection with items in it, or (all collections) any collection
+   * at all, empty ones included, so each header can still be right-clicked to rename or delete.
+   */
+  hasItems = computed(() => (this.activeCollection() ? this.activeCollectionCount() > 0 : this.allTabs().length > 0));
+
   // Computed property for tab weeks — scoped to one collection when :id is set
   tabWeeks = computed<VideoWeek[]>(() => {
     const tabs = this.allTabs();
@@ -132,24 +154,8 @@ export class TabsTabComponent {
         try {
           const videoRecords = await firstValueFrom(this.tabsService.getTabVideos(tab.id));
           // Map backend video records to VideoItem format
-          const videos: VideoItem[] = videoRecords.map((v: any) => ({
-            id: v.id,
-            name: v.filename,
-            suggestedFilename: v.suggested_title || undefined,
-            suggestedTitle: v.suggested_title || undefined,
-            duration: v.duration_seconds ? `${String(Math.floor(v.duration_seconds / 3600)).padStart(2, '0')}:${String(Math.floor((v.duration_seconds % 3600) / 60)).padStart(2, '0')}:${String(Math.floor(v.duration_seconds % 60)).padStart(2, '0')}` : undefined,
-            size: v.file_size_bytes || undefined,
-            uploadDate: v.upload_date ? new Date(v.upload_date) : undefined,
-            downloadDate: v.download_date ? new Date(v.download_date) : undefined,
-            lastProcessedDate: v.last_processed_date ? new Date(v.last_processed_date) : undefined,
-            filePath: v.current_path,
-            hasTranscript: v.has_transcript === 1,
-            hasAnalysis: v.has_analysis === 1,
-            aiDescription: v.ai_description || undefined,
-            sourceUrl: v.source_url || undefined,
-            mediaType: v.media_type || 'video',
-            fileExtension: v.file_extension || undefined,
-          }));
+          // The Library's own mapping: thumbnails, highlight counts and status tags as there.
+          const videos: VideoItem[] = videoRecords.map((v: any) => this.libraryService.transformVideo(v));
           videosMap.set(tab.id, videos);
         } catch (error) {
           console.error(`Failed to load videos for tab ${tab.id}:`, error);
@@ -165,7 +171,7 @@ export class TabsTabComponent {
         console.log('Database not initialized yet, skipping tabs notification');
         return;
       }
-      this.notificationService.error('Failed to Load Tabs', 'An error occurred while loading tabs');
+      this.notificationService.error("Couldn't load collections", error?.message || 'An error occurred while loading collections');
     }
   }
 
@@ -189,25 +195,22 @@ export class TabsTabComponent {
     }
   }
 
-  /**
-   * Handle tab header context menu actions (e.g., delete tab, rename tab)
-   */
-  handleHeaderAction(event: { action: string; weekLabel: string }) {
-    const { action, weekLabel } = event;
-
-    switch (action) {
-      case 'deleteTab':
-        this.deleteTabByName(weekLabel);
-        break;
-      case 'renameTab':
-        this.openRenameDialog(weekLabel);
-        break;
-      case 'openAllInScout':
-        this.openAllInScout(weekLabel);
-        break;
-      default:
-        console.warn('Unknown tab header action:', action);
-    }
+  /** A collection's header was right-clicked: its own menu (open all, rename, delete). */
+  openCollectionMenu(event: { x: number; y: number; weekLabel: string }) {
+    const name = event.weekLabel;
+    const count = this.tabWeeks().find(w => w.weekLabel === name)?.videos.length ?? 0;
+    const entries: MenuEntry[] = [
+      { kind: 'header', label: name },
+      { kind: 'item', id: 'open-all', label: 'Open All in Scout', icon: 'scout', disabled: count === 0, reason: 'This collection is empty' },
+      { kind: 'item', id: 'rename', label: 'Rename Collection…', icon: 'edit' },
+      { kind: 'divider' },
+      { kind: 'item', id: 'delete', label: 'Delete Collection…', icon: 'trash', danger: true },
+    ];
+    this.menus.open({ x: event.x, y: event.y }, entries, id => {
+      if (id === 'open-all') this.openAllInScout(name);
+      else if (id === 'rename') this.openRenameDialog(name);
+      else if (id === 'delete') void this.deleteTabByName(name);
+    });
   }
 
   // ── Scoped single-collection header actions ────────────────────────────
@@ -439,52 +442,6 @@ export class TabsTabComponent {
         'Failed to Remove from Collection',
         error?.message || 'An error occurred while removing videos from the collection'
       );
-    }
-  }
-
-  /**
-   * Handle videos moved between tabs via drag-and-drop
-   */
-  async handleVideoMovedToTab(event: { videoIds: string[]; sourceTabName: string; targetTabName: string }) {
-    const { videoIds, sourceTabName, targetTabName } = event;
-
-    try {
-      // Find the source and target tabs by name
-      const sourceTab = this.allTabs().find(t => t.name === sourceTabName);
-      const targetTab = this.allTabs().find(t => t.name === targetTabName);
-
-      if (!sourceTab || !targetTab) {
-        this.notificationService.error('Error', 'Could not find source or target tab');
-        return;
-      }
-
-      // Add to the target FIRST — if this fails the videos are still safe in the
-      // source. Only once the add succeeds do we remove them from the source, so
-      // a partial failure can never drop the videos from both collections.
-      await firstValueFrom(this.tabsService.addVideosToTab(targetTab.id, videoIds));
-
-      // Remove videos from source tab
-      for (const videoId of videoIds) {
-        await firstValueFrom(this.tabsService.removeVideoFromTab(sourceTab.id, videoId));
-      }
-
-      // Reload tabs data
-      await this.loadTabsData();
-
-      // Show success notification
-      const videoText = videoIds.length === 1 ? '1 video' : `${videoIds.length} videos`;
-      this.notificationService.success(
-        'Videos Moved',
-        `Moved ${videoText} from "${sourceTabName}" to "${targetTabName}"`
-      );
-    } catch (error: any) {
-      console.error('Failed to move videos between tabs:', error);
-      this.notificationService.error(
-        'Failed to Move Videos',
-        error?.message || 'An error occurred while moving videos'
-      );
-      // Reload to ensure UI is in sync
-      await this.loadTabsData();
     }
   }
 

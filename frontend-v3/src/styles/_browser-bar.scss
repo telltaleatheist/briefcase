@@ -1,0 +1,61 @@
+// The bar across the top of a list place (Library, Collections, Archives): one row of controls on
+// the pane colour, a hairline under it. One source, so the places stay alike.
+
+@mixin browser-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--bar-height);
+  padding: 0 12px;
+  background: var(--surface-pane);
+  border-bottom: 1px solid var(--hairline);
+  min-width: 0;
+}
+
+/** The place's name in its bar. */
+@mixin bar-title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+/** Quiet facts beside it (counts, the order). */
+@mixin bar-meta {
+  font-size: var(--text-sm);
+  color: var(--ink-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+/** A thin upright rule between groups of controls. */
+@mixin bar-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--hairline-strong);
+  flex: none;
+}
+
+/** A place's empty state: an icon, a line, a sentence, centred in the pane. */
+@mixin place-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 40px 24px;
+  text-align: center;
+  color: var(--ink-dim);
+
+  .empty-icon { color: var(--ink-faint); }
+  h3 { margin: 0; font-size: var(--text-lg); font-weight: 600; color: var(--ink); }
+  p { margin: 0; max-width: 46ch; font-size: var(--text-md); line-height: 1.5; }
+}

@@ -1,4 +1,4 @@
-import { Component, OnInit, OnDestroy, signal, computed, inject } from '@angular/core';
+import { Component, OnInit, OnDestroy, ViewChild, signal, computed, inject, output } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
@@ -16,11 +16,13 @@ import { CascadeComponent } from '../cascade/cascade.component';
 import { NewTabDialogComponent } from '../new-tab-dialog/new-tab-dialog.component';
 import { VideoItem, VideoWeek } from '../../models/video.model';
 import { getApiBase } from '../../core/runtime-url';
+import { UiIconComponent } from '../../ui/icon/ui-icon.component';
+import { UiButtonComponent } from '../../ui/button/ui-button.component';
 
 @Component({
   selector: 'app-archives-tab',
   standalone: true,
-  imports: [CommonModule, FormsModule, CascadeComponent, NewTabDialogComponent],
+  imports: [CommonModule, FormsModule, CascadeComponent, NewTabDialogComponent, UiIconComponent, UiButtonComponent],
   templateUrl: './archives-tab.component.html',
   styleUrls: ['./archives-tab.component.scss']
 })
@@ -38,7 +40,17 @@ export class ArchivesTabComponent implements OnInit, OnDestroy {
   private unsubscribeAnalysisCompleted?: () => void;
   private unsubscribeVideoRenamed?: () => void;
 
+  /** The list (the workspace runs the right-click menu's items on it, as on the Library's). */
+  @ViewChild(CascadeComponent) cascade?: CascadeComponent;
+  /** A row was right-clicked: the workspace opens the Library's menu for the selection. */
+  readonly contextMenuRequested = output<{ x: number; y: number; videos: VideoItem[] }>();
+  /** A menu item's shortcut was pressed in the list. */
+  readonly menuShortcut = output<{ id: string; videos: VideoItem[] }>();
+
   urlInput = signal('');
+  /** Archive takes a web address (http or https). */
+  canArchive = computed(() => /^https?:\/\//i.test(this.urlInput().trim()));
+  archiveCount = computed(() => this.webArchiveService.archives().length);
   isLoading = signal(false);
   selectedItems = signal<Set<string>>(new Set());
 
@@ -188,7 +200,7 @@ export class ArchivesTabComponent implements OnInit, OnDestroy {
 
   async onUrlSubmit() {
     const url = this.urlInput().trim();
-    if (!url || !url.startsWith('http')) return;
+    if (!this.canArchive()) return;
 
     this.urlInput.set('');
     const result = await this.webArchiveService.captureUrl(url);
@@ -231,17 +243,6 @@ export class ArchivesTabComponent implements OnInit, OnDestroy {
         }
         break;
 
-      case 'delete':
-        if (video.id) {
-          try {
-            await firstValueFrom(this.libraryService.deleteVideo(video.id));
-            this.notificationService.success('Deleted', 'Archive deleted');
-            await this.loadData();
-          } catch (error) {
-            this.notificationService.error('Delete Failed', 'Failed to delete archive');
-          }
-        }
-        break;
 
       case 'analyzeWebpage':
         await this.analyzeWebpages(videos);
@@ -257,6 +258,12 @@ export class ArchivesTabComponent implements OnInit, OnDestroy {
         break;
 
       default:
+        // Remove from Library (the list's delete modal says how much: `delete:<mode>`).
+        if (action === 'delete' || action.startsWith('delete:')) {
+          const mode = (action.split(':')[1] || 'everything') as 'database-only' | 'file-only' | 'everything';
+          await this.deleteArchives(videos, mode);
+          break;
+        }
         // addToTab:<tabId> - add archives to an existing tab.
         if (action.startsWith('addToTab:')) {
           const tabId = action.replace('addToTab:', '');
@@ -264,6 +271,22 @@ export class ArchivesTabComponent implements OnInit, OnDestroy {
         }
         break;
     }
+  }
+
+  /** Remove every chosen page, then show the list as it now is. */
+  private async deleteArchives(videos: VideoItem[], mode: 'database-only' | 'file-only' | 'everything') {
+    const failed: string[] = [];
+    for (const v of videos) {
+      try {
+        await firstValueFrom(this.libraryService.deleteVideo(v.id, mode));
+      } catch {
+        failed.push(v.name);
+      }
+    }
+    const done = videos.length - failed.length;
+    if (done > 0) this.notificationService.success('Removed', done === 1 ? '1 archive removed' : `${done} archives removed`);
+    if (failed.length > 0) this.notificationService.error("Couldn't remove", failed.join(', '));
+    await this.loadData();
   }
 
   /**

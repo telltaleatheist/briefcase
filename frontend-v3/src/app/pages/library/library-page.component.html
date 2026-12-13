@@ -90,10 +90,17 @@
           [onSelectionChanged]="onSelectionChanged.bind(this)"
           [onVideoAction]="onVideoAction.bind(this)"
           [onPreviewRequested]="onPreviewRequested.bind(this)"
+          [rowJobs]="rowJobs()"
+          (contextMenuRequested)="openSelectionMenu($event)"
+          (menuShortcut)="onMenuShortcut($event)"
         />
 
         <!-- Archives Tab: Web page archives -->
-        <app-archives-tab *ngIf="activeTab() === 'archives'" />
+        <app-archives-tab
+          *ngIf="activeTab() === 'archives'"
+          (contextMenuRequested)="openSelectionMenu($event)"
+          (menuShortcut)="onMenuShortcut($event)"
+        />
 
         <!-- Empty state lives inside the cascade (honest three-variant version:
              empty / load-error+retry / filtered+clear) — the duplicate block
