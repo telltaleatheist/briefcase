@@ -43,6 +43,12 @@ describe('Cut Room export jobs', () => {
     expect(job.tasks[0].options['joins']).toEqual([]);
   });
 
+  it('keeping the earlier export is asked for only when chosen', () => {
+    const keep = buildExportJobs([short], { ...ctx, keepPrevious: true });
+    expect((keep[0].tasks[0].options as { keepPrevious?: boolean }).keepPrevious).toBe(true);
+    expect('keepPrevious' in buildExportJobs([short], ctx)[0].tasks[0].options).toBe(false);
+  });
+
   it('says why an empty project can\'t be exported', () => {
     expect(exportProblem(empty)).toContain('"Empty" is empty');
     expect(exportProblem(short)).toBeNull();

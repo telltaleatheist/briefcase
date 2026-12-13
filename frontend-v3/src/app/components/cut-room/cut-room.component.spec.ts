@@ -1,11 +1,13 @@
 import { NO_ERRORS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TimelineSection } from '../../models/video-editor.model';
 import { NotificationService } from '../../services/notification.service';
 import { CutRoomComponent, CutRoomEdit } from './cut-room.component';
-import { EMPTY_CUT_ROOM, NewId, addHighlights, createProject, openProject, projectsUsing } from './cut-room-model';
+import { EMPTY_CUT_ROOM, NewId, addHighlights, createProject, openProject, projectById, projectExportState, projectsUsing } from './cut-room-model';
+import { CutRoomService } from './cut-room.service';
+import { CutRoomExportDialog } from './export-dialog/cut-room-export-dialog.component';
 import { HighlightsPanelComponent } from './highlights-panel/highlights-panel.component';
 import { UiIconComponent } from '../../ui/icon/ui-icon.component';
 
@@ -99,6 +101,25 @@ describe('CutRoomComponent: adding highlights', () => {
     expect(order(edits[0])).toEqual(['b']);
     expect(edits[0].next.projects.find(p => p.name === 'Cold open')!.clips.map(c => c.sectionId)).toEqual(['b']);
     expect(edits[0].label).toBe('New Project from highlight');
+  });
+
+  it('Export sends and records the names from the window, and the keep-a-copy choice', async () => {
+    const id = openProject(withB)!.id;
+    spyOn(TestBed.inject(CutRoomService), 'libraryOf').and.returnValue('lib1');
+    spyOn(TestBed.inject(CutRoomExportDialog), 'open').and.resolveTo({ names: { [id]: 'Says "they are demons"' }, replace: false });
+    const http = TestBed.inject(HttpTestingController);
+    const done = room.export();
+    await new Promise(resolve => setTimeout(resolve));
+    const req = http.expectOne(r => r.url.endsWith('/queue/jobs/bulk'));
+    const job = req.request.body.jobs[0];
+    expect(job.tasks[0].options.name).toBe('Says "they are demons"');
+    expect(job.tasks[0].options.keepPrevious).toBe(true);
+    req.flush({});
+    await done;
+    expect(edits[0].label).toBe('Rename project');
+    const renamed = projectById(edits[0].next, id)!;
+    // Recorded as exported as renamed: the badge says Exported, not Changed.
+    expect(projectExportState(edits[edits.length - 1].next, renamed)).toBe('exported');
   });
 
   it('Add all adds everything listed, in order, as one undo step', () => {

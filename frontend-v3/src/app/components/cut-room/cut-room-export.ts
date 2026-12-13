@@ -15,6 +15,8 @@ export interface CutRoomExportContext {
    * by the time they start. (Each clip's video is found by its id, where the library says it is.)
    */
   libraryId: string;
+  /** Keep each project's earlier export and save the new one beside it (default: the new one replaces it). */
+  keepPrevious?: boolean;
   /** A video's mute sections (source seconds): each clip is silenced where it overlaps one of its video's. */
   mutesOf: (videoId: string) => readonly MuteSpan[];
 }
@@ -101,6 +103,7 @@ export function buildExportJobs(projects: readonly CutProject[], ctx: CutRoomExp
         joins: projectJoins(project),
         ...(project.connected.length ? { overlays: exportOverlays(project, ctx.mutesOf) } : {}),
         quality: 'medium',
+        ...(ctx.keepPrevious ? { keepPrevious: true } : {}),
       },
     }],
   }));

@@ -31,6 +31,7 @@ import { isTranscriptionRetryable, type WhisperRoute } from '../media/whisper.se
 import { CrucibleReadinessService, crucibleTasksIn } from '../crucible/readiness.service';
 import { sameExportInFlight } from './duplicate-export';
 import { trashFile } from '../common/utils/trash-file';
+import { UniquePathUtil } from '../common/utils/unique-path.util';
 import {
   CLOUD_LANE,
   CrucibleLanesService,
@@ -2362,7 +2363,10 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
       const outputDir = this.exportDirectory(opts.customDirectory, 'EXPORT-STORY');
       if (!outputDir) return { success: false, error: 'No active library' };
       fs.mkdirSync(outputDir, { recursive: true });
-      const outputPath = path.join(outputDir, filename);
+      // Never rendered over a file already there (another project of the same name, or its own
+      // earlier export, which is replaced below or kept as asked).
+      const wantedPath = path.join(outputDir, filename);
+      let outputPath = UniquePathUtil.resolveUniquePath(wantedPath);
 
       this.eventService.emitTaskProgress(taskId, 'export-story', 0, 'Starting export...');
       this.updateTaskProgress(job.id, 0, 'Starting export...');
@@ -2385,7 +2389,16 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
 
       // Exporting a project again replaces its previous export: done before the
       // import, so the new file can take the name it had.
-      if (opts.projectId) await this.replacePreviousExport(job, opts.projectId, outputPath, exportWarnings);
+      // Kept when asked ("create a new copy rather than overwriting the original export"):
+      // then the new one is a copy beside it, with the next free name.
+      if (opts.projectId && !opts.keepPrevious) {
+        await this.replacePreviousExport(job, opts.projectId, outputPath, exportWarnings);
+        // The earlier export was the file in the way: the new one takes its name.
+        if (outputPath !== wantedPath && !fs.existsSync(wantedPath)) {
+          await fs.promises.rename(outputPath, wantedPath);
+          outputPath = wantedPath;
+        }
+      }
 
       const imported = await this.importExport(outputPath, parentVideoId, 'EXPORT-STORY');
       if (imported.error) return { success: false, error: imported.error };

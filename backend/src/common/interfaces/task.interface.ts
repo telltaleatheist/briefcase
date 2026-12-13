@@ -191,6 +191,8 @@ export interface ExportStoryTask extends BaseTask {
     customDirectory?: string;
     /** The Cut Room project it is: the file it makes is noted there when it is done. */
     projectId?: string;
+    /** Keep the project's earlier export and save this one beside it (default: this one replaces it). */
+    keepPrevious?: boolean;
   };
 }
 

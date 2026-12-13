@@ -1107,20 +1107,23 @@ export class CutRoomComponent {
     // Held from here: a second press of Export while the window is up does nothing.
     this.exporting.set(true);
     try {
-      const names = await this.exportDialog.open(candidates.map(p => ({
+      const answer = await this.exportDialog.open(candidates.map(p => ({
         id: p.id,
         name: p.name,
         state: projectExportState(this.state(), p),
         length: projectLength(p),
       })));
-      if (!names) return;
-      // A name changed in the window renames its project (the file is named after it).
+      if (!answer) return;
+      const { names, replace } = answer;
+      // A name changed in the window renames its project (the file is named after it). Built here,
+      // from the state as renamed: the state input only catches up on the next check, so reading it
+      // back now would export (and record) the names from before the rename.
       let state = this.state();
       for (const p of candidates) if (names[p.id] && names[p.id] !== p.name) state = renameProject(state, p.id, names[p.id]);
       if (state !== this.state()) this.commit(state, candidates.length === 1 ? 'Rename project' : 'Rename projects');
-      const ready = candidates.map(p => projectById(this.state(), p.id)).filter((p): p is CutProject => !!p && !exportProblem(p));
+      const ready = candidates.map(p => projectById(state, p.id)).filter((p): p is CutProject => !!p && !exportProblem(p));
       if (!ready.length) return;
-      const jobs = buildExportJobs(ready, { videoId, libraryId, mutesOf: id => mutes.get(id) ?? [] });
+      const jobs = buildExportJobs(ready, { videoId, libraryId, mutesOf: id => mutes.get(id) ?? [], keepPrevious: !replace });
       await firstValueFrom(this.http.post(`${this.API_BASE}/queue/jobs/bulk`, { jobs, paused: false }));
       const n = jobs.length;
       const skipped = projects.length - ready.length;
@@ -1130,6 +1133,7 @@ export class CutRoomComponent {
         true,
       );
       // Not an edit (nothing to undo): a record of what was exported, so a later change shows.
+      // The state as it is now (renames included, by now), recording the projects as exported.
       this.edit.emit({ next: markExported(this.state(), ready), label: null });
     } catch (error) {
       this.errors.surfaceError("Couldn't queue the export", error);

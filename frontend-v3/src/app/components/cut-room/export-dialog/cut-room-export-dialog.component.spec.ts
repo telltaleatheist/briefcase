@@ -1,5 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { CutRoomExportDialog, CutRoomExportDialogComponent, ExportRow } from './cut-room-export-dialog.component';
+import { CutRoomExportDialog, CutRoomExportDialogComponent, ExportAnswer, ExportRow } from './cut-room-export-dialog.component';
 
 const ROWS: ExportRow[] = [
   { id: 'p1', name: 'The news report', state: 'exported', length: 125 },
@@ -8,7 +8,7 @@ const ROWS: ExportRow[] = [
 
 describe('CutRoomExportDialogComponent', () => {
   let fixture: ComponentFixture<CutRoomExportDialogComponent>;
-  let answers: Array<Record<string, string> | null>;
+  let answers: Array<ExportAnswer | null>;
   const el = () => fixture.nativeElement as HTMLElement;
   const inputs = () => Array.from(el().querySelectorAll<HTMLInputElement>('input'));
   const exportButton = () => el().querySelector<HTMLButtonElement>('.confirm-submit-btn')!;
@@ -38,10 +38,33 @@ describe('CutRoomExportDialogComponent', () => {
     expect(exportButton().textContent!.trim()).toBe('Export 2');
   });
 
-  it('Export answers the names as typed, cleaned of what a file name cannot hold', () => {
-    type(0, '  The news: report?  ');
+  it('Export answers the names as typed (quotes and all: the backend makes the file name safe), spaces tidied', () => {
+    type(0, '  The news:   "report"?  ');
     exportButton().click();
-    expect(answers).toEqual([{ p1: 'The news report', p2: 'Compares Trump' }]);
+    expect(answers).toEqual([{ names: { p1: 'The news: "report"?', p2: 'Compares Trump' }, replace: true }]);
+  });
+
+  it('a name left alone comes back exactly as it was, so the project is not renamed', () => {
+    fixture.componentRef.setInput('rows', [{ id: 'q', name: 'Israel is "God\'s prophetic calendar"', state: 'new', length: 76 }]);
+    fixture.detectChanges();
+    exportButton().click();
+    expect(answers).toEqual([{ names: { q: 'Israel is "God\'s prophetic calendar"' }, replace: true }]);
+  });
+
+  it('with an earlier export, the replace card shows, on; off, the new file is a copy', () => {
+    const card = el().querySelector<HTMLButtonElement>('.choice')!;
+    expect(card.getAttribute('aria-checked')).toBe('true');
+    card.click();
+    fixture.detectChanges();
+    expect(el().querySelector('.row .state')!.textContent).toContain('saves a new copy');
+    exportButton().click();
+    expect(answers[0]!.replace).toBe(false);
+  });
+
+  it('nothing exported before: no replace card', () => {
+    fixture.componentRef.setInput('rows', [ROWS[1]]);
+    fixture.detectChanges();
+    expect(el().querySelector('.choice')).toBeNull();
   });
 
   it('will not export a blank name or two files with one name', () => {

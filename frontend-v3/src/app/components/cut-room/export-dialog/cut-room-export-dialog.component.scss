@@ -68,6 +68,45 @@
   color: var(--status-warn);
 }
 
+// The house toggle: the whole card clicks, orange border when on (crucible-doors, add-popover's .trim-row).
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: $spacing-sm;
+  width: 100%;
+  margin-top: $spacing-md;
+  padding: $spacing-sm $spacing-md;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover { border-color: var(--text-secondary); }
+  &.on { border-color: var(--primary-orange); }
+}
+
+.box {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border: 1.5px solid var(--border-color);
+  border-radius: 4px;
+
+  .on & { background: var(--primary-orange); border-color: var(--primary-orange); color: #fff; }
+}
+
+.choice-text { display: flex; flex-direction: column; gap: 2px; }
+.choice-title { font-size: $font-size-sm; font-weight: 600; }
+.choice-sub { font-size: $font-size-xs; color: var(--text-secondary); }
+
+.state.copy { color: var(--text-secondary); }
+
 .problem {
   margin: $spacing-md 0 0;
   font-size: $font-size-xs;

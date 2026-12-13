@@ -16,15 +16,18 @@ export interface ExportRow {
   length: number;
 }
 
-/** Characters a file name can't hold (the backend drops them too). */
+/**
+ * Characters a file name can't hold. The backend drops them from the file's name; here they only
+ * count toward whether two names would make the same file. A project keeps its name as typed.
+ */
 const NOT_IN_FILE_NAMES = /[<>:"/\\|?*]/g;
 
-/** A note under a project only when exporting replaces an earlier file (a new one needs none). */
-const STATE_NOTE: Record<ProjectExportState, string | null> = {
-  new: null,
-  changed: 'Changed since its last export: this replaces that file',
-  exported: 'Exported already and unchanged: exporting again replaces that file',
-};
+/** What the window answers: the names to export as, by project id, and whether earlier exports are replaced. */
+export interface ExportAnswer {
+  names: Record<string, string>;
+  /** True: each earlier export goes to the Trash. False: it stays, and the new one is a separate copy. */
+  replace: boolean;
+}
 
 /**
  * The Cut Room's Export window (Owen, 2026-12-11: "i expected an export window to appear with the
@@ -61,11 +64,21 @@ const STATE_NOTE: Record<ProjectExportState, string | null> = {
               <span class="length">{{ formatHms(row.length) }}</span>
             </div>
             @if (note(row.state); as n) {
-              <p class="state">{{ n }}</p>
+              <p class="state" [class.copy]="!replace()">{{ n }}</p>
             }
           </li>
         }
       </ul>
+      @if (anyEarlier()) {
+        <button type="button" class="choice" role="checkbox" [class.on]="replace()" [attr.aria-checked]="replace()"
+                (click)="replace.set(!replace())">
+          <span class="box">@if (replace()) {<ui-icon name="check" [size]="12" />}</span>
+          <span class="choice-text">
+            <span class="choice-title">Replace earlier exports</span>
+            <span class="choice-sub">{{ replace() ? 'The earlier file goes to the Trash, and the new one takes its place.' : 'The earlier file stays, and the new one is saved beside it as a copy.' }}</span>
+          </span>
+        </button>
+      }
       @if (problem(); as p) {
         <p class="problem">{{ p }}</p>
       }
@@ -79,28 +92,35 @@ const STATE_NOTE: Record<ProjectExportState, string | null> = {
 })
 export class CutRoomExportDialogComponent implements AfterViewInit {
   readonly rows = input.required<readonly ExportRow[]>();
-  /** The names to export as, by project id, or null: cancelled. */
-  readonly answered = output<Record<string, string> | null>();
+  /** The names and the replace choice, or null: cancelled. */
+  readonly answered = output<ExportAnswer | null>();
 
   readonly formatHms = formatHms;
   readonly names = signal<Partial<Record<string, string>>>({});
+  /** Exporting again replaces the earlier export (on), or keeps it and saves a copy (off). */
+  readonly replace = signal(true);
+  /** Whether any of these was exported before (only then is there anything to replace). */
+  readonly anyEarlier = computed(() => this.rows().some(r => r.state !== 'new'));
   private readonly host = inject(ElementRef<HTMLElement>);
 
   /** Why Export can't go ahead as typed, or null. */
   readonly problem = computed(() => {
-    const names = this.rows().map(r => clean(this.names()[r.id] ?? r.name));
-    if (names.some(n => !n)) return 'Every file needs a name.';
+    const names = this.rows().map(r => tidy(this.names()[r.id] ?? r.name));
+    if (names.some(n => !n.replace(NOT_IN_FILE_NAMES, '').trim())) return 'Every file needs a name.';
     const seen = new Set<string>();
     for (const n of names) {
-      const key = n.toLowerCase();
+      const key = n.replace(NOT_IN_FILE_NAMES, '').replace(/\s+/g, ' ').trim().toLowerCase();
       if (seen.has(key)) return `Two files would both be called "${n}": give one another name.`;
       seen.add(key);
     }
     return null;
   });
 
+  /** A note under a project exported before (a new one needs none), saying what exporting does to that file. */
   note(state: ProjectExportState): string | null {
-    return STATE_NOTE[state];
+    if (state === 'new') return null;
+    const before = state === 'changed' ? 'Changed since its last export' : 'Exported already, unchanged';
+    return `${before}: ${this.replace() ? 'this replaces that file' : 'this saves a new copy'}`;
   }
 
   setName(id: string, value: string): void {
@@ -110,9 +130,9 @@ export class CutRoomExportDialogComponent implements AfterViewInit {
   submit(event: Event): void {
     event.preventDefault();
     if (this.problem()) return;
-    const out: Record<string, string> = {};
-    for (const r of this.rows()) out[r.id] = clean(this.names()[r.id] ?? r.name);
-    this.answered.emit(out);
+    const names: Record<string, string> = {};
+    for (const r of this.rows()) names[r.id] = tidy(this.names()[r.id] ?? r.name);
+    this.answered.emit({ names, replace: this.replace() });
   }
 
   /** The first name is focused and selected, ready to retype; Enter exports, Escape cancels. */
@@ -123,8 +143,9 @@ export class CutRoomExportDialogComponent implements AfterViewInit {
   }
 }
 
-function clean(name: string): string {
-  return name.replace(NOT_IN_FILE_NAMES, '').replace(/\s+/g, ' ').trim();
+/** A name as typed, with its spaces tidied (the project's name is this, quotes and all). */
+function tidy(name: string): string {
+  return name.replace(/\s+/g, ' ').trim();
 }
 
 /** Opens the Export window over the blurred app, as ConfirmDialogService opens a question. */
@@ -132,8 +153,8 @@ function clean(name: string): string {
 export class CutRoomExportDialog {
   private readonly overlay = inject(Overlay);
 
-  /** The names to export as, by project id, or null when cancelled (Cancel, Escape, the backdrop). */
-  open(rows: readonly ExportRow[]): Promise<Record<string, string> | null> {
+  /** The names and the replace choice, or null when cancelled (Cancel, Escape, the backdrop). */
+  open(rows: readonly ExportRow[]): Promise<ExportAnswer | null> {
     const ref = this.overlay.create({
       positionStrategy: this.overlay.position().global().centerHorizontally().centerVertically(),
       scrollStrategy: this.overlay.scrollStrategies.block(),
@@ -145,7 +166,7 @@ export class CutRoomExportDialog {
     dialog.setInput('rows', rows);
     return new Promise((resolve) => {
       let done = false;
-      const finish = (answer: Record<string, string> | null) => {
+      const finish = (answer: ExportAnswer | null) => {
         if (done) return;
         done = true;
         sub.unsubscribe();
