@@ -19,8 +19,9 @@ export interface ExportRow {
 /** Characters a file name can't hold (the backend drops them too). */
 const NOT_IN_FILE_NAMES = /[<>:"/\\|?*]/g;
 
-const STATE_NOTE: Record<ProjectExportState, string> = {
-  new: 'Not exported yet',
+/** A note under a project only when exporting replaces an earlier file (a new one needs none). */
+const STATE_NOTE: Record<ProjectExportState, string | null> = {
+  new: null,
   changed: 'Changed since its last export: this replaces that file',
   exported: 'Exported already and unchanged: exporting again replaces that file',
 };
@@ -47,19 +48,21 @@ const STATE_NOTE: Record<ProjectExportState, string> = {
         <h3 id="cut-export-title" class="confirm-modal-title">{{ rows().length === 1 ? 'Export project' : 'Export ' + rows().length + ' projects' }}</h3>
       </div>
       <p class="confirm-modal-detail">Each project becomes one file, named after it, in this week's clips folder, added to the library under this video.</p>
-      <ul class="rows">
+      <ul class="rows" tabindex="-1">
         @for (row of rows(); track row.id; let i = $index) {
           <li class="row">
-            <label class="name">
-              <span class="sr-only">File name for {{ row.name }}</span>
-              <input type="text" [value]="names()[row.id] ?? row.name" (input)="setName(row.id, $any($event.target).value)"
-                     spellcheck="false" autocomplete="off" [attr.data-first]="i === 0 ? '' : null" />
-              <span class="ext">.mp4</span>
-            </label>
-            <div class="meta">
-              <span class="state" [class.replaces]="row.state !== 'new'">{{ note(row.state) }}</span>
+            <div class="line">
+              <label class="name">
+                <span class="sr-only">File name for {{ row.name }}</span>
+                <input type="text" [value]="names()[row.id] ?? row.name" (input)="setName(row.id, $any($event.target).value)"
+                       spellcheck="false" autocomplete="off" [attr.data-first]="i === 0 ? '' : null" />
+                <span class="ext">.mp4</span>
+              </label>
               <span class="length">{{ formatHms(row.length) }}</span>
             </div>
+            @if (note(row.state); as n) {
+              <p class="state">{{ n }}</p>
+            }
           </li>
         }
       </ul>
@@ -80,7 +83,7 @@ export class CutRoomExportDialogComponent implements AfterViewInit {
   readonly answered = output<Record<string, string> | null>();
 
   readonly formatHms = formatHms;
-  readonly names = signal<Record<string, string>>({});
+  readonly names = signal<Partial<Record<string, string>>>({});
   private readonly host = inject(ElementRef<HTMLElement>);
 
   /** Why Export can't go ahead as typed, or null. */
@@ -96,7 +99,7 @@ export class CutRoomExportDialogComponent implements AfterViewInit {
     return null;
   });
 
-  note(state: ProjectExportState): string {
+  note(state: ProjectExportState): string | null {
     return STATE_NOTE[state];
   }
 

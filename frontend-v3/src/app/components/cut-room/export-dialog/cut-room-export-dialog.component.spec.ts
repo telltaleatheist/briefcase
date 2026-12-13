@@ -28,11 +28,13 @@ describe('CutRoomExportDialogComponent', () => {
 
   afterEach(() => fixture.destroy());
 
-  it('lists each project with its name, its .mp4, and whether exporting replaces an earlier file', () => {
+  it('lists each project with its name, its .mp4 and its length, and a note only where exporting replaces a file', () => {
     expect(inputs().map(i => i.value)).toEqual(['The news report', 'Compares Trump']);
-    const states = Array.from(el().querySelectorAll('.state')).map(s => s.textContent!.trim());
-    expect(states[0]).toContain('replaces that file');
-    expect(states[1]).toBe('Not exported yet');
+    const rows = el().querySelectorAll('.row');
+    expect(rows[0].querySelector('.state')!.textContent).toContain('replaces that file');
+    // A new one needs no note.
+    expect(rows[1].querySelector('.state')).toBeNull();
+    expect(rows[1].querySelector('.length')!.textContent!.trim()).toBe('00:02:02');
     expect(exportButton().textContent!.trim()).toBe('Export 2');
   });
 

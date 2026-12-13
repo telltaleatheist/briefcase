@@ -1,4 +1,6 @@
 // The confirm dialog's look (ui-confirm-dialog.component.scss), wider, with one row per project.
+// The window is the same size however many projects it lists (Owen, 2026-12-13): the list has a
+// fixed height and scrolls.
 @use '../../../../styles/variables' as *;
 
 .confirm-modal { width: min(520px, calc(100vw - 32px)); }
@@ -9,11 +11,23 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: $spacing-md;
+  gap: $spacing-sm;
+  height: min(340px, 45vh);
   overflow-y: auto;
+  // Room for the scroll bar, clear of the fields.
+  padding-right: $spacing-xs;
+  outline: none;
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  gap: $spacing-md;
 }
 
 .name {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   border: 2px solid var(--border-color);
@@ -41,18 +55,18 @@
   color: var(--text-secondary);
 }
 
-.meta {
-  display: flex;
-  justify-content: space-between;
-  gap: $spacing-md;
-  margin-top: 4px;
+.length {
+  flex: none;
   font-size: $font-size-xs;
   color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
-.state.replaces { color: var(--status-warn); }
-
-.length { font-variant-numeric: tabular-nums; }
+.state {
+  margin: 2px 0 0;
+  font-size: $font-size-xs;
+  color: var(--status-warn);
+}
 
 .problem {
   margin: $spacing-md 0 0;
