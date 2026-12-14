@@ -69,6 +69,9 @@ export class AppUpdateService {
    * work the update would stop. Answers an error in words, or null.
    */
   async update(busy: string | null): Promise<string | null> {
+    // Check again first: a release out since this copy started is the one asked about and installed
+    // (Owen, 2026-12-13: Update installed 2.2.2 when 2.3.0 was already out, then offered 2.3.0).
+    await this.client.refresh();
     const a = this.available();
     if (!a?.release || !this.api) return null;
     if (!a.canInstall) {

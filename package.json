@@ -5,7 +5,7 @@
   "asar": true,
   "main": "dist-electron/electron/main.js",
   "//version": "Always \"<major>.0.0\", changed only when Owen says to iterate: a build is <major>.<features>.<fixes>, counted from commit subjects (scripts/app-version.js).",
-  "//app-updater-pin": "RELEASED: vendor/owen-app-updater-0.3.0.tgz is the v0.3.0 release asset (github.com/telltaleatheist/app-updater, tag at 3ba17f3), byte for byte: sha256 0d344eb9d09bd222510be962c3a380ea79d62830497a399c82598aac0786e841",
+  "//app-updater-pin": "RELEASED: vendor/owen-app-updater-0.3.3.tgz is the v0.3.3 release asset (github.com/telltaleatheist/app-updater, tag at 7393ebb), byte for byte: sha256 46af04b19001d9fbcab0b97f7957ee68b1593d5d38fb000d04310330db2ce1c8",
   "scripts": {
     "postinstall": "npm run install:backend",
     "install:all": "npm install && npm run install:backend && npm run install:frontend && npm run install:electron",
@@ -109,7 +109,7 @@
   "dependencies": {
     "@ffmpeg-installer/ffmpeg": "^1.1.0",
     "@ffprobe-installer/ffprobe": "^2.1.2",
-    "@owen/app-updater": "file:vendor/owen-app-updater-0.3.0.tgz",
+    "@owen/app-updater": "file:vendor/owen-app-updater-0.3.3.tgz",
     "@types/proper-lockfile": "^4.1.4",
     "better-sqlite3": "^12.4.1",
     "electron-log": "^5.3.3",
