@@ -71,7 +71,7 @@ import { VideoWaveform } from '../fcp-look/video-waveform';
 import { CutRoomService } from '../cut-room/cut-room.service';
 import { WordSnapService, readyWords, snapUnavailableReason } from '../word-snap/word-snap.service';
 import { SNAP_KEY, SnapSide, snapActive, snapEdge } from '../word-snap/word-snap';
-import { CutRoomState, addHighlights, keptSectionIds, keptSpans, removeHighlightEverywhere, withExportsOf } from '../cut-room/cut-room-model';
+import { CutRoomState, addHighlights, keptSectionIds, keptSpans, openProject, removeHighlightEverywhere, setOpenProject, withExportsOf } from '../cut-room/cut-room-model';
 
 // Tool types for editor
 export enum EditorTool {
@@ -916,9 +916,12 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
     const state = this.cutRoomState();
     const kept = this.keptIds().has(section.id);
     const duration = this.editorState().duration;
+    // A tick goes into the open project, never the Full video one (it is the whole video): with
+    // that one open, the tick starts a new project.
+    const target = openProject(state)?.full ? setOpenProject(state, null) : state;
     const next = kept
       ? removeHighlightEverywhere(state, videoId, section.id)
-      : addHighlights(state, [{
+      : addHighlights(target, [{
           id: section.id, videoId, startTime: section.startTime, endTime: section.endTime,
           description: section.description, category: section.category,
         }], () => duration);

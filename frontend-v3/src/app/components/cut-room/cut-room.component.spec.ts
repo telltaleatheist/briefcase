@@ -31,6 +31,7 @@ describe('CutRoomComponent: adding highlights', () => {
   let fixture: ComponentFixture<CutRoomComponent>;
   let room: CutRoomComponent;
   let edits: CutRoomEdit[];
+  let fullAdded: CutRoomEdit[];
 
   const start = createProject(EMPTY_CUT_ROOM, 'p1', 'Cold open');
   const withB = addHighlights(start, [{ ...ROWS[1], videoId: 'v1' }], () => 600, null, ids());
@@ -56,6 +57,18 @@ describe('CutRoomComponent: adding highlights', () => {
     edits = [];
     room.edit.subscribe(e => edits.push(e));
     fixture.detectChanges();
+    // The first look adds the Full video project (tested below); the tests after it start from here.
+    fullAdded = edits.splice(0);
+  });
+
+  it('adds the Full video project once the video\'s length is known: first, the whole video, not an undo step', () => {
+    expect(fullAdded.length).toBe(1);
+    expect(fullAdded[0].label).toBeNull();
+    const full = fullAdded[0].next.projects[0];
+    expect(full).toEqual(jasmine.objectContaining({ full: true }));
+    expect(full.clips.map(c => [c.in, c.out])).toEqual([[0, 600]]);
+    // The project that was open stays open.
+    expect(fullAdded[0].next.openProjectId).toBe('p1');
   });
 
   afterEach(() => fixture.destroy());

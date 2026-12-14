@@ -42,6 +42,17 @@
  * video with no sound adds nothing to the mix; when the storyline has no
  * sound but a connected clip does, the mix is laid over silence the length
  * of the file.
+ *
+ * Framing (the Cut Room's Transform; Owen, 2026-12-13: a video that went to
+ * TikTok and back is "a tiny square inside a larger square", so zoom in and
+ * move it up): a piece or connected clip with a FRAMING is scaled by its zoom
+ * (1 = fitted whole in the file's picture, as without one) and its centre moved
+ * by x and y (shares of the file's width and height), then cropped to the
+ * picture; what it leaves uncovered is black (a connected clip: clear, so the
+ * storyline shows there). A render with a SHAPE (width / height) makes a file
+ * of that shape: its short side is the first source's short side. The Cut
+ * Room's preview places the picture by the same rule (frameBox), so the file
+ * looks as the preview did.
  */
 
 export type StoryJoin = 'fade' | 'cut' | 'crossfade';
@@ -65,7 +76,20 @@ export interface StoryPiece {
   source?: number;
   /** Parts of its source to silence, wherever they fall in it (source seconds). */
   muteSections?: StoryMute[];
+  /** Its zoom and position in the picture (absent: fitted whole, centred). */
+  framing?: StoryFraming;
 }
+
+/** A clip's zoom (1 = fitted whole) and the move of its centre (shares of the picture's width and height). */
+export interface StoryFraming {
+  zoom: number;
+  x: number;
+  y: number;
+}
+
+/** The zoom a framing may have (the Cut Room holds its slider to the same). */
+export const MIN_ZOOM = 0.1;
+export const MAX_ZOOM = 10;
 
 /** A video the pieces are from, as probed. */
 export interface StorySource {
@@ -96,6 +120,8 @@ export interface StoryOverlay {
   lane: number;
   /** Parts of its source to silence (source seconds). */
   muteSections?: StoryMute[];
+  /** Its zoom and position over the storyline (absent: fitted whole, covering it). */
+  framing?: StoryFraming;
 }
 
 export interface StoryRender {
@@ -109,6 +135,8 @@ export interface StoryRender {
   overlays?: StoryOverlay[];
   /** x264 CRF (18 / 23 / 28 for high / medium / low, as export-clip). */
   crf: number;
+  /** The file's shape, width / height (absent: the first source's own). */
+  shape?: number;
 }
 
 /** Sound every piece is set to when the pieces come from more than one video. */
@@ -142,6 +170,30 @@ export function storyProblem(pieces: StoryPiece[], joins: StoryJoin[]): string |
     }
   }
   return null;
+}
+
+/** Why a framing can't be used, or null when it can (absent is fine). */
+export function framingProblem(f: StoryFraming | undefined, what: string): string | null {
+  if (f === undefined || f === null) return null;
+  if (!Number.isFinite(f.zoom) || f.zoom < MIN_ZOOM || f.zoom > MAX_ZOOM) return `${what} has a zoom out of range (${String(f.zoom)})`;
+  if (!Number.isFinite(f.x) || !Number.isFinite(f.y) || Math.abs(f.x) > 10 || Math.abs(f.y) > 10) return `${what} is moved out of range`;
+  return null;
+}
+
+/** Why this render's shape or framings can't be used, or null. */
+export function framingProblems(render: Pick<StoryRender, 'pieces' | 'overlays' | 'shape'>): string | null {
+  return (
+    shapeProblem(render.shape) ??
+    render.pieces.map((p, i) => framingProblem(p.framing, `Clip ${i + 1}`)).find(Boolean) ??
+    (render.overlays ?? []).map((o, i) => framingProblem(o.framing, `Connected clip ${i + 1}`)).find(Boolean) ??
+    null
+  );
+}
+
+/** Why a shape can't be used, or null (absent is fine). */
+export function shapeProblem(shape: number | undefined): string | null {
+  if (shape === undefined || shape === null) return null;
+  return Number.isFinite(shape) && shape >= 0.2 && shape <= 5 ? null : `Unknown picture shape (${String(shape)})`;
 }
 
 /** A connected clip shorter than this in the file (once cut off at the storyline's end) is left out. */
@@ -262,6 +314,77 @@ export function buildStoryFiltergraph(render: StoryRender): { graph: string; vid
   return layOverlays(render, story, overlays);
 }
 
+/** A framing that changes nothing (fitted whole, centred). */
+const isPlain = (f: StoryFraming | undefined) => !f || (f.zoom === 1 && f.x === 0 && f.y === 0);
+
+/** The file is framed: it has its own shape, or some clip is zoomed or moved. */
+function isFramed(render: StoryRender): boolean {
+  return render.shape !== undefined || render.pieces.some((p) => !isPlain(p.framing)) || (render.overlays ?? []).some((o) => !isPlain(o.framing));
+}
+
+/** The file's picture size: the first source's, or, with a shape, that shape on its short side. */
+export function storyFrameSize(render: StoryRender): { w: number; h: number } | null {
+  const first = render.sources[0];
+  if (!first?.width || !first?.height) return null;
+  if (render.shape === undefined) return { w: even(first.width), h: even(first.height) };
+  const short = Math.min(first.width, first.height);
+  return render.shape >= 1 ? { w: even(short * render.shape), h: even(short) } : { w: even(short), h: even(short / render.shape) };
+}
+
+/**
+ * Where a picture of `source` size sits in a `frame`, by its framing: its scaled size and its top
+ * left corner (which may be outside the frame). The Cut Room's frameBox is this rule in shares.
+ */
+export function framedBox(
+  source: { w: number; h: number },
+  frame: { w: number; h: number },
+  framing: StoryFraming | undefined,
+): { w: number; h: number; left: number; top: number } {
+  const f = framing ?? { zoom: 1, x: 0, y: 0 };
+  const scale = Math.min(frame.w / source.w, frame.h / source.h) * f.zoom;
+  const w = source.w * scale;
+  const h = source.h * scale;
+  return { w, h, left: (frame.w - w) / 2 + f.x * frame.w, top: (frame.h - h) / 2 + f.y * frame.h };
+}
+
+/** Even, allowing 0 (crop and pad offsets). */
+const even0 = (n: number) => Math.max(0, Math.round(n / 2) * 2);
+
+/**
+ * The filters that frame one clip's picture in the file: scaled, cropped to what falls inside,
+ * padded out to the frame (black, or clear for a connected clip over the storyline).
+ */
+function framePicture(render: StoryRender, source: StorySource, framing: StoryFraming | undefined, clear: boolean): string[] {
+  const frame = storyFrameSize(render);
+  const v: string[] = [];
+  if (frame && source?.width && source?.height) {
+    const box = framedBox({ w: source.width, h: source.height }, frame, framing);
+    const sw = even(box.w);
+    const sh = even(box.h);
+    // The part of the scaled picture inside the frame (at least a sliver, so the chain stays valid).
+    const cx = Math.min(even0(-box.left), sw - 2);
+    const cy = Math.min(even0(-box.top), sh - 2);
+    const px = Math.min(even0(box.left), frame.w - 2);
+    const py = Math.min(even0(box.top), frame.h - 2);
+    // Every term is even, so these are too.
+    const cw = Math.max(2, Math.min(sw - cx, frame.w - px));
+    const ch = Math.max(2, Math.min(sh - cy, frame.h - py));
+    v.push(`scale=${sw}:${sh}`, 'setsar=1', `crop=${cw}:${ch}:${cx}:${cy}`);
+    if (clear) v.push('format=yuva420p');
+    v.push(`pad=${frame.w}:${frame.h}:${px}:${py}:color=${clear ? 'black@0' : 'black'}`);
+  } else if (frame) {
+    v.push(`scale=${frame.w}:${frame.h}:force_original_aspect_ratio=decrease`, `pad=${frame.w}:${frame.h}:(ow-iw)/2:(oh-ih)/2`, 'setsar=1');
+  }
+  const fps = render.sources[0]?.fps;
+  if (fps) v.push(`fps=${fps}`);
+  return v;
+}
+
+/** The picture chain for one clip: framed (framePicture) when the file is, else fitted (fitPicture). */
+function pictureOf(render: StoryRender, clip: StoryPiece | StoryOverlay, clear: boolean): string[] {
+  return isFramed(render) ? framePicture(render, render.sources[clip.source ?? 0], clip.framing, clear) : fitPicture(render);
+}
+
 /** The picture and sound chain every source's footage goes through to look and sound like the file. */
 function fitPicture(render: StoryRender): string[] {
   const first = render.sources[0];
@@ -303,7 +426,9 @@ function layOverlays(
     const at = sec(overlay.at);
     if (overlay.lane > 0) {
       // Fitted like a piece, held to its length, then moved to its time in the file.
-      const v = ['setpts=PTS-STARTPTS', ...fitPicture(render), `trim=duration=${sec(length)}`, `setpts=PTS-STARTPTS+${at}/TB`, 'format=yuv420p', 'settb=AVTB'];
+      // A framed one keeps its clear surround (yuva), so the storyline shows where it does not reach.
+      const framed = isFramed(render);
+      const v = ['setpts=PTS-STARTPTS', ...pictureOf(render, overlay, true), `trim=duration=${sec(length)}`, `setpts=PTS-STARTPTS+${at}/TB`, framed ? 'format=yuva420p' : 'format=yuv420p', 'settb=AVTB'];
       chains.push(`[${input}:v]${v.join(',')}[ov${k}]`);
       chains.push(`[${video}][ov${k}]overlay=eof_action=pass:repeatlast=0[ob${k}]`);
       video = `ob${k}`;
@@ -337,7 +462,6 @@ function buildStorylineGraph(render: StoryRender): { graph: string; video: strin
   const { pieces, joins } = render;
   const hasAudio = storyHasAudio(render);
   const mixed = isMixed(render);
-  const fit = fitPicture(render);
   const silences = silentInputs(render);
   const chains: string[] = [];
 
@@ -353,7 +477,7 @@ function buildStorylineGraph(render: StoryRender): { graph: string; video: strin
     // Cut Room's length is only right when each piece is as long as it says.
     // settb last, so every link the joins meet has the same timebase (fps
     // leaves 1/fps, concat and xfade refuse to mix them).
-    const v = ['setpts=PTS-STARTPTS', ...fit];
+    const v = ['setpts=PTS-STARTPTS', ...pictureOf(render, piece, false)];
     v.push(`trim=duration=${sec(len)}`, 'setpts=PTS-STARTPTS', 'format=yuv420p');
     if (fadeIn) v.push(`fade=t=in:st=0:d=${JOIN_SECONDS}`);
     if (fadeOut) v.push(`fade=t=out:st=${fadeOutAt}:d=${JOIN_SECONDS}`);
@@ -412,7 +536,7 @@ const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
 
 /** The whole ffmpeg argument list for a project (without the binary). */
 export function buildStoryArgs(render: StoryRender): string[] {
-  const problem = storyProblem(render.pieces, render.joins) ?? overlayProblem(render.overlays, render.pieces, render.joins);
+  const problem = storyProblem(render.pieces, render.joins) ?? overlayProblem(render.overlays, render.pieces, render.joins) ?? framingProblems(render);
   if (problem) throw new Error(problem);
   if (!render.sources.length) throw new Error('A project needs the video its clips are from');
   render.pieces.forEach((p, i) => {

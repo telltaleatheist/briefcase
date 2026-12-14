@@ -4,7 +4,10 @@ import {
   buildStoryArgs,
   buildStoryFiltergraph,
   fileHasAudio,
+  framedBox,
+  framingProblems,
   mutesInPiece,
+  storyFrameSize,
   overlayLength,
   overlayProblem,
   storyDuration,
@@ -335,5 +338,58 @@ describe('connected clips (lanes above and below the storyline)', () => {
 
   it('leaves a project with no connected clips exactly as before', () => {
     expect(buildStoryFiltergraph(render(['cut'], { overlays: [] }))).toEqual(buildStoryFiltergraph(render(['cut'])));
+  });
+});
+
+describe('framing: a clip zoomed and moved in the picture, and the file\'s shape', () => {
+  it('without a shape or framing, the graph is as it was (no crop, no pad)', () => {
+    const { graph } = buildStoryFiltergraph(render([]));
+    expect(graph).not.toContain('crop=');
+    expect(graph).not.toContain('pad=');
+  });
+
+  it('places the picture by its zoom and move: fitted whole at zoom 1, centre moved by shares of the frame', () => {
+    const frame = { w: 1920, h: 1080 };
+    expect(framedBox({ w: 1920, h: 1080 }, frame, undefined)).toEqual({ w: 1920, h: 1080, left: 0, top: 0 });
+    // Zoomed 2x and moved up a quarter of the height: twice the size, centred, then 270 px up.
+    expect(framedBox({ w: 1920, h: 1080 }, frame, { zoom: 2, x: 0, y: -0.25 })).toEqual({ w: 3840, h: 2160, left: -960, top: -540 - 270 });
+    // A 16:9 picture in a 9:16 frame fits its width at zoom 1.
+    const tall = framedBox({ w: 1920, h: 1080 }, { w: 1080, h: 1920 }, undefined);
+    expect(tall.w).toBeCloseTo(1080);
+    expect(tall.top).toBeCloseTo((1920 - 607.5) / 2);
+  });
+
+  it('a shape makes the file that shape on the source\'s short side', () => {
+    expect(storyFrameSize(render([], { shape: 9 / 16 }))).toEqual({ w: 1080, h: 1920 });
+    expect(storyFrameSize(render([], { shape: 1 }))).toEqual({ w: 1080, h: 1080 });
+    expect(storyFrameSize(render([]))).toEqual({ w: 1920, h: 1080 });
+  });
+
+  it('a zoomed clip is scaled, cropped to the frame and padded black (the TikTok box made to fill the frame)', () => {
+    const r = render([], { pieces: [{ ...P(100, 110), framing: { zoom: 2, x: 0, y: -0.25 } }] });
+    const { graph } = buildStoryFiltergraph(r);
+    // 3840x2160, cropped to the 1920x1080 inside: from x 960, y 540+270, placed at the frame's corner.
+    expect(graph).toContain('scale=3840:2160,setsar=1,crop=1920:1080:960:810,pad=1920:1080:0:0:color=black');
+    expect(graph).toContain('fps=30000/1001');
+  });
+
+  it('every clip of a framed file is framed to the same size, so the joins still meet', () => {
+    const r = render(['crossfade'], { shape: 9 / 16 });
+    const { graph } = buildStoryFiltergraph(r);
+    expect(graph.match(/pad=1080:1920:/g)?.length).toBe(2);
+  });
+
+  it('a framed connected clip keeps a clear surround, so the storyline shows around it', () => {
+    const r = render([], { overlays: [{ startTime: 0, endTime: 3, at: 1, lane: 1, framing: { zoom: 0.5, x: 0.25, y: 0.25 } }] });
+    const { graph } = buildStoryFiltergraph(r);
+    expect(graph).toContain('format=yuva420p,pad=1920:1080:');
+    expect(graph).toContain(':color=black@0');
+  });
+
+  it('refuses a zoom or shape out of range', () => {
+    expect(framingProblems({ pieces: [{ ...P(0, 1), framing: { zoom: 0, x: 0, y: 0 } }] })).toContain('zoom');
+    expect(framingProblems({ pieces: [P(0, 1)], shape: 0 })).toContain('shape');
+    expect(framingProblems({ pieces: [{ ...P(0, 1), framing: { zoom: 2, x: 0.1, y: -0.2 } }], shape: 9 / 16 })).toBeNull();
+    expect(() => buildStoryArgs(render([], { shape: Number.NaN }))).toThrow();
   });
 });

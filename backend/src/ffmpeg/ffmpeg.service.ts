@@ -30,6 +30,7 @@ import {
   storyDuration,
   storyProblem,
   overlayProblem,
+  framingProblems,
   type StoryJoin,
   type StoryOverlay,
   type StoryPiece,
@@ -1221,11 +1222,13 @@ export class FfmpegService {
     /** Connected clips (lanes above and below the storyline); a `source` is an index into sourcePaths. */
     overlays?: StoryOverlay[];
     crf: number;
+    /** The file's shape, width / height (absent: the first source's own). */
+    shape?: number;
     jobId?: string;
     onProgress?: (percent: number) => void;
   }): Promise<{ duration: number; fileSize: number }> {
     this.ensureFfmpegReady();
-    const problem = storyProblem(request.pieces, request.joins) ?? overlayProblem(request.overlays, request.pieces, request.joins);
+    const problem = storyProblem(request.pieces, request.joins) ?? overlayProblem(request.overlays, request.pieces, request.joins) ?? framingProblems(request);
     if (problem) throw new Error(problem);
 
     const sources: StorySource[] = [];
@@ -1261,6 +1264,7 @@ export class FfmpegService {
       joins: request.joins,
       overlays: request.overlays,
       crf: request.crf,
+      shape: request.shape,
     });
     const duration = storyDuration(request.pieces, request.joins);
     const processId = `story-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;

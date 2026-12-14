@@ -9,7 +9,7 @@ import { migrateAnalysisSectionsRanker } from './ranker-migration';
 import { migrateChaptersOutline } from './chapter-outline';
 import { removeEditorRows, restoreEditorRows, updateSectionText, type EditorRowIds, type EditorRows } from './editor-rows';
 import { sweepOrphans } from './orphan-sweep';
-import { migrateCutRoomConnected, migrateCutRoomNamed, migrateCutRoomProjects, readCutRoom, readCutRoomExport, recordCutRoomExport, writeCutRoom, type StoredCutRoom } from './cut-room';
+import { migrateCutRoomConnected, migrateCutRoomFraming, migrateCutRoomNamed, migrateCutRoomProjects, readCutRoom, readCutRoomExport, recordCutRoomExport, writeCutRoom, type StoredCutRoom } from './cut-room';
 import { deleteTranscriptWords, ensureTranscriptWordsTable, readTranscriptWords, writeTranscriptWords, type StoredWords, type TimedWord, type WordSource } from './transcript-words';
 import { FilenameDateUtil } from '../common/utils/filename-date.util';
 import {
@@ -2194,6 +2194,21 @@ export class DatabaseService {
       if (migrateCutRoomNamed(db)) {
         this.saveDatabase();
         this.logger.log('Migration complete: cut_room_projects.named added');
+      }
+    } catch (migrationError: any) {
+      throw new Error(
+        `Library database migration failed: ${migrationError?.message || 'Unknown error'}. ` +
+        `Loading was aborted because continuing with an out-of-date schema would corrupt data. ` +
+        `Check that the library volume is mounted and writable, then reopen the library.`,
+      );
+    }
+
+    // Migration 39: the Cut Room's framing (a clip's zoom and position), a
+    // project's file shape and the Full video project (database/cut-room.ts).
+    try {
+      if (migrateCutRoomFraming(db)) {
+        this.saveDatabase();
+        this.logger.log('Migration complete: Cut Room framing, shape and Full video added');
       }
     } catch (migrationError: any) {
       throw new Error(

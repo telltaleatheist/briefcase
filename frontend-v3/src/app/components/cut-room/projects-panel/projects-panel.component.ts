@@ -20,6 +20,8 @@ export interface ProjectRow {
   strip: string[];
   open: boolean;
   picked: boolean;
+  /** The Full video project: the whole video, pinned first, never deleted. */
+  full: boolean;
 }
 
 const STATE_LABEL: Record<ProjectExportState, string> = { new: 'New', exported: 'Exported', changed: 'Changed' };

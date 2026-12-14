@@ -86,6 +86,8 @@
 
   &:hover { border-color: var(--text-secondary); }
   &.on { border-color: var(--primary-orange); }
+  // Replacing the original: the warning colour when ticked.
+  &.danger.on { border-color: var(--error); }
 }
 
 .box {

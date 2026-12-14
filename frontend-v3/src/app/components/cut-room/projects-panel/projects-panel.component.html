@@ -13,6 +13,7 @@
          [class.drop-target]="dropTargetId() === row.id && !row.open"
          [class.open]="row.open"
          [class.picked]="row.picked"
+         [class.full]="row.full"
          [attr.aria-selected]="row.open || row.picked"
          [title]="row.auto ? row.name + ' (named after its first clip; rename to name it yourself)' : row.name"
          (click)="onRowClick(row, $event)"
@@ -20,7 +21,9 @@
          (dblclick)="startRename.emit(row.id)"
          (contextmenu)="onRowMenu(row, $event)">
       <span class="pico" aria-hidden="true">
-        @if (row.strip.length) {
+        @if (row.full) {
+          <ui-icon name="film" [size]="14" />
+        } @else if (row.strip.length) {
           <span class="strip">
             @for (color of row.strip; track $index) {
               <i [style.background]="color"></i>
@@ -42,7 +45,9 @@
           <div class="name" [class.auto]="row.auto">{{ row.name }}</div>
         }
         <div class="meta tc">
-          @if (row.clipCount) {
+          @if (row.full) {
+            Full video · {{ formatHms(row.length) }}{{ row.clipCount > 1 ? ' · ' + row.clipCount + ' clips' : '' }}
+          } @else if (row.clipCount) {
             {{ row.clipCount }} clip{{ row.clipCount === 1 ? '' : 's' }} · {{ formatHms(row.length) }}
           } @else {
             Empty

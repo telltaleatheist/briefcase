@@ -14,6 +14,8 @@ export interface ExportRow {
   state: ProjectExportState;
   /** How long it plays (seconds). */
   length: number;
+  /** The Full video project, untrimmed: its export can replace the video file itself. */
+  canReplaceSource?: boolean;
 }
 
 /**
@@ -27,6 +29,8 @@ export interface ExportAnswer {
   names: Record<string, string>;
   /** True: each earlier export goes to the Trash. False: it stays, and the new one is a separate copy. */
   replace: boolean;
+  /** Only when a row can: its export replaces the video file itself (asked again before it is queued). */
+  replaceSource?: boolean;
 }
 
 /**
@@ -63,8 +67,10 @@ export interface ExportAnswer {
               </label>
               <span class="length">{{ formatHms(row.length) }}</span>
             </div>
-            @if (note(row.state); as n) {
-              <p class="state" [class.copy]="!replace()">{{ n }}</p>
+            @if (row.canReplaceSource && replaceSource()) {
+              <p class="state">Replaces the original video file: the name is kept from the original</p>
+            } @else if (note(row.state)) {
+              <p class="state" [class.copy]="!replace()">{{ note(row.state) }}</p>
             }
           </li>
         }
@@ -76,6 +82,19 @@ export interface ExportAnswer {
           <span class="choice-text">
             <span class="choice-title">Replace earlier exports</span>
             <span class="choice-sub">{{ replace() ? 'The earlier file goes to the Trash, and the new one takes its place.' : 'The earlier file stays, and the new one is saved beside it as a copy.' }}</span>
+          </span>
+        </button>
+      }
+      @if (anyReplaceable()) {
+        <!-- Owen, 2026-12-13: overwriting the video "with a checkbox and a second extra 'are you sure' dialog". -->
+        <button type="button" class="choice danger" role="checkbox" [class.on]="replaceSource()" [attr.aria-checked]="replaceSource()"
+                (click)="replaceSource.set(!replaceSource())">
+          <span class="box">@if (replaceSource()) {<ui-icon name="check" [size]="12" />}</span>
+          <span class="choice-text">
+            <span class="choice-title">Replace the original video</span>
+            <span class="choice-sub">{{ replaceSource()
+              ? 'The new file takes the video\'s place and keeps its transcript, analysis and highlights. The original goes to the Trash.'
+              : 'Off: the full video is saved as a new file, and the original stays as it is.' }}</span>
           </span>
         </button>
       }
@@ -99,6 +118,10 @@ export class CutRoomExportDialogComponent implements AfterViewInit {
   readonly names = signal<Partial<Record<string, string>>>({});
   /** Exporting again replaces the earlier export (on), or keeps it and saves a copy (off). */
   readonly replace = signal(true);
+  /** The Full video's export replaces the video file itself (off unless ticked). */
+  readonly replaceSource = signal(false);
+  /** Whether one of these can replace the video file (the Full video project, untrimmed). */
+  readonly anyReplaceable = computed(() => this.rows().some(r => r.canReplaceSource));
   /** Whether any of these was exported before (only then is there anything to replace). */
   readonly anyEarlier = computed(() => this.rows().some(r => r.state !== 'new'));
   private readonly host = inject(ElementRef<HTMLElement>);
@@ -132,7 +155,7 @@ export class CutRoomExportDialogComponent implements AfterViewInit {
     if (this.problem()) return;
     const names: Record<string, string> = {};
     for (const r of this.rows()) names[r.id] = tidy(this.names()[r.id] ?? r.name);
-    this.answered.emit({ names, replace: this.replace() });
+    this.answered.emit({ names, replace: this.replace(), ...(this.anyReplaceable() ? { replaceSource: this.replaceSource() } : {}) });
   }
 
   /** The first name is focused and selected, ready to retype; Enter exports, Escape cancels. */

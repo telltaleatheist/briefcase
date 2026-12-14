@@ -13,7 +13,9 @@ import { ElectronService } from '../../services/electron.service';
 import { MenuOverlayService } from '../../ui/menu/menu-overlay.service';
 import { MenuEntry } from '../../ui/menu/menu-entry';
 import { UiIconComponent } from '../../ui/icon/ui-icon.component';
+import { ConfirmDialogService } from '../../ui/confirm/confirm-dialog.service';
 import {
+  ClipFraming, ConnectedClip, FULL_VIDEO_ID, PROJECT_SHAPES, ProjectShape, canReplaceSource, isPlainFraming, setFraming, setShape, shapeRatio, withFullVideo,
   CutProject, CutRoomState, EMPTY_CUT_ROOM, JOIN_KINDS, JOIN_LABEL, JOIN_NAME, JoinKind, MIN_CLIP_SECONDS, PlacedClip, PlacedConnected, ProjectClip,
   ProjectExportState, SourcedHighlight, TimelineLayout, addHighlights, addSource, allClips, bladeTargets, clipOrder, commonJoin, connectHighlights, connectedAt,
   copySelection, copyToProject, createProject, deleteProjects, duplicateProjects, hasCopied, joinProblem, joinTargets, layoutProject,
@@ -29,6 +31,7 @@ import { CutRoomSourcesService, PickableVideo } from './cut-room-sources.service
 import { WordSnapService, readyWords, snapUnavailableReason } from '../word-snap/word-snap.service';
 import { SNAP_KEY, WordTimes } from '../word-snap/word-snap';
 import { previewLookAt } from './preview-look';
+import { FrameBox, clampZoom, fillZoom, frameBox, keepInFrame } from './framing';
 import { carryPlayhead, clipIndexAt, loadPlayThrough, loadSkimming, nextClipIndex, playStartTime, savePlayThrough, saveSkimming } from './playback';
 import { SkimMotion, skimMoved, skimStep } from './skimmer';
 import { CutTimelineComponent, ProjectEdit, TimelineDrop, TimelineTool } from './timeline/cut-timeline.component';
@@ -137,6 +140,7 @@ export class CutRoomComponent {
   private wordSnap = inject(WordSnapService);
   private clipboard = inject(CutRoomClipboard);
   private host = inject(ElementRef<HTMLElement>);
+  private confirm = inject(ConfirmDialogService);
   private readonly API_BASE = getApiBase();
 
   readonly videoId = input<string | null>(null);
@@ -229,6 +233,22 @@ export class CutRoomComponent {
   /** The import picker's last list, for the step's name. */
   private pickable: PickableVideo[] = [];
 
+  // ── Framing (Transform) and the picture's shape ───────────────────────────
+  /** Each video's picture shape (width / height), as its media reports once loaded. */
+  private readonly ratios = signal<ReadonlyMap<string, number>>(new Map());
+  /** The storyline clip the preview shows: its video and framing place the picture. */
+  private readonly shownClip = signal<ProjectClip | null>(null);
+  /**
+   * Transform on (Owen, 2026-12-13: a video that went to TikTok and back is "a tiny square inside a
+   * larger square"; zoom in and move it up): the picture is dragged to move it, scrolled to zoom.
+   */
+  readonly transforming = signal(false);
+  /** A drag of the picture: where it started, the framing then, and the state the undo step goes back to. */
+  private framingDrag: { x: number; y: number; w: number; h: number; start: ClipFraming; before: CutRoomState; moved: boolean } | null = null;
+  /** A zoom by scrolling or the slider: the state its undo step goes back to, and the pause that ends it. */
+  private zoomBefore: CutRoomState | null = null;
+  private zoomTimer = 0;
+
   // ── Derived ───────────────────────────────────────────────────────────────
   readonly project = computed(() => openProject(this.state()));
   readonly layout = computed(() => layoutProject(this.project()));
@@ -243,6 +263,47 @@ export class CutRoomComponent {
     return held ? carryPlayhead(held, this.layout(), t)?.time ?? t : t;
   });
   readonly projectLength = computed(() => this.layout().duration);
+  /** The picture's shape (width / height): the open project's, else its first clip's video's own. */
+  readonly frameRatio = computed(() => {
+    const p = this.project();
+    if (p?.shape) return shapeRatio(p.shape);
+    const first = p?.clips[0];
+    return (first && this.ratios().get(first.videoId)) || 16 / 9;
+  });
+  readonly shapeLabel = computed(() => this.project()?.shape ?? 'Original shape');
+  /** The project is framed (a shape of its own, or a clip zoomed or moved): the export frames every clip. */
+  private readonly framed = computed(() => {
+    const p = this.project();
+    return !!p && (!!p.shape || allClips(p).some(c => !isPlainFraming(c.framing)));
+  });
+  /** Where the preview's picture sits in the frame (shares of it). */
+  readonly mainBox = computed<FrameBox>(() => {
+    const c = this.shownClip();
+    return frameBox(c ? this.ratioOf(c.videoId) : 16 / 9, this.frameRatio(), c?.framing);
+  });
+  /** The clip Transform frames: the one selected clip, else the storyline clip under the playhead. */
+  readonly framingTarget = computed<ProjectClip | ConnectedClip | null>(() => {
+    const p = this.project();
+    if (!p) return null;
+    const sel = [...this.selectedIds()];
+    if (sel.length === 1) {
+      const c = allClips(p).find(k => k.id === sel[0]);
+      if (c) return c;
+    }
+    const layout = this.layout();
+    return layout.clips[clipIndexAt(layout, this.playheadTime())]?.clip ?? null;
+  });
+  /** The framed clip's picture in the frame (its outline, while Transform is on). */
+  readonly targetBox = computed<FrameBox | null>(() => {
+    const c = this.framingTarget();
+    return c ? frameBox(this.ratioOf(c.videoId), this.frameRatio(), c.framing) : null;
+  });
+  readonly targetZoom = computed(() => this.framingTarget()?.framing?.zoom ?? 1);
+  readonly targetLabel = computed(() => {
+    const c = this.framingTarget();
+    if (!c) return '';
+    return this.project()?.full && !c.sectionId ? 'the full video' : `"${c.text || 'this clip'}"`;
+  });
   readonly selectedIds = computed<ReadonlySet<string>>(() => {
     const p = this.project();
     const sel = this.selectedClips();
@@ -276,6 +337,7 @@ export class CutRoomComponent {
       strip: p.clips.slice(0, STRIP_CLIPS).map(colorOf),
       open: p.id === state.openProjectId,
       picked: picked.has(p.id),
+      full: !!p.full,
     }));
   });
 
@@ -438,6 +500,21 @@ export class CutRoomComponent {
     effect(() => {
       this.volume();
       untracked(() => this.applyLook());
+    }, { allowSignalWrites: true });
+
+    // The Full video project (the whole video, first, never deleted) is there once the video's
+    // length is known; with nothing open, it opens. Not an undo step: it was always meant to be there.
+    effect(() => {
+      const videoId = this.videoId();
+      const duration = this.duration();
+      const state = this.state();
+      if (!videoId || !this.ready() || !(duration > 0)) return;
+      const title = this.videoTitle();
+      untracked(() => {
+        let next = withFullVideo(state, videoId, duration, title || 'Full video');
+        if (next !== state && !next.openProjectId) next = setOpenProject(next, FULL_VIDEO_ID);
+        this.commit(next, null);
+      });
     });
 
     // The File menu's Export… is on while the Cut Room is showing, and comes here.
@@ -445,6 +522,7 @@ export class CutRoomComponent {
     const stopMenu = this.electron.onCutRoomExport(() => this.zone.run(() => void this.export()));
     destroyRef.onDestroy(() => {
       cancelAnimationFrame(this.skimRaf);
+      clearTimeout(this.zoomTimer);
       stopMenu();
       this.electron.setCutRoomShowing(false);
       this.menus.close();
@@ -588,7 +666,9 @@ export class CutRoomComponent {
       { kind: 'item', id: 'export', label: n > 1 ? `Export ${n} Projects…` : 'Export…', shortcut: '⌘E', icon: 'export' },
       ...(exported ? [{ kind: 'item' as const, id: 'reveal', label: 'Show exported file in Finder', icon: 'folder' as const }] : []),
       { kind: 'divider' },
-      { kind: 'item', id: 'delete', label: n > 1 ? `Delete ${n} Projects` : 'Delete Project', shortcut: '⌘⌫', danger: true },
+      // The Full video project can't be deleted (with others picked, the others go).
+      { kind: 'item', id: 'delete', label: n > 1 ? `Delete ${n} Projects` : 'Delete Project', shortcut: '⌘⌫', danger: true,
+        disabled: targets.every(p => p.full), reason: 'The Full video project is the video itself: it stays' },
     ];
     this.menus.open({ x: e.x, y: e.y }, entries, choice => this.zone.run(() => {
       if (choice === 'open' && one) this.openProjectById(one.id);
@@ -1112,9 +1192,23 @@ export class CutRoomComponent {
         name: p.name,
         state: projectExportState(this.state(), p),
         length: projectLength(p),
+        canReplaceSource: canReplaceSource(p, videoId, this.duration()),
       })));
       if (!answer) return;
       const { names, replace } = answer;
+      // Replacing the video file is asked again (Owen, 2026-12-13: "a second extra 'are you sure' dialog").
+      const replacing = answer.replaceSource ? candidates.find(p => canReplaceSource(p, videoId, this.duration())) ?? null : null;
+      if (replacing) {
+        const sure = await this.confirm.confirm({
+          title: 'Replace the original video?',
+          message: `"${this.videoTitle() || 'This video'}" will be replaced by the version in the Cut Room, framed as you set it.`,
+          detail: 'Its transcript, analysis and highlights stay with it. The original file goes to the Trash, where you can put it back.',
+          icon: 'warning',
+          confirmLabel: 'Replace Original',
+          tone: 'danger',
+        });
+        if (!sure) return;
+      }
       // A name changed in the window renames its project (the file is named after it). Built here,
       // from the state as renamed: the state input only catches up on the next check, so reading it
       // back now would export (and record) the names from before the rename.
@@ -1123,7 +1217,10 @@ export class CutRoomComponent {
       if (state !== this.state()) this.commit(state, candidates.length === 1 ? 'Rename project' : 'Rename projects');
       const ready = candidates.map(p => projectById(state, p.id)).filter((p): p is CutProject => !!p && !exportProblem(p));
       if (!ready.length) return;
-      const jobs = buildExportJobs(ready, { videoId, libraryId, mutesOf: id => mutes.get(id) ?? [], keepPrevious: !replace });
+      const jobs = buildExportJobs(ready, {
+        videoId, libraryId, mutesOf: id => mutes.get(id) ?? [], keepPrevious: !replace,
+        ...(replacing ? { replaceSourceProjectId: replacing.id } : {}),
+      });
       await firstValueFrom(this.http.post(`${this.API_BASE}/queue/jobs/bulk`, { jobs, paused: false }));
       const n = jobs.length;
       const skipped = projects.length - ready.length;
@@ -1229,6 +1326,7 @@ export class CutRoomComponent {
   /** The preview's video has loaded: make the seek (and play) that was waiting for it. */
   onPreviewLoaded(): void {
     const video = this.previewRef?.nativeElement;
+    if (video && this.previewSource) this.noteRatio(this.previewSource, video);
     const cue = this.pendingCue;
     this.pendingCue = null;
     if (!video || !cue) return;
@@ -1433,7 +1531,10 @@ export class CutRoomComponent {
   };
 
   private applyLook(): void {
-    const look = previewLookAt(this.playLayout(), this.viewTime());
+    const layout = this.playLayout();
+    const shown = layout.clips[clipIndexAt(layout, this.viewTime())]?.clip ?? null;
+    if (shown !== this.shownClip()) this.shownClip.set(shown);
+    const look = previewLookAt(layout, this.viewTime());
     this.black.set(look.black);
     const level = Math.max(0, this.volume()) * look.gain;
     if (this.audio) this.audio.gain.gain.value = level;
@@ -1490,6 +1591,7 @@ export class CutRoomComponent {
       const active = t >= p.start;
       const at = active ? p.clip.in + (t - p.start) : p.clip.in;
       m.el.style.visibility = top && p.clip.id === top.clip.id ? 'visible' : 'hidden';
+      this.placeLane(m.el, p.clip);
       m.el.style.zIndex = String(Math.max(0, p.lane));
       if (m.el.readyState < 1) {
         m.pending = at;
@@ -1516,9 +1618,10 @@ export class CutRoomComponent {
     el.preload = 'auto';
     el.playsInline = true;
     // Made here, not by the template, so styled here: the full frame, fitted, on black (it covers).
-    Object.assign(el.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', objectFit: 'contain', background: '#000', visibility: 'hidden' });
+    Object.assign(el.style, { position: 'absolute', left: '0', top: '0', width: '100%', height: '100%', objectFit: 'contain', background: '#000', visibility: 'hidden' });
     const m: LaneMedia = { el, videoId: p.clip.videoId, routed: false, pending: null };
     el.addEventListener('loadedmetadata', () => {
+      this.noteRatio(m.videoId, el);
       if (m.pending !== null) el.currentTime = m.pending;
       m.pending = null;
       this.zone.run(() => this.syncLanes());
@@ -1533,6 +1636,21 @@ export class CutRoomComponent {
     this.routeLane(m);
     el.volume = m.routed ? 1 : Math.min(1, Math.max(0, this.volume()));
     return m;
+  }
+
+  /**
+   * Where a connected clip's picture sits. In a framed project, by its framing, with nothing around
+   * it (the storyline shows there, as the export lays it on clear); otherwise over the whole frame,
+   * fitted, on black (it covers), as before framing.
+   */
+  private placeLane(el: HTMLVideoElement, clip: ConnectedClip): void {
+    const pct = (n: number) => `${n * 100}%`;
+    if (this.framed()) {
+      const b = frameBox(this.ratioOf(clip.videoId), this.frameRatio(), clip.framing);
+      Object.assign(el.style, { left: pct(b.left), top: pct(b.top), width: pct(b.width), height: pct(b.height), background: 'transparent' });
+    } else {
+      Object.assign(el.style, { left: '0', top: '0', width: '100%', height: '100%', background: '#000' });
+    }
   }
 
   /** Send a connected clip's sound through the preview's Web Audio graph (once there is one). */
@@ -1561,6 +1679,140 @@ export class CutRoomComponent {
     for (const id of [...this.laneMedia.keys()]) this.dropLane(id);
   }
 
+  // ── Framing (Transform) and the picture's shape ───────────────────────────
+  private ratioOf(videoId: string): number {
+    return this.ratios().get(videoId) ?? 16 / 9;
+  }
+
+  /** A video's picture shape, once its media knows it. */
+  private noteRatio(videoId: string, el: HTMLVideoElement): void {
+    if (!el.videoWidth || !el.videoHeight) return;
+    const ratio = el.videoWidth / el.videoHeight;
+    if (Math.abs((this.ratios().get(videoId) ?? 0) - ratio) < 1e-6) return;
+    this.zone.run(() => this.ratios.update(m => new Map(m).set(videoId, ratio)));
+  }
+
+  toggleTransform(): void {
+    this.transforming.update(on => !on);
+  }
+
+  /**
+   * The framed clip with this framing (kept so some of the picture stays in the frame; null: fitted
+   * whole). `label` null is live (a drag going on); with a label it is an undo step back to `before`.
+   */
+  private frameTarget(framing: ClipFraming | null, label: string | null, before?: CutRoomState): void {
+    const c = this.framingTarget();
+    const p = this.project();
+    if (!c || !p) return;
+    const held = framing ? keepInFrame(this.ratioOf(c.videoId), this.frameRatio(), framing) : null;
+    this.commit(replaceProject(this.state(), setFraming(p, [c.id], held)), label, before);
+  }
+
+  private framingOfTarget(): ClipFraming {
+    return { zoom: 1, x: 0, y: 0, ...this.framingTarget()?.framing };
+  }
+
+  /** Transform: pressing on the picture starts moving it. */
+  onFramePress(event: PointerEvent): void {
+    if (event.button !== 0 || !this.framingTarget()) return;
+    const el = event.currentTarget as HTMLElement;
+    const rect = el.getBoundingClientRect();
+    this.framingDrag = { x: event.clientX, y: event.clientY, w: rect.width, h: rect.height, start: this.framingOfTarget(), before: this.state(), moved: false };
+    el.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  }
+
+  onFrameMove(event: PointerEvent): void {
+    const d = this.framingDrag;
+    if (!d) return;
+    if (!d.moved && Math.hypot(event.clientX - d.x, event.clientY - d.y) < 3) return;
+    d.moved = true;
+    this.frameTarget({ ...d.start, x: d.start.x + (event.clientX - d.x) / d.w, y: d.start.y + (event.clientY - d.y) / d.h }, null);
+  }
+
+  onFrameUp(): void {
+    const d = this.framingDrag;
+    this.framingDrag = null;
+    if (d?.moved) this.frameTarget(this.framingOfTarget(), 'Move Picture', d.before);
+  }
+
+  /** Transform: scrolling zooms, about the point under the pointer (it stays put). */
+  onFrameWheel(event: WheelEvent): void {
+    if (!this.framingTarget()) return;
+    event.preventDefault();
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const f = this.framingOfTarget();
+    const zoom = clampZoom(f.zoom * Math.exp(-event.deltaY * 0.0015));
+    const k = zoom / f.zoom;
+    const px = (event.clientX - rect.left) / rect.width;
+    const py = (event.clientY - rect.top) / rect.height;
+    this.zoomLive({ zoom, x: px - (px - (0.5 + f.x)) * k - 0.5, y: py - (py - (0.5 + f.y)) * k - 0.5 });
+  }
+
+  /** The zoom slider (a log scale: each step multiplies), about the picture's centre. */
+  onZoomSlider(value: number): void {
+    this.zoomLive({ ...this.framingOfTarget(), zoom: clampZoom(2 ** value) });
+  }
+
+  readonly zoomSliderValue = computed(() => Math.log2(this.targetZoom()));
+
+  /** A zoom step, live; a pause in zooming makes it one undo step. */
+  private zoomLive(framing: ClipFraming): void {
+    if (!this.zoomBefore) this.zoomBefore = this.state();
+    this.frameTarget(framing, null);
+    clearTimeout(this.zoomTimer);
+    this.zoomTimer = window.setTimeout(() => this.zone.run(() => this.endZoom()), 400);
+  }
+
+  private endZoom(): void {
+    clearTimeout(this.zoomTimer);
+    const before = this.zoomBefore;
+    this.zoomBefore = null;
+    if (before) this.frameTarget(this.framingOfTarget(), 'Zoom', before);
+  }
+
+  /** Fit: the picture whole in the frame, centred (no framing). */
+  fitPicture(): void {
+    this.endZoom();
+    this.frameTarget(null, 'Fit Picture');
+  }
+
+  /** Fill: zoomed to cover the frame, centred (cropping what falls outside). */
+  fillFrame(): void {
+    const c = this.framingTarget();
+    if (!c) return;
+    this.endZoom();
+    this.frameTarget({ zoom: fillZoom(this.ratioOf(c.videoId), this.frameRatio()), x: 0, y: 0 }, 'Fill Frame');
+  }
+
+  /** The framed clip's framing on every clip of the project (a stream reframed throughout). */
+  frameEveryClip(): void {
+    const c = this.framingTarget();
+    const p = this.project();
+    if (!c || !p) return;
+    this.endZoom();
+    this.commit(replaceProject(this.state(), setFraming(p, allClips(p).map(k => k.id), c.framing ?? null)), 'Framing on Every Clip');
+  }
+
+  /** The shape menu: the video's own, or one of PROJECT_SHAPES, for the open project's file. */
+  openShapeMenu(event: MouseEvent): void {
+    const p = this.project();
+    if (!p || !this.ready()) return;
+    const r = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const entries: MenuEntry[] = [
+      { kind: 'header', label: 'Shape of the exported file' },
+      { kind: 'item', id: 'own', label: 'Original shape (the video\'s own)', ...(p.shape ? {} : { icon: 'check' as const }) },
+      { kind: 'divider' },
+      ...PROJECT_SHAPES.map(sh => ({ kind: 'item' as const, id: sh.id, label: sh.label, ...(p.shape === sh.id ? { icon: 'check' as const } : {}) })),
+    ];
+    this.menus.open({ x: r.left, y: r.bottom + 4 }, entries, id => this.zone.run(() => {
+      const open = this.project();
+      if (!open) return;
+      const shape = id === 'own' ? null : (id as ProjectShape);
+      this.commit(replaceProject(this.state(), setShape(open, shape)), shape ? `Shape ${shape}` : 'Original Shape');
+    }));
+  }
+
   // ── Snap to words (N): trims land on the transcript's words; Scout shares the toggle ──
   toggleSnapToWords(): void {
     if (this.snapUnavailable()) return;
@@ -1571,6 +1823,11 @@ export class CutRoomComponent {
   onKeydown(event: KeyboardEvent): void {
     // An open menu or the import picker takes the keys (they close themselves on Escape).
     if (this.menus.isOpen) return;
+    if (event.key === 'Escape' && this.transforming() && !textHasKeys(event.target)) {
+      event.preventDefault();
+      this.transforming.set(false);
+      return;
+    }
     const meta = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
     // Cmd-C / X / V are the Cut Room's only for clips: with focus in a text field, text selected

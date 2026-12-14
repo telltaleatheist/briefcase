@@ -10,7 +10,7 @@ import { DatabaseService } from '../database/database.service';
 import { FileScannerService } from '../database/file-scanner.service';
 import { ClipExtractorService } from '../library/clip-extractor.service';
 import { FfmpegService } from '../ffmpeg/ffmpeg.service';
-import { overlayProblem, storyProblem, type StoryOverlay, type StoryPiece } from '../ffmpeg/story-filtergraph';
+import { framingProblems, overlayProblem, storyProblem, type StoryOverlay, type StoryPiece } from '../ffmpeg/story-filtergraph';
 import { LibraryService } from '../library/library.service';
 import {
   QueueJob,
@@ -30,7 +30,7 @@ import { isAsrUnavailable } from '../crucible/asr/crucible-asr-job';
 import { isTranscriptionRetryable, type WhisperRoute } from '../media/whisper.service';
 import { CrucibleReadinessService, crucibleTasksIn } from '../crucible/readiness.service';
 import { sameExportInFlight } from './duplicate-export';
-import { trashFile } from '../common/utils/trash-file';
+import { canTrash, trashFile } from '../common/utils/trash-file';
 import { UniquePathUtil } from '../common/utils/unique-path.util';
 import {
   CLOUD_LANE,
@@ -2303,7 +2303,7 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
     if (!opts.videoId && job.videoId) opts.videoId = job.videoId;
     if (!opts.videoPath && job.videoPath) opts.videoPath = job.videoPath;
 
-    const problem = storyProblem(opts.pieces, opts.joins) ?? overlayProblem(opts.overlays, opts.pieces, opts.joins);
+    const problem = storyProblem(opts.pieces, opts.joins) ?? overlayProblem(opts.overlays, opts.pieces, opts.joins) ?? framingProblems(opts);
     if (problem) return { success: false, error: problem };
 
     // The library is the truth for where a video lives (see executeExportClip).
@@ -2335,16 +2335,17 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
     for (const [i, piece] of opts.pieces.entries()) {
       const source = sourceFor(piece.videoId, `Clip ${i + 1}`);
       if (typeof source === 'string') return { success: false, error: source };
-      pieces.push({ startTime: piece.startTime, endTime: piece.endTime, source, muteSections: piece.muteSections });
+      pieces.push({ startTime: piece.startTime, endTime: piece.endTime, source, muteSections: piece.muteSections, framing: piece.framing });
     }
     const overlays: StoryOverlay[] = [];
     for (const [i, o] of (opts.overlays ?? []).entries()) {
       const source = sourceFor(o.videoId, `Connected clip ${i + 1}`);
       if (typeof source === 'string') return { success: false, error: source };
-      overlays.push({ startTime: o.startTime, endTime: o.endTime, at: o.at, lane: o.lane, source, muteSections: o.muteSections });
+      overlays.push({ startTime: o.startTime, endTime: o.endTime, at: o.at, lane: o.lane, source, muteSections: o.muteSections, framing: o.framing });
     }
 
     this.logger.log(`[EXPORT-STORY] "${opts.name}": ${pieces.length} pieces and ${overlays.length} connected clips of ${sourcePaths.length} video(s), joins ${opts.joins.join(', ') || 'none'}`);
+    if (opts.replaceSource) return this.exportOverSource(job, opts, sourcePaths, pieces, overlays, taskId);
     try {
       const parentVideoId = this.exportParentId(sourceVideo, opts.videoPath, 'EXPORT-STORY', exportWarnings);
       const parentVideo = parentVideoId ? this.databaseService.getVideoById(parentVideoId) : null;
@@ -2378,6 +2379,7 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
         joins: opts.joins,
         overlays,
         crf,
+        shape: opts.shape,
         jobId: job.id,
         onProgress: (progress) => {
           const message = `Exporting project... ${progress}%`;
@@ -2418,6 +2420,122 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
       this.logger.error(`[EXPORT-STORY] Failed: ${(error as Error).message}`);
       return { success: false, error: (error as Error).message };
     }
+  }
+
+  /**
+   * The Cut Room's Full video project exported over the video itself (Owen, 2026-12-13: a video
+   * reframed in the Cut Room "overwrites the old video (so it carries all the analysis and
+   * transcript data over with it)", asked for with a checkbox and a second "are you sure").
+   *
+   * Only an untrimmed project can: one piece, the whole video, so every time in its transcript,
+   * analysis and highlights still points at the same moment. The new file is rendered whole beside
+   * the video first and checked for length; only then does the original go to the Trash (where it
+   * can be put back) and the new file take its place, as an .mp4 (the original's name, its
+   * extension changed when it was another). The video keeps its id; its size, hash, picture size and
+   * thumbnail are read again, and open players are told the file changed.
+   */
+  private async exportOverSource(
+    job: QueueJob,
+    opts: ExportStoryTask['options'],
+    sourcePaths: string[],
+    pieces: StoryPiece[],
+    overlays: StoryOverlay[],
+    taskId: string,
+  ): Promise<TaskResult> {
+    const videoId = opts.videoId;
+    const videoPath = opts.videoPath!;
+    const video = videoId ? this.databaseService.getVideoById(videoId) : null;
+    const duration = Number(video?.duration_seconds) || 0;
+    const only = opts.pieces[0];
+    const whole =
+      opts.pieces.length === 1 &&
+      (!only.videoId || only.videoId === videoId) &&
+      only.startTime <= 0.05 &&
+      duration > 0 &&
+      Math.abs(only.endTime - duration) <= 0.25;
+    if (!video || !whole) {
+      return { success: false, error: 'Only the whole video, untrimmed, can replace the original (its transcript and highlights would no longer line up)' };
+    }
+
+    const dir = path.dirname(videoPath);
+    const tempPath = path.join(dir, `.briefcase-reframe-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.mp4`);
+    const isMp4 = path.extname(videoPath).toLowerCase() === '.mp4';
+    const finalPath = isMp4 ? videoPath : UniquePathUtil.resolveUniquePath(path.join(dir, `${path.parse(videoPath).name}.mp4`));
+    try {
+      this.eventService.emitTaskProgress(taskId, 'export-story', 0, 'Starting export...');
+      this.updateTaskProgress(job.id, 0, 'Starting export...');
+      const crf = { high: 18, medium: 23, low: 28 }[opts.quality ?? 'medium'] ?? 23;
+      const rendered = await this.ffmpegService.renderStory({
+        sourcePaths,
+        outputPath: tempPath,
+        pieces,
+        joins: opts.joins,
+        overlays,
+        crf,
+        shape: opts.shape,
+        jobId: job.id,
+        onProgress: (progress) => {
+          const scaled = Math.round(progress * 0.9);
+          const message = `Exporting over the original... ${progress}%`;
+          this.eventService.emitTaskProgress(taskId, 'export-story', scaled, message);
+          this.updateTaskProgress(job.id, scaled, message);
+        },
+      });
+      if (Math.abs(rendered.duration - duration) > 0.5) {
+        throw new Error(`the new file runs ${rendered.duration.toFixed(2)}s, not the video's ${duration.toFixed(2)}s, so the original was kept`);
+      }
+
+      this.updateTaskProgress(job.id, 92, 'Replacing the original...');
+      if (canTrash()) {
+        await trashFile(videoPath);
+        try {
+          fs.renameSync(tempPath, finalPath);
+        } catch (error) {
+          throw new Error(`the original is in the Trash, but the new file could not take its place (${(error as Error).message}); it is at ${tempPath}`);
+        }
+      } else if (finalPath === videoPath) {
+        atomicReplaceFile(tempPath, videoPath);
+      } else {
+        fs.renameSync(tempPath, finalPath);
+        fs.unlinkSync(videoPath);
+      }
+      if (finalPath !== videoPath) {
+        this.databaseService.updateVideoPath(videoId, finalPath);
+        this.databaseService.updateVideoFilename(videoId, path.basename(finalPath));
+      }
+      this.logger.log(`[EXPORT-STORY] Replaced ${videoPath} with the reframed file ${finalPath}${canTrash() ? ' (the original is in the Trash)' : ''}`);
+    } catch (error) {
+      try { fs.rmSync(tempPath, { force: true }); } catch { /* the message says where it is when it is kept */ }
+      this.logger.error(`[EXPORT-STORY] Replacing the original failed: ${(error as Error).message}`);
+      return { success: false, error: `Couldn't replace the original: ${(error as Error).message}` };
+    }
+
+    // The file is the new one now: the row must say so (size, hash), and its picture and thumbnail
+    // are read again. A failure here is reported, never left as a row describing the old file.
+    this.updateTaskProgress(job.id, 95, 'Updating the video...');
+    try {
+      const stats = fs.statSync(finalPath);
+      const newHash = await this.fileScannerService.quickHashFile(finalPath, stats.size);
+      this.databaseService.getDatabase()
+        .prepare(`UPDATE videos SET file_size_bytes = ?, file_hash = ?, last_processed_date = ? WHERE id = ?`)
+        .run(stats.size, newHash, new Date().toISOString(), videoId);
+    } catch (error) {
+      return { success: false, error: `The original was replaced, but the library could not read the new file's size and hash: ${(error as Error).message}` };
+    }
+    try {
+      await this.mediaOps.refreshVideoDimensions(videoId, finalPath, taskId);
+    } catch (error) {
+      this.logger.warn(`[EXPORT-STORY] Picture size not refreshed: ${(error as Error).message}`);
+    }
+    try {
+      await this.mediaOps.regenerateThumbnail(videoId, finalPath);
+    } catch (error) {
+      this.logger.warn(`[EXPORT-STORY] Thumbnail not refreshed: ${(error as Error).message}`);
+    }
+    this.eventService.emitVideoPathUpdated(videoId, videoPath, finalPath, 'fix-aspect-ratio');
+    this.eventService.emitTaskProgress(taskId, 'export-story', 100, 'Original replaced');
+    this.updateTaskProgress(job.id, 100, 'Original replaced');
+    return { success: true, data: { outputPath: finalPath, replaced: true } };
   }
 
   /**

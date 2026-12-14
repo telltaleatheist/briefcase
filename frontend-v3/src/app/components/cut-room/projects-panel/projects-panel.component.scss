@@ -176,3 +176,9 @@
     font-size: 12px;
   }
 }
+
+// The Full video project, pinned first: a hairline under it sets it apart from the cut projects.
+.row.full {
+  border-bottom: 1px solid var(--hairline);
+  margin-bottom: 2px;
+}

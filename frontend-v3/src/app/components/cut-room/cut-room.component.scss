@@ -175,7 +175,7 @@
   padding: 12px 18px;
 }
 
-// The picture: the preview's frame, 16:9 within the space, letterboxed in black.
+// The picture: the preview's frame in the project's shape (16:9 until known), within the space.
 .pic {
   position: relative;
   height: 100%;
@@ -186,10 +186,10 @@
   background: var(--surface-thumb);
 }
 
+// Placed in the frame by its clip's framing (framing.ts frameBox); the frame crops what falls outside.
 .viewer-video {
+  position: absolute;
   display: block;
-  width: 100%;
-  height: 100%;
   object-fit: contain;
 
   &.idle { visibility: hidden; }
@@ -354,4 +354,73 @@
     color: var(--ink-faint);
     border-color: var(--hairline-strong);
   }
+}
+
+// The viewer header's small buttons (Shape, Transform) and Transform's bar.
+.vbtn {
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--ink-dim);
+  font: inherit;
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  cursor: default;
+
+  &:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
+  &:disabled { opacity: 0.4; }
+  &.on { border-color: var(--accent); color: var(--ink); }
+  &.primary { background: var(--accent); border-color: var(--accent); color: var(--ink-on-accent); font-weight: 600; }
+}
+
+// Transform: the layer that takes the drag and the scroll, over the picture and its lanes.
+.xform {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  cursor: move;
+  touch-action: none;
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+// The whole picture, dashed (its edges show where it is, inside the frame).
+.xform-box {
+  position: absolute;
+  outline: 1px dashed var(--accent);
+  outline-offset: -1px;
+  pointer-events: none;
+}
+
+.xform-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 18px;
+  border-top: 1px solid var(--hairline);
+  font-size: var(--text-sm);
+  color: var(--ink-dim);
+  min-width: 0;
+}
+
+.xform-what {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  max-width: 40%;
+}
+
+.xform-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+
+  input { width: 160px; accent-color: var(--accent); }
+  .tc { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
 }

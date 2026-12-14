@@ -49,6 +49,17 @@ describe('Cut Room export jobs', () => {
     expect('keepPrevious' in buildExportJobs([short], ctx)[0].tasks[0].options).toBe(false);
   });
 
+  it('sends each clip\'s framing, the project\'s shape, and replace-the-video only for the project chosen', () => {
+    const framed: CutProject = { ...short, shape: '9:16', clips: [{ ...short.clips[0], framing: { zoom: 2.4, x: 0, y: -0.18 } }] };
+    const [job] = buildExportJobs([framed], { ...ctx, replaceSourceProjectId: 'p2' });
+    const opts = job.tasks[0].options as Record<string, unknown>;
+    expect(opts['pieces']).toEqual([{ videoId: 'v1', startTime: 10, endTime: 40, framing: { zoom: 2.4, x: 0, y: -0.18 } }]);
+    expect(opts['shape']).toBeCloseTo(9 / 16);
+    expect(opts['replaceSource']).toBe(true);
+    const other = buildExportJobs([cold], { ...ctx, replaceSourceProjectId: 'p2' })[0].tasks[0].options;
+    expect('replaceSource' in other || 'shape' in other).toBe(false);
+  });
+
   it('says why an empty project can\'t be exported', () => {
     expect(exportProblem(empty)).toContain('"Empty" is empty');
     expect(exportProblem(short)).toBeNull();

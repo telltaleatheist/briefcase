@@ -8,6 +8,7 @@ import {
   pasteGap, pasteIntoOpen, splitClip, splitProblem, CutRoomState as State, MIN_CLIP_SECONDS, bladeTargets, clipOrder, connectHighlights,
   connectedAt, copySelection, laneMove, liftClip, lowerClip, moveConnected, pasteCopied, projectFingerprint, settleConnected, trimConnected,
   autoName, legacyNamed, settleNames,
+  FULL_VIDEO_ID, canReplaceSource, setFraming, setShape, withFullVideo,
 } from './cut-room-model';
 
 /** Ids p1, p2, ... and c1, c2, ... in the order they are made (after `prefix`, for a second series). */
@@ -837,5 +838,75 @@ describe('Cut Room project names: a project is named after its first clip until 
     expect(projectExportState(reloaded, open(reloaded))).toBe('exported');
     const moved = replaceProject(done, moveClip(p, p.clips[1].id, 0));
     expect(projectExportState(moved, open(moved))).toBe('changed');
+  });
+});
+
+describe('the Full video project, framing and shape', () => {
+  const open = (s: CutRoomState) => openProject(s)!;
+  const full = () => withFullVideo(coldOpen(), 'v1', 3600, 'The stream');
+
+  it('puts the whole video first as its own project, named after it, and keeps one already there', () => {
+    const s = full();
+    expect(s.projects.map(p => p.id)).toEqual([FULL_VIDEO_ID, 'p1']);
+    const f = s.projects[0];
+    expect(f).toEqual(jasmine.objectContaining({ name: 'The stream', named: true, full: true }));
+    expect(f.clips.map(c => [c.videoId, c.in, c.out])).toEqual([['v1', 0, 3600]]);
+    expect(withFullVideo(s, 'v1', 3600, 'The stream')).toBe(s);
+    // Moved back to the top if it is not there, as it was (its trims kept).
+    const trimmed = replaceProject(s, trimClip(f, f.clips[0].id, 'out', 1800, 3600));
+    const reordered = { ...trimmed, projects: [...trimmed.projects].reverse() };
+    expect(withFullVideo(reordered, 'v1', 3600, 'x').projects[0].clips[0].out).toBe(1800);
+    // No length known yet: none made.
+    expect(withFullVideo(coldOpen(), 'v1', 0, 'x').projects.length).toBe(1);
+  });
+
+  it('can not be deleted (the others go), and a duplicate of it is an ordinary project', () => {
+    const s = full();
+    expect(deleteProjects(s, [FULL_VIDEO_ID])).toBe(s);
+    expect(deleteProjects(s, [FULL_VIDEO_ID, 'p1']).projects.map(p => p.id)).toEqual([FULL_VIDEO_ID]);
+    const copy = duplicateProjects(s, [FULL_VIDEO_ID], ids('d')).projects[1];
+    expect(copy.full).toBeUndefined();
+    expect(copy.name).toBe('The stream copy');
+  });
+
+  it('is not a highlight kept: Scout outlines nothing for it', () => {
+    expect(keptSpans(full(), 'v1').length).toBe(keptSpans(coldOpen(), 'v1').length);
+    expect(keptSectionIds(full(), 'v1').has('')).toBe(false);
+  });
+
+  it('can replace the video only while it is the whole video in one clip', () => {
+    const s = full();
+    const f = s.projects[0];
+    expect(canReplaceSource(f, 'v1', 3600)).toBe(true);
+    expect(canReplaceSource(setShape(setFraming(f, [f.clips[0].id], { zoom: 2.4, x: 0, y: -0.2 }), '9:16'), 'v1', 3600)).toBe(true);
+    expect(canReplaceSource(trimClip(f, f.clips[0].id, 'in', 10, 3600), 'v1', 3600)).toBe(false);
+    expect(canReplaceSource(splitClip(f, f.clips[0].id, 100, 'x'), 'v1', 3600)).toBe(false);
+    expect(canReplaceSource(s.projects[1], 'v1', 3600)).toBe(false);
+  });
+
+  it('sets a framing on clips (plain takes it off) and a shape, and both change what it exports as', () => {
+    const p = open(coldOpen());
+    const framed = setFraming(p, [p.clips[1].id], { zoom: 2, x: 0, y: -0.25 });
+    expect(framed.clips.map(c => c.framing ?? null)).toEqual([null, { zoom: 2, x: 0, y: -0.25 }, null]);
+    expect(setFraming(framed, [p.clips[1].id], { zoom: 1, x: 0, y: 0 }).clips[1].framing).toBeUndefined();
+    expect(projectFingerprint(framed)).not.toBe(projectFingerprint(p));
+    expect(projectFingerprint(setShape(p, '9:16'))).not.toBe(projectFingerprint(p));
+    // Neither: the fingerprint it had before there were framings.
+    expect(projectFingerprint(setShape(setFraming(framed, [p.clips[1].id], null), null))).toBe(projectFingerprint(p));
+  });
+
+  it('a split clip keeps its framing on both halves', () => {
+    const p = setFraming(open(coldOpen()), ['c1'], { zoom: 1.5, x: 0.1, y: 0 });
+    const split = splitClip(p, 'c1', 150, 'c9');
+    expect(split.clips.slice(0, 2).map(c => c.framing?.zoom)).toEqual([1.5, 1.5]);
+  });
+
+  it('stores and reads back the Full video project, the shape and each framing', () => {
+    const s0 = full();
+    const f = setShape(setFraming(s0.projects[0], [s0.projects[0].clips[0].id], { zoom: 2.4, x: 0, y: -0.18 }), '9:16');
+    const s = replaceProject(s0, f);
+    const stored = toStored(s);
+    expect(stored.projects[0]).toEqual(jasmine.objectContaining({ full: true, shape: 9 / 16 }));
+    expect(parseCutRoomState(JSON.parse(JSON.stringify(stored)))).toEqual(s);
   });
 });

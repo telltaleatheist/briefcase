@@ -1,6 +1,6 @@
 // What the Cut Room's Export sends to the queue: one job per project, each one joined file. Pure.
 
-import { CutProject, JOIN_SECONDS, ProjectClip, layoutProject, projectJoins } from './cut-room-model';
+import { ClipFraming, CutProject, JOIN_SECONDS, ProjectClip, layoutProject, projectJoins, shapeRatio } from './cut-room-model';
 
 export interface MuteSpan {
   startSeconds: number;
@@ -17,6 +17,8 @@ export interface CutRoomExportContext {
   libraryId: string;
   /** Keep each project's earlier export and save the new one beside it (default: the new one replaces it). */
   keepPrevious?: boolean;
+  /** The project (the Full video one) whose export replaces the video file itself. */
+  replaceSourceProjectId?: string;
   /** A video's mute sections (source seconds): each clip is silenced where it overlaps one of its video's. */
   mutesOf: (videoId: string) => readonly MuteSpan[];
 }
@@ -44,6 +46,7 @@ export interface ExportOverlay {
   at: number;
   lane: number;
   muteSections?: MuteSpan[];
+  framing?: ClipFraming;
 }
 
 /**
@@ -69,6 +72,7 @@ export function exportOverlays(project: CutProject, mutesOf: (videoId: string) =
     const mutes = mutesWithin(mutesOf(p.clip.videoId), p.clip);
     out.push({
       videoId: p.clip.videoId, startTime: p.clip.in, endTime: p.clip.out, at: Math.max(0, at), lane: p.lane, ...(mutes.length ? { muteSections: mutes } : {}),
+      ...(p.clip.framing ? { framing: { ...p.clip.framing } } : {}),
     });
   }
   return out;
@@ -98,12 +102,17 @@ export function buildExportJobs(projects: readonly CutProject[], ctx: CutRoomExp
         category: project.clips[0].category,
         pieces: project.clips.map(c => {
           const mutes = mutesWithin(ctx.mutesOf(c.videoId), c);
-          return { videoId: c.videoId, startTime: c.in, endTime: c.out, ...(mutes.length ? { muteSections: mutes } : {}) };
+          return {
+            videoId: c.videoId, startTime: c.in, endTime: c.out, ...(mutes.length ? { muteSections: mutes } : {}),
+            ...(c.framing ? { framing: { ...c.framing } } : {}),
+          };
         }),
         joins: projectJoins(project),
         ...(project.connected.length ? { overlays: exportOverlays(project, ctx.mutesOf) } : {}),
         quality: 'medium',
         ...(ctx.keepPrevious ? { keepPrevious: true } : {}),
+        ...(project.shape ? { shape: shapeRatio(project.shape) } : {}),
+        ...(ctx.replaceSourceProjectId === project.id ? { replaceSource: true } : {}),
       },
     }],
   }));

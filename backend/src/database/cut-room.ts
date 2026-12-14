@@ -60,6 +60,15 @@ export interface StoredClip {
   boxEnd: number;
   /** The join into this clip from the one before; null on a project's first clip. */
   join: 'fade' | 'cut' | 'crossfade' | null;
+  /** Its zoom and position in the picture (migration 39); absent: fitted whole, centred. */
+  framing?: StoredFraming;
+}
+
+/** A clip's zoom (1 = fitted whole) and the move of its centre (shares of the picture's width and height). */
+export interface StoredFraming {
+  zoom: number;
+  x: number;
+  y: number;
 }
 
 /** A connected clip: a clip in a lane, attached to a storyline clip. */
@@ -80,6 +89,10 @@ export interface StoredProject {
    * Absent: not known (saved before migration 38, or by an older Cut Room).
    */
   named?: boolean;
+  /** The Full video project: the whole video, first in the list, never deleted (migration 39). */
+  full?: boolean;
+  /** Its file's shape, width / height (migration 39); absent: the video's own. */
+  shape?: number;
   clips: StoredClip[];
   /** Absent in a version 3 document: none. */
   connected?: StoredConnectedClip[];
@@ -144,6 +157,53 @@ export function migrateCutRoomNamed(db: Database): boolean {
   db.exec('ALTER TABLE cut_room_projects ADD COLUMN named INTEGER');
   return true;
 }
+
+/**
+ * Migration 39: the Cut Room's framing (a clip's zoom and position, as JSON in
+ * `framing`), a project's file shape (`shape`) and the Full video project
+ * (`full`). NULL for what is already there: fitted whole, the video's own
+ * shape, an ordinary project. True when anything was added.
+ */
+export function migrateCutRoomFraming(db: Database): boolean {
+  const has = (table: string, column: string) =>
+    (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some((c) => c.name === column);
+  const adds: string[] = [];
+  if (!has('cut_room_projects', 'full')) adds.push('ALTER TABLE cut_room_projects ADD COLUMN full INTEGER');
+  if (!has('cut_room_projects', 'shape')) adds.push('ALTER TABLE cut_room_projects ADD COLUMN shape REAL');
+  if (!has('cut_room_clips', 'framing')) adds.push('ALTER TABLE cut_room_clips ADD COLUMN framing TEXT');
+  if (!has('cut_room_connected', 'framing')) adds.push('ALTER TABLE cut_room_connected ADD COLUMN framing TEXT');
+  if (!adds.length) return false;
+  db.transaction(() => adds.forEach((sql) => db.exec(sql)))();
+  return true;
+}
+
+/** `{ framing }` for a clip that has one, else nothing. */
+const withFraming = (text: string | null | undefined) => {
+  const framing = readFraming(text);
+  return framing ? { framing } : {};
+};
+
+/** A framing as stored (JSON), or undefined when there is none or it is unreadable. */
+function readFraming(text: string | null | undefined): StoredFraming | undefined {
+  if (!text) return undefined;
+  try {
+    const f = JSON.parse(text);
+    return framingError(f, '') === null ? { zoom: f.zoom, x: f.x, y: f.y } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** What is wrong with a framing, or null (absent is fine). */
+function framingError(f: unknown, where: string): string | null {
+  if (f === undefined || f === null) return null;
+  const v = f as Record<string, unknown>;
+  if (typeof f !== 'object' || !isNum(v['zoom']) || !isNum(v['x']) || !isNum(v['y'])) return `${where} has an unreadable framing`;
+  if (v['zoom'] < 0.1 || v['zoom'] > 10 || Math.abs(v['x']) > 10 || Math.abs(v['y']) > 10) return `${where} has a framing out of range`;
+  return null;
+}
+
+const framingText = (f: StoredFraming | undefined) => (f ? JSON.stringify({ zoom: f.zoom, x: f.x, y: f.y }) : null);
 
 /** The tables, as migration 36 makes them. */
 export const CUT_ROOM_DDL = `
@@ -215,7 +275,7 @@ function clipShapeError(clip: Record<string, unknown> | null, where: string): st
   if (!isNum(clip['in']) || !isNum(clip['out']) || clip['in'] < 0 || clip['out'] <= clip['in']) return `${where} has no length`;
   if (!isNum(clip['boxStart']) || !isNum(clip['boxEnd'])) return `${where} has no highlight range`;
   if (!isStr(clip['text']) || !isStr(clip['category'])) return `${where} has no text or category`;
-  return null;
+  return framingError(clip['framing'], where);
 }
 
 /** Why `state` can't be stored, or null when it can. */
@@ -236,6 +296,10 @@ export function cutRoomStateError(state: unknown): string | null {
     ids.add(project['id']);
     if (!isStr(project['name']) || !project['name'].trim()) return `project ${project['id']} has no name`;
     if (project['named'] !== undefined && typeof project['named'] !== 'boolean') return `project ${project['id']}: named must be true or false`;
+    if (project['full'] !== undefined && typeof project['full'] !== 'boolean') return `project ${project['id']}: full must be true or false`;
+    if (project['shape'] !== undefined && (!isNum(project['shape']) || project['shape'] < 0.2 || project['shape'] > 5)) {
+      return `project ${project['id']} has an unknown shape`;
+    }
     if (project['exported'] !== null && project['exported'] !== undefined && !isStr(project['exported'])) {
       return `project ${project['id']}: exported must be a fingerprint or null`;
     }
@@ -276,6 +340,8 @@ interface ProjectRow {
   id: string;
   name: string;
   named: number | null;
+  full: number | null;
+  shape: number | null;
   is_open: number;
   exported_fingerprint: string | null;
   exported_path: string | null;
@@ -294,6 +360,7 @@ interface ClipRow {
   box_start: number;
   box_end: number;
   join_before: string | null;
+  framing: string | null;
 }
 
 interface ConnectedRow extends Omit<ClipRow, 'join_before'> {
@@ -305,7 +372,7 @@ interface ConnectedRow extends Omit<ClipRow, 'join_before'> {
 /** The video's Cut Room, or null when it has none (no projects and no sources). */
 export function readCutRoom(db: Database, videoId: string): StoredCutRoom | null {
   const projects = db
-    .prepare('SELECT id, name, named, is_open, exported_fingerprint, exported_path, updated_at FROM cut_room_projects WHERE video_id = ? ORDER BY position')
+    .prepare('SELECT id, name, named, full, shape, is_open, exported_fingerprint, exported_path, updated_at FROM cut_room_projects WHERE video_id = ? ORDER BY position')
     .all(videoId) as ProjectRow[];
   const sources = (db
     .prepare('SELECT source_video_id FROM cut_room_sources WHERE video_id = ? ORDER BY position')
@@ -331,6 +398,7 @@ export function readCutRoom(db: Database, videoId: string): StoredCutRoom | null
       boxStart: c.box_start,
       boxEnd: c.box_end,
       join: (c.join_before as StoredClip['join']) ?? null,
+      ...withFraming(c.framing),
     });
     byProject.set(c.project_id, list);
   }
@@ -356,6 +424,7 @@ export function readCutRoom(db: Database, videoId: string): StoredCutRoom | null
       lane: c.lane,
       anchorId: c.anchor_id,
       offset: c.offset_seconds,
+      ...withFraming(c.framing),
     });
     connectedByProject.set(c.project_id, list);
   }
@@ -368,6 +437,8 @@ export function readCutRoom(db: Database, videoId: string): StoredCutRoom | null
         name: p.name,
         // Not known (NULL): left out, for the Cut Room to tell from the name.
         ...(p.named === null ? {} : { named: p.named === 1 }),
+        ...(p.full === 1 ? { full: true } : {}),
+        ...(p.shape === null ? {} : { shape: p.shape }),
         clips: byProject.get(p.id) ?? [],
         connected: connectedByProject.get(p.id) ?? [],
         exported: p.exported_fingerprint,
@@ -394,20 +465,21 @@ export function writeCutRoom(db: Database, videoId: string, state: unknown, now:
   const s = state as StoredCutRoomState;
   const updatedAt = now.toISOString();
   const upsertProject = db.prepare(
-    `INSERT INTO cut_room_projects (id, video_id, position, name, named, is_open, exported_fingerprint, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO cut_room_projects (id, video_id, position, name, named, full, shape, is_open, exported_fingerprint, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET video_id = excluded.video_id, position = excluded.position, name = excluded.name,
-       named = excluded.named, is_open = excluded.is_open, exported_fingerprint = excluded.exported_fingerprint, updated_at = excluded.updated_at`,
+       named = excluded.named, full = excluded.full, shape = excluded.shape, is_open = excluded.is_open,
+       exported_fingerprint = excluded.exported_fingerprint, updated_at = excluded.updated_at`,
   );
   const insertClip = db.prepare(
     `INSERT INTO cut_room_clips (project_id, id, position, source_video_id, section_id, in_seconds, out_seconds,
-       text, category, box_start, box_end, join_before)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       text, category, box_start, box_end, join_before, framing)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const insertConnected = db.prepare(
     `INSERT INTO cut_room_connected (project_id, id, position, anchor_id, lane, offset_seconds, source_video_id, section_id,
-       in_seconds, out_seconds, text, category, box_start, box_end)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       in_seconds, out_seconds, text, category, box_start, box_end, framing)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const insertSource = db.prepare('INSERT INTO cut_room_sources (video_id, source_video_id, position) VALUES (?, ?, ?)');
   db.transaction(() => {
@@ -419,14 +491,14 @@ export function writeCutRoom(db: Database, videoId: string, state: unknown, now:
     const clearConnected = db.prepare('DELETE FROM cut_room_connected WHERE project_id = ?');
     s.projects.forEach((p, position) => {
       const named = p.named === undefined ? null : p.named ? 1 : 0;
-      upsertProject.run(p.id, videoId, position, p.name.trim(), named, p.id === s.openProjectId ? 1 : 0, p.exported ?? null, updatedAt);
+      upsertProject.run(p.id, videoId, position, p.name.trim(), named, p.full ? 1 : null, p.shape ?? null, p.id === s.openProjectId ? 1 : 0, p.exported ?? null, updatedAt);
       clearClips.run(p.id);
       p.clips.forEach((c, k) => {
-        insertClip.run(p.id, c.id, k, c.videoId, c.sectionId, c.in, c.out, c.text, c.category, c.boxStart, c.boxEnd, k === 0 ? null : (c.join ?? 'cut'));
+        insertClip.run(p.id, c.id, k, c.videoId, c.sectionId, c.in, c.out, c.text, c.category, c.boxStart, c.boxEnd, k === 0 ? null : (c.join ?? 'cut'), framingText(c.framing));
       });
       clearConnected.run(p.id);
       (p.connected ?? []).forEach((c, k) => {
-        insertConnected.run(p.id, c.id, k, c.anchorId, c.lane, c.offset, c.videoId, c.sectionId, c.in, c.out, c.text, c.category, c.boxStart, c.boxEnd);
+        insertConnected.run(p.id, c.id, k, c.anchorId, c.lane, c.offset, c.videoId, c.sectionId, c.in, c.out, c.text, c.category, c.boxStart, c.boxEnd, framingText(c.framing));
       });
     });
     db.prepare('DELETE FROM cut_room_sources WHERE video_id = ?').run(videoId);

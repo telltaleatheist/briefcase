@@ -167,6 +167,8 @@ export interface ExportStoryTask extends BaseTask {
       endTime: number;
       /** Its video's mute sections that touch it (source seconds): silenced. */
       muteSections?: Array<{ startSeconds: number; endSeconds: number }>;
+      /** Its zoom (1 = fitted whole) and the move of its centre (shares of the picture's width and height). */
+      framing?: { zoom: number; x: number; y: number };
     }>;
     /** joins[i] is between pieces[i] and pieces[i + 1]. */
     joins: Array<'fade' | 'cut' | 'crossfade'>;
@@ -185,6 +187,8 @@ export interface ExportStoryTask extends BaseTask {
       at: number;
       lane: number;
       muteSections?: Array<{ startSeconds: number; endSeconds: number }>;
+      /** Its zoom (1 = fitted whole) and the move of its centre (shares of the picture's width and height). */
+      framing?: { zoom: number; x: number; y: number };
     }>;
     quality?: 'high' | 'medium' | 'low';
     /** Default: this week's folder in the library's clips folder, as export-clip. */
@@ -193,6 +197,13 @@ export interface ExportStoryTask extends BaseTask {
     projectId?: string;
     /** Keep the project's earlier export and save this one beside it (default: this one replaces it). */
     keepPrevious?: boolean;
+    /** The file's shape, width / height (absent: the first video's own). */
+    shape?: number;
+    /**
+     * The file replaces the video itself (the Cut Room's Full video project, untrimmed): the
+     * original goes to the Trash and the video keeps its id, transcript, analysis and highlights.
+     */
+    replaceSource?: boolean;
   };
 }
 

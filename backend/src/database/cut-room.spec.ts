@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from '@jest/globals';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { cutRoomStateError, migrateCutRoomConnected, migrateCutRoomNamed, migrateCutRoomProjects, type StoredCutRoomState } from './cut-room';
+import { cutRoomStateError, migrateCutRoomConnected, migrateCutRoomFraming, migrateCutRoomNamed, migrateCutRoomProjects, type StoredCutRoomState } from './cut-room';
 
 /** Needs a better-sqlite3 built for this Node (see ranker-migration.spec.ts). */
 let Database: any = null;
@@ -41,6 +41,15 @@ const STATE: StoredCutRoomState = {
 };
 
 describe('cutRoomStateError: only the shape the Cut Room writes is stored', () => {
+  it('refuses a framing or shape it could not export', () => {
+    const withClip = (c: object, over: object = {}) => ({ ...STATE, projects: [{ ...STATE.projects[1], clips: [c], ...over }], openProjectId: null });
+    expect(cutRoomStateError(withClip({ ...clip('a', 'v1', 0), framing: { zoom: 0, x: 0, y: 0 } }))).toContain('framing');
+    expect(cutRoomStateError(withClip({ ...clip('a', 'v1', 0), framing: { zoom: 2 } }))).toContain('framing');
+    expect(cutRoomStateError(withClip(clip('a', 'v1', 0), { shape: 0 }))).toContain('shape');
+    expect(cutRoomStateError(withClip(clip('a', 'v1', 0), { full: 'yes' }))).toContain('full');
+    expect(cutRoomStateError(withClip({ ...clip('a', 'v1', 0), framing: { zoom: 2, x: 0, y: -0.2 } }, { shape: 1, full: true }))).toBeNull();
+  });
+
   it('accepts its projects, the open one and its sources', () => {
     expect(cutRoomStateError(STATE)).toBeNull();
     expect(cutRoomStateError({ version: 4, projects: [], openProjectId: null, sources: [] })).toBeNull();
@@ -119,7 +128,47 @@ suite('cut room projects in the library database', () => {
     expect(tables(db)).toEqual(['cut_room_clips', 'cut_room_connected', 'cut_room_projects', 'cut_room_sources']);
     expect(migrateCutRoomConnected(db)).toBe(false);
     expect(migrateCutRoomNamed(db)).toBe(false);
+    expect(migrateCutRoomFraming(db)).toBe(false);
     expect(svc.getCutRoom('v1')).toBeNull();
+  });
+
+  it('migration 39: an older library gains framing, shape and full, and what is there reads as before', async () => {
+    const { svc, dbPath, db } = await library();
+    // A library from before migration 39, with a project in it.
+    db.exec('DROP TABLE cut_room_connected; DROP TABLE cut_room_clips; DROP TABLE cut_room_projects; DROP TABLE cut_room_sources;');
+    migrateCutRoomProjects(db);
+    migrateCutRoomConnected(db);
+    migrateCutRoomNamed(db);
+    db.prepare("INSERT INTO cut_room_projects (id, video_id, position, name, named, is_open, updated_at) VALUES ('old', 'v1', 0, 'Cold open', 1, 1, 'x')").run();
+    db.prepare("INSERT INTO cut_room_clips (project_id, id, position, source_video_id, section_id, in_seconds, out_seconds, text, category, box_start, box_end) VALUES ('old', 'c', 0, 'v1', 's', 0, 10, 't', 'k', 0, 10)").run();
+    expect(migrateCutRoomFraming(db)).toBe(true);
+    expect(migrateCutRoomFraming(db)).toBe(false);
+    const read = svc.getCutRoom('v1')!.state.projects[0];
+    expect(read.name).toBe('Cold open');
+    expect('full' in read || 'shape' in read || 'framing' in read.clips[0]).toBe(false);
+    // And it saves with them from then on.
+    svc.saveCutRoomAt(dbPath, 'v1', { ...STATE, projects: [{ ...read, shape: 1 }], openProjectId: null, sources: [] });
+    expect(svc.getCutRoom('v1')!.state.projects[0].shape).toBe(1);
+  });
+
+  it('keeps the Full video project, a project\'s shape and each clip\'s framing', async () => {
+    const { svc, dbPath } = await library();
+    const framed = { ...clip('f1', 'v1', 0), framing: { zoom: 2.4, x: 0, y: -0.18 } };
+    const lane = { ...connected('k9', 'v2', 5, 'f1', 1, 1), framing: { zoom: 0.4, x: 0.3, y: 0.3 } };
+    const state: StoredCutRoomState = {
+      version: 4,
+      projects: [
+        { id: 'full', name: 'The video', named: true, full: true, shape: 9 / 16, clips: [framed], connected: [lane], exported: null },
+        ...STATE.projects,
+      ],
+      openProjectId: 'full',
+      sources: ['v2'],
+    };
+    svc.saveCutRoomAt(dbPath, 'v1', state);
+    const read = svc.getCutRoom('v1')!.state;
+    expect(read.projects[0]).toEqual({ ...state.projects[0], exportedPath: null });
+    // The others are as they were: no full, no shape, no framing.
+    expect(read.projects[1]).toEqual({ ...STATE.projects[0], exportedPath: null });
   });
 
   it('migration 36: an old library loses cut_rooms and what it held, and gains the project tables', async () => {
@@ -144,6 +193,7 @@ suite('cut room projects in the library database', () => {
     expect(migrateCutRoomConnected(db)).toBe(true);
     db.prepare("INSERT INTO cut_room_projects (id, video_id, position, name, is_open, updated_at) VALUES ('old', 'v1', 0, 'Clip c', 1, 'x')").run();
     expect(migrateCutRoomNamed(db)).toBe(true);
+    migrateCutRoomFraming(db);
     const read = svc.getCutRoom('v1')!.state;
     expect(read.projects[0].name).toBe('Clip c');
     expect('named' in read.projects[0]).toBe(false);

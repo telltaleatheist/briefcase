@@ -42,22 +42,60 @@
           @if (openExportNote(); as note) {
             <span class="st" [class]="openExportState()">{{ note }}</span>
           }
+          <button type="button" class="vbtn" [disabled]="!ready()" (click)="openShapeMenu($event)" title="The shape of this project's exported file">
+            <ui-icon name="aspect" [size]="13" />{{ shapeLabel() }}<ui-icon name="chevron-down" [size]="11" />
+          </button>
+          <button type="button" class="vbtn" [class.on]="transforming()" [attr.aria-pressed]="transforming()"
+                  [disabled]="!ready() || !layout().clips.length" (click)="toggleTransform()"
+                  title="Transform: zoom and move the picture of the selected clip (or the one under the playhead)">
+            <ui-icon name="target" [size]="13" />Transform
+          </button>
         } @else {
           <span>No project open</span>
         }
       </div>
       <div class="vframe">
-        <div class="pic">
+        <div class="pic" [style.aspect-ratio]="frameRatio()">
           <video #preview class="viewer-video" [class.idle]="!layout().clips.length" preload="auto" playsinline
+                 [style.left.%]="mainBox().left * 100" [style.top.%]="mainBox().top * 100"
+                 [style.width.%]="mainBox().width * 100" [style.height.%]="mainBox().height * 100"
                  (loadedmetadata)="onPreviewLoaded()" (error)="onPreviewError()" (click)="togglePlay()"></video>
           <div class="fade-overlay" [style.opacity]="black()"></div>
           <!-- Connected clips above the storyline cover its picture here (made by syncLanes); over the fade, as in the export -->
           <div #lanes class="lanes"></div>
+          @if (transforming() && framingTarget()) {
+            <!-- Transform: drag to move the picture, scroll to zoom; the dashed box is the whole picture. -->
+            <div class="xform" (pointerdown)="onFramePress($event)" (pointermove)="onFrameMove($event)"
+                 (pointerup)="onFrameUp()" (pointercancel)="onFrameUp()" (wheel)="onFrameWheel($event)">
+              @if (targetBox(); as b) {
+                <div class="xform-box" [style.left.%]="b.left * 100" [style.top.%]="b.top * 100"
+                     [style.width.%]="b.width * 100" [style.height.%]="b.height * 100"></div>
+              }
+            </div>
+          }
           @if (!layout().clips.length) {
             <div class="viewer-empty">{{ project() ? 'This project is empty' : 'Nothing to preview yet' }}</div>
           }
         </div>
       </div>
+      @if (transforming()) {
+        <div class="xform-bar">
+          <span class="xform-what">Framing {{ targetLabel() }}</span>
+          <label class="xform-zoom" title="Zoom (or scroll over the picture)">
+            <ui-icon name="search" [size]="13" />
+            <input type="range" min="-3.32" max="3.32" step="0.01" [value]="zoomSliderValue()" [disabled]="!framingTarget()"
+                   (input)="onZoomSlider(+$any($event.target).value)" aria-label="Zoom" />
+            <span class="tc">{{ (targetZoom() * 100).toFixed(0) }}%</span>
+          </label>
+          <span class="grow"></span>
+          <button type="button" class="vbtn" [disabled]="!framingTarget()" (click)="fitPicture()" title="The whole picture in the frame, centred">Fit</button>
+          <button type="button" class="vbtn" [disabled]="!framingTarget()" (click)="fillFrame()" title="Zoom to fill the frame, centred">Fill</button>
+          @if ((project()?.clips?.length ?? 0) + (project()?.connected?.length ?? 0) > 1) {
+            <button type="button" class="vbtn" [disabled]="!framingTarget()" (click)="frameEveryClip()" title="This framing on every clip of the project">Every Clip</button>
+          }
+          <button type="button" class="vbtn primary" (click)="toggleTransform()" title="Done (Esc)">Done</button>
+        </div>
+      }
       <div class="transport">
         <span class="grow"></span>
         <button type="button" class="tp" (click)="prevClip()" [disabled]="!layout().clips.length" title="Previous clip (↑)" aria-label="Previous clip">

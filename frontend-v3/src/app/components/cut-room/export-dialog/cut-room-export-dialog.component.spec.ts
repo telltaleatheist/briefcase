@@ -78,6 +78,22 @@ describe('CutRoomExportDialogComponent', () => {
     expect(answers).toEqual([]);
   });
 
+  it('the Full video row offers replacing the original, off until ticked, and answers it', () => {
+    fixture.componentRef.setInput('rows', [{ id: 'full', name: 'The stream', state: 'new', length: 3600, canReplaceSource: true }]);
+    fixture.detectChanges();
+    const card = el().querySelector<HTMLButtonElement>('.choice.danger')!;
+    expect(card.getAttribute('aria-checked')).toBe('false');
+    card.click();
+    fixture.detectChanges();
+    expect(el().querySelector('.row .state')!.textContent).toContain('Replaces the original video file');
+    exportButton().click();
+    expect(answers).toEqual([{ names: { full: 'The stream' }, replace: true, replaceSource: true }]);
+  });
+
+  it('no Full video row: no replace-the-original card', () => {
+    expect(el().querySelector('.choice.danger')).toBeNull();
+  });
+
   it('Cancel answers null', () => {
     el().querySelector<HTMLButtonElement>('.confirm-cancel-btn')!.click();
     expect(answers).toEqual([null]);

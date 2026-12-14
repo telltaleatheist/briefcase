@@ -81,6 +81,38 @@ export interface ProjectClip {
   boxEnd: number;
   /** The join into this clip from the one before; null on a project's first clip. */
   join: JoinKind | null;
+  /** Its zoom and position in the picture (Transform); absent: fitted whole, centred. */
+  framing?: ClipFraming;
+}
+
+/**
+ * A clip's framing (Owen, 2026-12-13: a video that went to TikTok and back is "a tiny square inside
+ * a larger square"; zoom in and move it up). `zoom` 1 is the picture fitted whole in the project's
+ * frame; `x` and `y` move its centre by shares of the frame's width and height (negative: left,
+ * up). The export places it by the same rule (backend story-filtergraph.ts framedBox).
+ */
+export interface ClipFraming {
+  zoom: number;
+  x: number;
+  y: number;
+}
+
+/** The zoom a framing may have (the backend refuses outside it). */
+export const MIN_ZOOM = 0.1;
+export const MAX_ZOOM = 10;
+
+/** The shapes a project's file can have, with their width / height. */
+export const PROJECT_SHAPES = [
+  { id: '16:9', ratio: 16 / 9, label: '16:9 Widescreen' },
+  { id: '9:16', ratio: 9 / 16, label: '9:16 Vertical (Shorts, TikTok)' },
+  { id: '1:1', ratio: 1, label: '1:1 Square' },
+  { id: '4:5', ratio: 4 / 5, label: '4:5 Portrait' },
+] as const;
+export type ProjectShape = (typeof PROJECT_SHAPES)[number]['id'];
+
+/** A shape's width / height. */
+export function shapeRatio(shape: ProjectShape): number {
+  return PROJECT_SHAPES.find(s => s.id === shape)!.ratio;
 }
 
 /**
@@ -106,6 +138,10 @@ export interface CutProject {
   clips: ProjectClip[];
   /** The connected clips, in the order they were placed (a later one gives way in a lane). */
   connected: ConnectedClip[];
+  /** The Full video project: the whole video, first in the list, never deleted (see withFullVideo). */
+  full?: true;
+  /** Its file's shape; absent: the video's own. */
+  shape?: ProjectShape;
 }
 
 export interface CutRoomState {
@@ -268,7 +304,8 @@ export function connectedAt(layout: TimelineLayout, t: number): PlacedConnected[
 /** The highlights of `videoId` used in any project (in any lane): Scout's ticks ("kept"). */
 export function keptSectionIds(state: CutRoomState, videoId: string): Set<string> {
   const out = new Set<string>();
-  for (const p of state.projects) for (const c of allClips(p)) if (c.videoId === videoId) out.add(c.sectionId);
+  // The Full video project is the whole video, not a highlight kept.
+  for (const p of state.projects) if (!p.full) for (const c of allClips(p)) if (c.videoId === videoId) out.add(c.sectionId);
   return out;
 }
 
@@ -277,6 +314,8 @@ export function keptSpans(state: CutRoomState, videoId: string): Array<{ id: str
   const seen = new Set<string>();
   const out: Array<{ id: string; startTime: number; endTime: number }> = [];
   for (const p of state.projects) {
+    // The Full video project would outline the whole video.
+    if (p.full) continue;
     for (const c of allClips(p)) {
       const key = `${c.sectionId}|${c.in}|${c.out}`;
       if (c.videoId !== videoId || seen.has(key)) continue;
@@ -401,12 +440,14 @@ export function duplicateProjects(state: CutRoomState, ids: readonly string[], m
     projects.push(p);
     if (!picked.has(p.id)) continue;
     const ids = new Map(p.clips.map(c => [c.id, makeId('clip')] as const));
+    // A copy of the Full video project is an ordinary project (its framing and shape go with it).
     const copy: CutProject = {
       id: makeId('project'),
       name: p.named ? uniqueName({ ...state, projects: [...state.projects, ...copies] }, `${p.name} copy`) : p.name,
       named: p.named,
       clips: p.clips.map(c => ({ ...c, id: ids.get(c.id)! })),
       connected: p.connected.map(c => ({ ...c, id: makeId('clip'), anchorId: ids.get(c.anchorId) ?? c.anchorId })),
+      ...(p.shape ? { shape: p.shape } : {}),
     };
     copies.push(copy);
     projects.push(copy);
@@ -419,7 +460,8 @@ export function duplicateProjects(state: CutRoomState, ids: readonly string[], m
  * before, else none). Their export records stay, so an undo brings them back as they were.
  */
 export function deleteProjects(state: CutRoomState, ids: readonly string[]): CutRoomState {
-  const gone = new Set(ids);
+  // The Full video project stays (Owen, 2026-12-13: it "cant be deleted").
+  const gone = new Set(ids.filter(id => !projectById(state, id)?.full));
   if (!state.projects.some(p => gone.has(p.id))) return state;
   const projects = state.projects.filter(p => !gone.has(p.id));
   let openProjectId = state.openProjectId;
@@ -1117,11 +1159,15 @@ export function videosUsed(state: CutRoomState, ownVideoId: string): string[] {
 
 /** What a project exports as, as a string: equal strings, the same file. */
 export function projectFingerprint(project: CutProject): string {
-  const base = [project.name, projectJoins(project), project.clips.map(c => [c.videoId, c.in, c.out])];
-  // A project with no connected clips keeps the fingerprint it had before there were any.
-  if (!project.connected.length) return JSON.stringify(base);
-  const connected = layoutProject(project).connected.map(p => [p.clip.videoId, p.clip.in, p.clip.out, p.lane, Math.round(p.start * 1000) / 1000]);
-  return JSON.stringify([...base, connected]);
+  // A clip's framing is in its entry only when it has one, and the shape only when set, so a
+  // project with neither keeps the fingerprint it had before there were any.
+  const framed = (c: ProjectClip | ConnectedClip, entry: unknown[]) => (c.framing ? [...entry, [c.framing.zoom, c.framing.x, c.framing.y]] : entry);
+  const base: unknown[] = [project.name, projectJoins(project), project.clips.map(c => framed(c, [c.videoId, c.in, c.out]))];
+  const connected = project.connected.length
+    ? [layoutProject(project).connected.map(p => framed(p.clip, [p.clip.videoId, p.clip.in, p.clip.out, p.lane, Math.round(p.start * 1000) / 1000]))]
+    : [];
+  const shape = project.shape ? [{ shape: project.shape }] : [];
+  return JSON.stringify([...base, ...connected, ...shape]);
 }
 
 export type ProjectExportState = 'new' | 'exported' | 'changed';
@@ -1160,6 +1206,7 @@ export interface StoredClip {
   boxStart: number;
   boxEnd: number;
   join: JoinKind | null;
+  framing?: ClipFraming;
 }
 
 export interface StoredConnectedClip extends Omit<StoredClip, 'join'> {
@@ -1171,7 +1218,10 @@ export interface StoredConnectedClip extends Omit<StoredClip, 'join'> {
 export interface StoredCutRoom {
   version: 4;
   /** `named` is absent on a project stored before it was kept (legacyNamed tells). */
-  projects: Array<{ id: string; name: string; named?: boolean; clips: StoredClip[]; connected: StoredConnectedClip[]; exported: string | null }>;
+  projects: Array<{
+    id: string; name: string; named?: boolean; full?: boolean; shape?: number;
+    clips: StoredClip[]; connected: StoredConnectedClip[]; exported: string | null;
+  }>;
   openProjectId: string | null;
   sources: string[];
 }
@@ -1184,6 +1234,8 @@ export function toStored(state: CutRoomState): StoredCutRoom {
       id: p.id,
       name: p.name,
       named: p.named,
+      ...(p.full ? { full: true } : {}),
+      ...(p.shape ? { shape: shapeRatio(p.shape) } : {}),
       clips: p.clips.map(c => ({ ...c })),
       connected: p.connected.map(c => ({ ...c })),
       exported: state.exported[p.id] ?? null,
@@ -1209,7 +1261,22 @@ function parseClip(raw: any): ProjectClip | null {
     boxStart: isNum(raw.boxStart) ? raw.boxStart : raw.in,
     boxEnd: isNum(raw.boxEnd) ? raw.boxEnd : raw.out,
     join: JOIN_KINDS.includes(raw.join) ? raw.join : null,
+    ...(parseFraming(raw.framing) ?? {}),
   };
+}
+
+/** `{ framing }` from a stored one that is usable, else null (a plain one is left out). */
+function parseFraming(raw: any): { framing: ClipFraming } | null {
+  if (!raw || !isNum(raw.zoom) || !isNum(raw.x) || !isNum(raw.y)) return null;
+  const framing = { zoom: Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, raw.zoom)), x: raw.x, y: raw.y };
+  return isPlainFraming(framing) ? null : { framing };
+}
+
+/** The shape stored as width / height, as one of PROJECT_SHAPES (the nearest), or undefined. */
+function parseShape(raw: unknown): ProjectShape | undefined {
+  if (!isNum(raw) || raw <= 0) return undefined;
+  const near = PROJECT_SHAPES.find(s => Math.abs(s.ratio - raw) < 0.01);
+  return near?.id;
 }
 
 function parseConnected(raw: any, anchors: ReadonlySet<string>): ConnectedClip | null {
@@ -1251,10 +1318,76 @@ export function parseCutRoomState(raw: unknown): CutRoomState {
     const name = isStr(p.name) && cleanName(p.name) ? cleanName(p.name) : UNTITLED;
     // A project stored before `named` was: named by the user unless its name is one the Cut Room gave it.
     const named = typeof p.named === 'boolean' ? p.named : legacyNamed(isStr(p.name) ? p.name : '', clips);
-    projects.push(settleConnected({ id: p.id, name, named, clips: settleJoins(clips), connected }));
+    const shape = parseShape(p.shape);
+    projects.push(settleConnected({
+      id: p.id, name, named, clips: settleJoins(clips), connected,
+      ...(p.full === true ? { full: true as const } : {}),
+      ...(shape ? { shape } : {}),
+    }));
     if (isStr(p.exported)) exported[p.id] = p.exported;
   }
   const sources = Array.isArray(obj.sources) ? [...new Set((obj.sources as unknown[]).filter((s): s is string => isStr(s) && !!s))] : [];
   const open = isStr(obj.openProjectId) && ids.has(obj.openProjectId) ? obj.openProjectId : null;
   return settleNames({ version: 4, projects, openProjectId: open, sources, exported });
+}
+
+// ── Framing, shape and the Full video project ───────────────────────────────
+
+/** A framing that changes nothing (fitted whole, centred). */
+export function isPlainFraming(f: ClipFraming | undefined | null): boolean {
+  return !f || (f.zoom === 1 && f.x === 0 && f.y === 0);
+}
+
+/** These clips (storyline or connected) with this framing; a plain one (or null) takes it off. */
+export function setFraming(project: CutProject, clipIds: readonly string[], framing: ClipFraming | null): CutProject {
+  const ids = new Set(clipIds);
+  const plain = isPlainFraming(framing);
+  const apply = <T extends ProjectClip | ConnectedClip>(c: T): T => {
+    if (!ids.has(c.id)) return c;
+    const { framing: _old, ...rest } = c;
+    return (plain ? rest : { ...rest, framing: { ...framing! } }) as T;
+  };
+  return { ...project, clips: project.clips.map(apply), connected: project.connected.map(apply) };
+}
+
+/** The project with this file shape; null: the video's own. */
+export function setShape(project: CutProject, shape: ProjectShape | null): CutProject {
+  if ((project.shape ?? null) === shape) return project;
+  const { shape: _old, ...rest } = project;
+  return shape ? { ...rest, shape } : rest;
+}
+
+/** The Full video project's id in every Cut Room (one per video's Cut Room, so a fixed id is enough). */
+export const FULL_VIDEO_ID = 'full-video';
+
+/**
+ * The state with its Full video project (Owen, 2026-12-13: "the main video itself shows as the
+ * first project and cant be deleted"): the whole of `videoId` as one clip, named `name` (the
+ * video's title: it names the file a copy is exported as), first in the list. One there already is
+ * kept as it is (moved first if it is not), so its trims and framing stay. Nothing to do for a
+ * video of no known length.
+ */
+export function withFullVideo(state: CutRoomState, videoId: string, duration: number, name: string): CutRoomState {
+  const at = state.projects.findIndex(p => p.full);
+  if (at === 0) return state;
+  if (at > 0) return { ...state, projects: [state.projects[at], ...state.projects.filter((_, i) => i !== at)] };
+  if (!(duration > 0)) return state;
+  const clip: ProjectClip = {
+    id: `${FULL_VIDEO_ID}-clip`, videoId, sectionId: '', in: 0, out: duration, text: '', category: '', boxStart: 0, boxEnd: duration, join: null,
+  };
+  const project: CutProject = {
+    id: FULL_VIDEO_ID, name: freeName(cleanName(name) || 'Full video', new Set(state.projects.filter(p => p.named).map(p => p.name.toLowerCase()))),
+    named: true, clips: [clip], connected: [], full: true,
+  };
+  return settleNames({ ...state, projects: [project, ...state.projects] });
+}
+
+/**
+ * Whether exporting this project can replace the video file itself: the Full video project, still
+ * the whole video in one clip, so every time in its transcript, analysis and highlights still
+ * points at the same moment. (Its framing, shape, mutes and connected clips change no times.)
+ */
+export function canReplaceSource(project: CutProject, videoId: string, duration: number): boolean {
+  const only = project.clips[0];
+  return !!project.full && project.clips.length === 1 && only.videoId === videoId && only.in <= 0.05 && duration > 0 && Math.abs(only.out - duration) <= 0.25;
 }
