@@ -10,10 +10,13 @@
  * in turn until one works, and a failure that no other way of asking can
  * change (a removed video, a rate limit) stops the list at once.
  *
- * The order was measured on 2026-12-10, yt-dlp 2026.12.06, four videos:
- * yt-dlp's own choice worked on every playable one at the best quality; mweb
- * worked on all at 360p; android on two of three; web_safari on one. ios, tv,
- * tv_simply and web failed on all of them, so they are not tried. Re-measure
+ * The order was measured on 2026-12-16, yt-dlp 2026.12.12, four videos (the
+ * format list, then the first bytes of the video file): yt-dlp's own choice
+ * worked on all of them at 720p; mweb and tv_simply on all at 360p (tv_simply
+ * was fixed in 2026.12.12). android, web_safari, ios, tv and web gave no
+ * formats on any, so they are not tried. The signed-in attempt was not
+ * re-measured (reading Chrome's logins from a test copy of yt-dlp asks the
+ * keychain); it stays second, for the videos that want an account. Re-measure
  * when yt-dlp is updated (scripts/update-ytdlp.js) and reorder here.
  */
 
@@ -30,8 +33,7 @@ export const YOUTUBE_ATTEMPTS: readonly YouTubeAttempt[] = [
   { label: "yt-dlp's choice", client: null, cookies: false },
   { label: 'signed in', client: null, cookies: true },
   { label: 'mobile web client', client: 'mweb', cookies: false },
-  { label: 'Android client', client: 'android', cookies: false },
-  { label: 'Safari client', client: 'web_safari', cookies: false },
+  { label: 'TV client', client: 'tv_simply', cookies: false },
 ];
 
 /** The attempts to make. Without a browser to take logins from, the signed-in one is skipped. */

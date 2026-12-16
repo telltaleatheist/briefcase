@@ -27,7 +27,7 @@ describe('youtube attempts', () => {
 
   it('never tries a client measured broken', () => {
     const clients = YOUTUBE_ATTEMPTS.map((a) => a.client);
-    for (const broken of ['ios', 'tv', 'tv_simply', 'web']) expect(clients).not.toContain(broken);
+    for (const broken of ['android', 'web_safari', 'ios', 'tv', 'web']) expect(clients).not.toContain(broken);
   });
 
   it('stops on failures no other way of asking changes', () => {
