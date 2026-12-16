@@ -41,6 +41,7 @@ describe('youtube attempts', () => {
   it('retries the same attempt only for network blips', () => {
     expect(isTransientError('ERROR: Unable to download API page: The read operation timed out')).toBe(true);
     expect(isTransientError('ERROR: HTTP Error 503: Service Unavailable')).toBe(true);
+    expect(isTransientError('File "yt_dlp/downloader/http.py", line 119, in establish_connection\nyt_dlp.networking.exceptions.HTTPError: HTTP Error 403: Forbidden')).toBe(true);
     expect(isTransientError('ERROR: [youtube] x: Requested format is not available')).toBe(false);
     expect(isTransientError('HTTP Error 429: Too Many Requests')).toBe(false);
   });

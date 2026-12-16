@@ -68,8 +68,14 @@ export function isFinalYouTubeError(message: string): boolean {
   return FINAL.some((re) => re.test(message));
 }
 
-/** A network blip: worth asking once more the same way before moving on. */
-const TRANSIENT = /timed out|Connection reset|Remote end closed|Temporary failure in name resolution|IncompleteRead|HTTP Error 5\d\d/i;
+/**
+ * A blip: worth asking once more the same way before moving on. A 403 is one:
+ * YouTube now and then refuses the address it just handed out for the video
+ * file, and asking again (a fresh lookup, a fresh address) gets the video. On
+ * 2026-12-15 one 403 ended a download that the same attempt, run again a
+ * minute later, finished twice.
+ */
+const TRANSIENT = /timed out|Connection reset|Remote end closed|Temporary failure in name resolution|IncompleteRead|HTTP Error 5\d\d|HTTP Error 403/i;
 
 export function isTransientError(message: string): boolean {
   return !isFinalYouTubeError(message) && TRANSIENT.test(message);
