@@ -19,6 +19,7 @@ import { MediaEventService } from '../media/media-event.service';
 import { IgnoreService } from './ignore.service';
 import { ThumbnailService } from './thumbnail.service';
 import { WaveformService, WaveformUnavailableError } from './waveform.service';
+import { PlaybackCopyService } from './playback-copy.service';
 import { windowRequestError } from './waveform-peaks';
 import { FilenameDateUtil } from '../common/utils/filename-date.util';
 import { sectionScoringFields } from './analysis-section-copy';
@@ -66,6 +67,7 @@ export class DatabaseController {
     private readonly thumbnailService: ThumbnailService,
     private readonly embeddingModel: EmbeddingModelService,
     private readonly waveformService: WaveformService,
+    private readonly playbackCopies: PlaybackCopyService,
     private readonly moduleRef: ModuleRef,
   ) {}
 
@@ -1412,6 +1414,11 @@ export class DatabaseController {
           `Video file not found on disk: ${videoPath || 'no path'}`,
           HttpStatus.NOT_FOUND
         );
+      }
+
+      // A codec the player can't decode on the CPU (HEVC) plays from an H.264 copy.
+      if (!video.media_type || video.media_type === 'video') {
+        videoPath = await this.playbackCopies.playable(videoPath);
       }
 
       const stat = statSync(videoPath);

@@ -17,6 +17,7 @@ import { ThumbnailController } from './thumbnail.controller';
 import { IgnoreService } from './ignore.service';
 import { ThumbnailService } from './thumbnail.service';
 import { WaveformService } from './waveform.service';
+import { PlaybackCopyService } from './playback-copy.service';
 import { AnalysisModule } from '../analysis/analysis.module';
 import { FfmpegModule } from '../ffmpeg/ffmpeg.module';
 import { MediaModule } from '../media/media.module';
@@ -60,6 +61,7 @@ import { MediaModule } from '../media/media.module';
     IgnoreService,
     ThumbnailService,
     WaveformService,
+    PlaybackCopyService,
   ],
   exports: [
     DatabaseService,
@@ -72,6 +74,7 @@ import { MediaModule } from '../media/media.module';
     IgnoreService,
     ThumbnailService,
     WaveformService,
+    PlaybackCopyService,
   ],
 })
 export class DatabaseModule {}

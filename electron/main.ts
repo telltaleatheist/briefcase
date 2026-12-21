@@ -151,6 +151,16 @@ process.on('unhandledRejection', (reason) => {
   log.error(`Unhandled promise rejection (#${unhandledRejectionCount}):`, reason);
 });
 
+// Video is decoded on the CPU, never by the OS's hardware decoder. On a Mac
+// with a local AI model holding the GPU (a Briefcase analysis on Crucible),
+// VideoToolbox fails mid-play (-12909, PIPELINE_ERROR_DECODE) and the player
+// stops for good; measured 2026-12-20 with the real analysis running, it died
+// within 4-5 minutes every time, while CPU decode played the same clip at a
+// full 30 fps with no dropped frames. H.264, VP9 and AV1 all decode on the
+// CPU; HEVC can't (Chromium has no software HEVC decoder), so the backend
+// serves an H.264 playback copy of an HEVC file (playback-copy.service.ts).
+app.commandLine.appendSwitch('disable-accelerated-video-decode');
+
 // Single instance lock - must be called before app.whenReady()
 // Wrap in try-catch to handle cases where app object isn't ready
 let gotTheLock = false;

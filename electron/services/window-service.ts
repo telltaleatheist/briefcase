@@ -325,6 +325,14 @@ export class WindowService {
   private attachEditorFailureHandlers(editorWindow: BrowserWindow): void {
     let fallbackShown = false;
 
+    // The editor's warnings and errors (a video that fails, and why) go to
+    // main.log as they happen. The renderer's own console log only reaches
+    // disk when a window closes, and the next window's save overwrites it.
+    editorWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+      if (level < 2) return; // 2 = warning, 3 = error
+      log.warn(`Editor console [${level === 3 ? 'error' : 'warning'}]: ${message} (${sourceId}:${line})`);
+    });
+
     const showFallback = (message: string) => {
       if (fallbackShown || editorWindow.isDestroyed()) return;
       fallbackShown = true;
