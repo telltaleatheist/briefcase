@@ -14,6 +14,7 @@ import { InFlightLedger } from '../../src/crucible/in-flight-ledger';
 import { CrucibleTranscriptionService } from '../../src/crucible/asr/crucible-transcription.service';
 import { CrucibleChatService } from '../../src/crucible/llm/crucible-chat.service';
 import { CrucibleLanesService } from '../../src/queue/crucible-lanes';
+import { crucibleTargetOf } from '../../src/crucible/llm/target';
 import type { TaskResult } from '../../src/common/interfaces/task.interface';
 import { startFakeCrucible, unusedLoopbackUrl, type FakeCrucible } from '../fake-crucible/fake-crucible';
 import { harness, type Harness } from '../crucible/harness';
@@ -78,7 +79,7 @@ function reask(rig: Rig): void {
 }
 
 describe('the reservation', () => {
-  it('opens a session and loads the model on its server before the task starts, holds it across the run, closes it after', async () => {
+  it('opens a session and loads the model on its server before the task starts, holds it across the run, closes it when no more work comes', async () => {
     await wire();
     const rig = makeRig(lanes);
     const seen: string[][] = [];
@@ -92,8 +93,10 @@ describe('the reservation', () => {
     expect(fake.sessions.opened).toEqual([{ sessionId: 'ses-1', client: CRUCIBLE_CLIENT_NAME, act: 'analysis' }]);
     const startedAt = rig.events.findIndex((e) => e.name === 'task.started');
     expect(rig.events[startedAt].data).toMatchObject({ jobId: id, pool: 'lane', lane: 'gpu:mac', venue: 'mac' });
-    // Inside the run the session was on the ledger, naming its model; after it, closed and gone.
+    // Inside the run the session was on the ledger, naming its model; once the
+    // queue has no more work for the server, closed and gone.
     expect(seen).toEqual([['session:qwen3.5-9b'], ['session:qwen3.5-9b']]);
+    await until(() => fake.openSession() === null, 2_000, 'the batch to let go');
     expect(fake.sessions.closed).toEqual([{ sessionId: 'ses-1', reason: 'client' }]);
     expect(fake.openSession()).toBeNull();
     expect(ledger.read()).toEqual([]);
@@ -125,6 +128,7 @@ describe('the reservation of the largest (local:largest)', () => {
     expect(fake.requestsTo('/v1/queue/sessions', 'POST').map((r) => r.body)).toEqual([{ act: 'generate', model: 'qwen4-35b-a3b' }]);
     expect(fake.jobs).toHaveLength(0);
     expect(fake.chatBodies().map((b) => b['model'])).toEqual(['qwen4-35b-a3b', 'qwen4-35b-a3b']);
+    await until(() => fake.openSession() === null, 2_000, 'the batch to let go');
     expect(fake.sessions.closed.map((x) => x.sessionId)).toEqual(fake.sessions.opened.map((x) => x.sessionId));
     expect(ledger.read()).toEqual([]);
   });
@@ -159,7 +163,167 @@ describe('an ollama: choice the server has a model of its own for', () => {
     expect(fake.jobs.map((j) => [j.type, j.model])).toEqual([['load-model', 'qwen3.5-9b']]);
     expect(fake.chatBodies().map((b) => b['model'])).toEqual(['qwen3.5-9b', 'qwen3.5-9b']);
     expect(fake.sessions.opened).toHaveLength(1);
+    await until(() => fake.openSession() === null, 2_000, 'the batch to let go');
     expect(fake.sessions.closed.map((x) => x.sessionId)).toEqual(fake.sessions.opened.map((x) => x.sessionId));
+  });
+});
+
+describe('the batch: a GPU lane keeps its session and model for its next task', () => {
+  const LOCAL_9B = crucibleTargetOf('local', 'qwen3.5-9b');
+  /** A lane admission on mac's GPU lane, as the queue makes one. */
+  const admission = (target = LOCAL_9B, signal = new AbortController().signal) => ({
+    lane: 'gpu:mac', server: 'mac', target, signal, localId: 'job', onActivity: () => undefined,
+  });
+  const ok = async (): Promise<TaskResult> => ({ success: true, data: {} });
+
+  it('analyses queued together share one session and one load; it closes once the queue has no more for the server', async () => {
+    await wire();
+    const rig = makeRig(lanes);
+    const inSession: Array<string | null> = [];
+    rig.media.analyze = async () => {
+      inSession.push(fake.openSession()?.sessionId ?? null);
+      return analysisThatCalls(['qwen3.5-9b'])();
+    };
+    const ids = ['v1', 'v2', 'v3'].map((v) => rig.qm.addJob(analyzeJob(v, 'local:qwen3.5-9b')));
+    await until(() => ids.every((id) => rig.qm.getJob(id)?.status === 'completed'));
+    expect(fake.jobs.map((j) => [j.type, j.model])).toEqual([['load-model', 'qwen3.5-9b']]);
+    expect(inSession).toEqual(['ses-1', 'ses-1', 'ses-1']);
+    await until(() => fake.openSession() === null, 2_000, 'the batch to let go');
+    expect(fake.sessions.opened).toHaveLength(1);
+    expect(fake.sessions.closed).toEqual([{ sessionId: 'ses-1', reason: 'client' }]);
+    expect(ledger.read()).toEqual([]);
+  });
+
+  it('upstream analyses that run the scorer on the card (as claude-cli ones do) load the scorer\'s model once for the batch', async () => {
+    await wire();
+    const rig = makeRig(lanes);
+    // The scorer stage's own calls, on the server's card.
+    rig.media.analyze = analysisThatCalls(['qwen3.5-9b']);
+    const ids = ['v1', 'v2'].map((v) => rig.qm.addJob(analyzeJob(v, 'claude:claude-sonnet-5')));
+    await until(() => ids.every((id) => rig.qm.getJob(id)?.status === 'completed'));
+    expect(rig.qm.getJob(ids[1])).toMatchObject({ lane: 'gpu:mac' });
+    expect(fake.jobs.map((j) => [j.type, j.model])).toEqual([['load-model', 'qwen3.5-9b']]);
+    await until(() => fake.openSession() === null, 2_000, 'the batch to let go');
+    expect(fake.sessions.opened).toHaveLength(1);
+  });
+
+  it('a task placed with another model lets the batch go and starts its own', async () => {
+    await wire();
+    const rig = makeRig(lanes);
+    rig.media.analyze = (videoId) => analysisThatCalls([videoId === 'v2' ? 'qwen3.5-4b' : 'qwen3.5-9b'])();
+    const first = rig.qm.addJob(analyzeJob('v1', 'local:qwen3.5-9b'));
+    const second = rig.qm.addJob(analyzeJob('v2', 'local:qwen3.5-4b'));
+    await until(() => [first, second].every((id) => rig.qm.getJob(id)?.status === 'completed'));
+    expect(fake.jobs.map((j) => j.model)).toEqual(['qwen3.5-9b', 'qwen3.5-4b']);
+    await until(() => fake.openSession() === null, 2_000, 'the batch to let go');
+    expect(fake.sessions.closed.map((x) => x.sessionId)).toEqual(['ses-1', 'ses-2']);
+  });
+
+  it('a task that fails lets the batch go before its failure is reported, and the next task starts clean', async () => {
+    await wire();
+    const rig = makeRig(lanes);
+    rig.media.analyze = async (videoId) => {
+      const result = await analysisThatCalls(['qwen3.5-9b'])();
+      return videoId === 'v1' ? { success: false, error: 'the transcript is missing' } : result;
+    };
+    const failed = rig.qm.addJob(analyzeJob('v1', 'local:qwen3.5-9b'));
+    await until(() => rig.qm.getJob(failed)?.status === 'failed');
+    expect(fake.openSession()).toBeNull();
+    expect(ledger.read()).toEqual([]);
+    const next = rig.qm.addJob(analyzeJob('v2', 'local:qwen3.5-9b'));
+    await until(() => rig.qm.getJob(next)?.status === 'completed');
+    expect(fake.sessions.opened.map((x) => x.sessionId)).toEqual(['ses-1', 'ses-2']);
+    rig.qm.onModuleDestroy();
+  });
+
+  it('with nothing started on the lane after it, the batch lets go after its grace', async () => {
+    await wire();
+    lanes.batchGraceMs = 50;
+    await lanes.runAdmitted(admission(), ok);
+    expect(fake.openSession()).toMatchObject({ sessionId: 'ses-1' });
+    await until(() => fake.openSession() === null, 2_000, 'the grace to run out');
+    expect(ledger.read()).toEqual([]);
+  });
+
+  it('on a Mac a transcribe runs beside the batch (an asr job never touches the resident model), and the next analysis finds the model loaded', async () => {
+    await wire();
+    await lanes.runAdmitted(admission(), ok);
+    let during: string | null = null;
+    await lanes.runJobAdmitted({ server: 'mac', type: 'transcribe', signal: new AbortController().signal }, async () => {
+      during = fake.openSession()?.sessionId ?? null;
+      return { success: true, data: {} };
+    });
+    expect(during).toBe('ses-1');
+    await lanes.runAdmitted(admission(), ok);
+    expect(fake.jobs.map((j) => j.model)).toEqual(['qwen3.5-9b']);
+    expect(fake.sessions.opened).toHaveLength(1);
+    lanes.releaseIdleBatches(new Set());
+    await until(() => fake.openSession() === null, 2_000, 'the batch to let go');
+  });
+
+  it('on a card (cuda-linux) a transcribe, and anywhere an alignment, runs only after the batch has let go', async () => {
+    await fake.close();
+    fake = await startFakeCrucible({ models: [{ id: 'qwen3.5-9b', paramsB: 9 }], backend: 'cuda-linux' });
+    await wire();
+    const job = (type: string) => lanes.runJobAdmitted({ server: 'mac', type, signal: new AbortController().signal }, async () => fake.openSession());
+    await lanes.runAdmitted(admission(), ok);
+    expect(await job('transcribe')).toBeNull();
+    await fake.close();
+    fake = await startFakeCrucible({ models: [{ id: 'qwen3.5-9b', paramsB: 9 }] });
+    await wire();
+    await lanes.runAdmitted(admission(), ok);
+    expect(await job('align-words')).toBeNull();
+    expect(fake.sessions.closed).toEqual([{ sessionId: 'ses-1', reason: 'client' }]);
+  });
+
+  it('between two tasks the batch is in nobody\'s way: a run opening a session there (an Ask answer on another model) takes the server', async () => {
+    await wire();
+    const release = gate<void>();
+    let entered = false;
+    const running = lanes.runAdmitted(admission(), async () => {
+      entered = true;
+      await release.promise;
+      return { success: true, data: {} };
+    });
+    await until(() => entered);
+    expect(chat.otherRunsOn('mac')).toEqual([{ model: 'qwen3.5-9b', yields: false }]);
+    release.resolve();
+    await running;
+    expect(chat.otherRunsOn('mac')).toEqual([{ model: 'qwen3.5-9b', yields: true }]);
+    await chat.withRun(() => chat.chat({ model: 'qwen3.5-4b', prompt: 'ask' }));
+    expect(fake.sessions.closed.map((x) => x.sessionId)).toEqual(['ses-1', 'ses-2']);
+    // The next task finds no batch and starts its own.
+    await lanes.runAdmitted(admission(), ok);
+    expect(fake.sessions.opened).toHaveLength(3);
+    lanes.releaseIdleBatches(new Set());
+    await until(() => fake.openSession() === null, 2_000, 'the batch to let go');
+  });
+
+  it('a task still unwinding in the batch (the stall watchdog freed its lane) is not joined: the next one waits behind it in a batch of its own', async () => {
+    await wire();
+    const release = gate<void>();
+    let entered = false;
+    const stalled = lanes.runAdmitted(admission(), async () => {
+      entered = true;
+      await release.promise;
+      return { success: false, error: 'Stalled' };
+    });
+    await until(() => entered);
+    let ran = false;
+    const next = lanes.runAdmitted(admission(), async () => {
+      ran = true;
+      return { success: true, data: {} };
+    });
+    await tick(50);
+    expect(ran).toBe(false);
+    release.resolve();
+    await stalled;
+    await next;
+    expect(ran).toBe(true);
+    expect(fake.sessions.opened.map((x) => x.sessionId)).toEqual(['ses-1', 'ses-2']);
+    expect(fake.sessions.closed[0]).toEqual({ sessionId: 'ses-1', reason: 'client' });
+    lanes.releaseIdleBatches(new Set());
+    await until(() => fake.openSession() === null, 2_000, 'the batch to let go');
   });
 });
 

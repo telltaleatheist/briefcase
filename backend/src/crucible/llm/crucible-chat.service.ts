@@ -68,12 +68,17 @@
  *
  * A KEPT RUN ({@link CrucibleChatService.keepRun}) is a run left open between
  * calls, so its model stays loaded for the next one (the Ask chat's hold
- * between questions): its sessions stay open, touched, until its holder
- * releases it. It never makes other work wait: a new top-level run (the
- * queue's task) releases every idle kept run before it starts, and one with a
- * call in flight right after that call. Its sessions are opened with a short
- * idle_s, so a backend that dies leaves nothing held for long, and the quit
- * releases it.
+ * between questions, the queue's batch of analyses): its sessions stay open,
+ * touched, until its holder releases it. Each call into it brings its own
+ * task's options (heartbeat, waiting line, ledger id, parking) and its own
+ * park state; the sessions, the held models and the run's choices are shared.
+ * It never makes other work wait: Crucible allows one session per client on a
+ * server (a second waits behind the first), so any run about to open a session
+ * on a server first has every other kept run holding that server give it up,
+ * an idle one at once and one with a call in flight right after that call. A
+ * run that opens no session there (a cloud model, another server) leaves it
+ * alone. A holder may ask for a short idle_s (the Ask chat does), so a backend
+ * that dies leaves nothing held for long, and the quit releases every kept run.
  */
 import { AsyncLocalStorage } from 'async_hooks';
 import { Inject, Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
@@ -355,10 +360,17 @@ export interface RunOptions {
 
 /** A run left open between calls ({@link CrucibleChatService.keepRun}). */
 export interface KeptRun {
-  /** Run `fn` inside the kept run: its sessions, the models it holds. Refused once released. */
-  run<T>(fn: () => Promise<T>): Promise<T>;
+  /**
+   * Run `fn` inside the kept run: its sessions, the models it holds. `call`
+   * is this call's own options over the kept run's (a queue task's heartbeat,
+   * waiting line, ledger id and parking), and a park chosen inside it is this
+   * call's alone. Refused once released.
+   */
+  run<T>(fn: () => Promise<T>, call?: RunOptions): Promise<T>;
   /** Close its sessions (the card is given back); settles once closed. Idempotent. */
   release(reason: string): Promise<void>;
+  /** Give the card back to other work: released now when idle, else as its call in flight settles. */
+  yieldTo(reason: string): Promise<void>;
   /** Released, or being released: {@link run} is refused. */
   readonly released: boolean;
   /** A call is in flight inside it. */
@@ -375,14 +387,16 @@ export class KeptRunReleased extends Error {
   }
 }
 
+/** What a run holds on its servers. Every call of a kept run shares it. */
 interface RunScope {
   /** One resident model per server (one card each). */
   held: Map<string, Held>;
   /** The run's queue session on each server it touched. */
   sessions: Map<string, OpenSession>;
+  /** Servers a session is being opened on right now (waiting in Crucible's line, or its answer awaited). */
+  opening: Set<string>;
+  /** How the run's sessions are opened (maxWaitS, idleS). */
   options: RunOptions;
-  /** Set when a call inside the run chose to park: the queue reads it after the task returns. */
-  parked: { server: string | null; reason: string } | null;
   /** The server each model was placed on in this run, so a run never moves mid-way (not even when the user switches servers). */
   placed: Map<string, string>;
   /** What each `ollama/` choice was decided to run as in this run, so it never flips mid-way. */
@@ -390,6 +404,26 @@ interface RunScope {
   /** Serialises acquisitions inside the run. */
   lock: Promise<unknown>;
 }
+
+/**
+ * One piece of work inside a run: a plain run has one, a kept run one per
+ * {@link KeptRun.run}. What a queue task is told (heartbeat, waiting line,
+ * ledger id) and whether a call of it chose to park belong to the task, not to
+ * the run it shares.
+ */
+interface RunCall {
+  scope: RunScope;
+  options: RunOptions;
+  /** Set when a call inside it chose to park: the queue reads it after the task returns. */
+  parked: { server: string | null; reason: string } | null;
+}
+
+function newScope(options: RunOptions): RunScope {
+  return { held: new Map(), sessions: new Map(), opening: new Set(), placed: new Map(), mapped: new Map(), lock: Promise.resolve(), options };
+}
+
+/** A kept run as this service holds it: the handle, and the scope its calls share. */
+type KeptHandle = KeptRun & { readonly scope: RunScope };
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -464,7 +498,7 @@ export const RELOAD_BUSY_WAIT: Readonly<BusyWait> = { everyMs: 2_000, forMs: 60_
 @Injectable()
 export class CrucibleChatService implements OnModuleDestroy {
   private readonly logger = new Logger('CrucibleChat');
-  private readonly runs = new AsyncLocalStorage<RunScope>();
+  private readonly runs = new AsyncLocalStorage<RunCall>();
   private readonly settingsCache = new Map<string, { at: number; configured: Record<UpstreamName, boolean> }>();
   private readonly modelsCache = new Map<string, { at: number; models: ModelInfo[] }>();
   private readonly pagesCache = new Map<string, { at: number; readers: string[] | null; ceilings: Map<string, number> | null }>();
@@ -508,13 +542,11 @@ export class CrucibleChatService implements OnModuleDestroy {
    */
   async withRun<T>(fn: () => Promise<T>, options: RunOptions = {}): Promise<T> {
     if (this.runs.getStore() !== undefined) return fn();
-    // An idle kept run would hold the server this run needs (one session per client): it yields first.
-    await this.yieldKeptRuns('other Briefcase work wants Crucible');
-    const scope: RunScope = { held: new Map(), sessions: new Map(), placed: new Map(), mapped: new Map(), lock: Promise.resolve(), options, parked: null };
+    const scope = newScope(options);
     this.liveScopes.add(scope);
     const run = (async () => {
       try {
-        return await this.runs.run(scope, fn);
+        return await this.runs.run({ scope, options, parked: null }, fn);
       } finally {
         await this.releaseScope(scope);
         this.liveScopes.delete(scope);
@@ -529,12 +561,12 @@ export class CrucibleChatService implements OnModuleDestroy {
   /**
    * A run kept open between calls, so its model stays loaded for the next
    * (see the header): sessions opened in it stay open, touched, until
-   * {@link KeptRun.release}. Yields to any new top-level run
-   * ({@link withRun}): released at once when idle, else as its call settles.
-   * `onReleased` is told why, however it was released.
+   * {@link KeptRun.release}. Yields to any other run about to open a session
+   * on a server it holds: released at once when idle, else as its call
+   * settles. `onReleased` is told why, however it was released.
    */
   keepRun(options: RunOptions = {}, onReleased?: (reason: string) => void): KeptRun {
-    const scope: RunScope = { held: new Map(), sessions: new Map(), placed: new Map(), mapped: new Map(), lock: Promise.resolve(), options, parked: null };
+    const scope = newScope(options);
     this.liveScopes.add(scope);
     let settle: () => void = () => undefined;
     const settled = new Promise<void>((resolve) => { settle = resolve; });
@@ -543,15 +575,16 @@ export class CrucibleChatService implements OnModuleDestroy {
     let releasing: Promise<void> | null = null;
     let inFlight = 0;
     let yieldReason: string | null = null;
-    const kept: KeptRun & { yieldTo(reason: string): Promise<void> } = {
+    const kept: KeptHandle = {
+      scope,
       get released() { return releasing !== null; },
       get busy() { return inFlight > 0; },
       held: () => [...scope.held.values()].filter((h) => !h.lost).map(({ server, model }) => ({ server, model })),
-      run: async <T>(fn: () => Promise<T>): Promise<T> => {
+      run: async <T>(fn: () => Promise<T>, call: RunOptions = {}): Promise<T> => {
         if (releasing !== null) throw new KeptRunReleased(yieldReason ?? 'released');
         inFlight += 1;
         try {
-          return await this.runs.run(scope, fn);
+          return await this.runs.run({ scope, options: { ...options, ...call }, parked: null }, fn);
         } finally {
           inFlight -= 1;
           if (inFlight === 0 && yieldReason !== null) void kept.release(yieldReason);
@@ -560,7 +593,7 @@ export class CrucibleChatService implements OnModuleDestroy {
       release: (reason: string): Promise<void> => {
         releasing ??= (async () => {
           yieldReason ??= reason;
-          this.keptRuns.delete(kept);
+          this.keptRuns.delete(scope);
           try {
             await this.releaseScope(scope);
           } finally {
@@ -583,22 +616,29 @@ export class CrucibleChatService implements OnModuleDestroy {
         return Promise.resolve();
       },
     };
-    this.keptRuns.add(kept);
+    this.keptRuns.set(scope, kept);
     return kept;
   }
 
-  /** Kept runs not yet released. */
-  private readonly keptRuns = new Set<KeptRun & { yieldTo(reason: string): Promise<void> }>();
+  /** Kept runs not yet released, by the scope their calls share. */
+  private readonly keptRuns = new Map<RunScope, KeptHandle>();
 
-  /** Every kept run gives the card back: the idle ones now, a busy one when its call settles. */
-  private async yieldKeptRuns(reason: string): Promise<void> {
-    if (this.keptRuns.size === 0) return;
-    await Promise.all([...this.keptRuns].map((kept) => kept.yieldTo(reason)));
+  /**
+   * Every kept run other than `mine` that holds `server` (an open session
+   * there, or one being opened) gives it back: an idle one now, a busy one
+   * when its call settles. Crucible keeps one session per client on a server
+   * and a second waits behind the first, so a run about to open one there
+   * would otherwise wait on a kept run that is only holding the model.
+   */
+  private async yieldKeptRunsOn(server: string, mine: RunScope, reason: string): Promise<void> {
+    const holding = [...this.keptRuns.values()].filter((kept) => kept.scope !== mine
+      && (kept.scope.opening.has(server) || kept.scope.sessions.get(server)?.ended === false));
+    await Promise.all(holding.map((kept) => kept.yieldTo(reason)));
   }
 
   /** The quit: kept runs are released, so {@link runsSettled} sees their sessions closed. */
   onModuleDestroy(): void {
-    for (const kept of [...this.keptRuns]) void kept.release('Briefcase is quitting');
+    for (const kept of [...this.keptRuns.values()]) void kept.release('Briefcase is quitting');
   }
 
   /** Every top-level run not yet settled (its release included). */
@@ -612,17 +652,20 @@ export class CrucibleChatService implements OnModuleDestroy {
    * loads none). Crucible counts every request from this client as an item of
    * an open session of this client's (same-client membership), so a call made
    * beside one of these runs lands inside its session: a different local model
-   * loaded by it would evict the run's.
+   * loaded by it would evict the run's. `yields`: a kept run with no call in
+   * flight, which gives the server up as soon as another run opens a session
+   * there, so it is in nobody's way.
    */
-  otherRunsOn(server: string): Array<{ model: string | null }> {
-    const mine = this.runs.getStore();
-    const out: Array<{ model: string | null }> = [];
+  otherRunsOn(server: string): Array<{ model: string | null; yields: boolean }> {
+    const mine = this.runs.getStore()?.scope;
+    const out: Array<{ model: string | null; yields: boolean }> = [];
     for (const scope of this.liveScopes) {
       if (scope === mine) continue;
       const open = scope.sessions.get(server);
       if (open === undefined || open.ended) continue;
       const held = scope.held.get(server);
-      out.push({ model: held !== undefined && !held.lost ? held.model : null });
+      const kept = this.keptRuns.get(scope);
+      out.push({ model: held !== undefined && !held.lost ? held.model : null, yields: kept !== undefined && !kept.busy });
     }
     return out;
   }
@@ -657,7 +700,7 @@ export class CrucibleChatService implements OnModuleDestroy {
     return this.withRun(async () => {
       const chosen = await this.effectiveTarget(crucibleTargetOf(options.provider, model), server, options.signal);
       const target = chosen.target;
-      const scope = this.runs.getStore()!;
+      const scope = this.runs.getStore()!.scope;
       const venue = server ?? scope.placed.get(target.model) ?? chosen.server ?? await this.venueFor(target);
       scope.placed.set(target.model, venue);
       if (target.route === 'local') await this.ensureLocal(venue, target.model, options.signal, options.busyWait, options.loadContext ?? chosen.loadContext);
@@ -698,7 +741,7 @@ export class CrucibleChatService implements OnModuleDestroy {
    */
   async nativeToolsFor(target: CrucibleTarget, server?: string, signal?: AbortSignal): Promise<boolean> {
     const chosen = await this.effectiveTarget(target, server, signal);
-    const venue = server ?? this.runs.getStore()?.placed.get(chosen.target.model) ?? chosen.server ?? await this.venueFor(chosen.target);
+    const venue = server ?? this.runs.getStore()?.scope.placed.get(chosen.target.model) ?? chosen.server ?? await this.venueFor(chosen.target);
     if (this.toolsRefused.has(`${venue}\n${chosen.target.model}`)) return false;
     return this.serverAtLeast(venue, NATIVE_TOOLS_VERSION);
   }
@@ -714,10 +757,10 @@ export class CrucibleChatService implements OnModuleDestroy {
     return this.runs.getStore()?.options.parkOnBusy === true;
   }
 
-  /** Note, on the current run, that a call chose to park it. The queue reads it back with {@link parkedInRun}. */
+  /** Note, on the current run's task, that a call chose to park it. The queue reads it back with {@link parkedInRun}. */
   markParked(server: string | null, reason: string): void {
-    const scope = this.runs.getStore();
-    if (scope !== undefined && scope.parked === null) scope.parked = { server, reason };
+    const call = this.runs.getStore();
+    if (call !== undefined && call.parked === null) call.parked = { server, reason };
   }
 
   parkedInRun(): { server: string | null; reason: string } | null {
@@ -743,7 +786,7 @@ export class CrucibleChatService implements OnModuleDestroy {
 
   /** What the current run holds, for a log line or a spec. */
   heldInRun(): Array<{ server: string; model: string; sessionId: string | null }> {
-    const scope = this.runs.getStore();
+    const scope = this.runs.getStore()?.scope;
     if (scope === undefined) return [];
     return [...scope.held.values()].map(({ server, model }) => ({ server, model, sessionId: scope.sessions.get(server)?.session.id ?? null }));
   }
@@ -759,7 +802,7 @@ export class CrucibleChatService implements OnModuleDestroy {
     const messages: CrucibleChatMessage[] = request.messages ?? (request.prompt !== undefined ? [{ role: 'user', content: request.prompt }] : []);
     if (messages.length === 0) throw new CrucibleChatError(400, 'invalid_request', 'A chat needs a prompt or messages.');
 
-    const scope = this.runs.getStore();
+    const scope = this.runs.getStore()?.scope;
     const server = request.server ?? scope?.placed.get(target.model) ?? chosen.server ?? await this.venueFor(target);
     scope?.placed.set(target.model, server);
 
@@ -992,7 +1035,7 @@ export class CrucibleChatService implements OnModuleDestroy {
   async effectiveTarget(target: CrucibleTarget, server?: string, signal?: AbortSignal): Promise<EffectiveTarget> {
     if (target.largest === true) return this.largestChoice(target, server, signal);
     if (target.upstream !== 'ollama') return { target, server: null, mappedFrom: null };
-    const scope = this.runs.getStore();
+    const scope = this.runs.getStore()?.scope;
     const key = `${server ?? ''}\n${target.model}`;
     const kept = scope?.mapped.get(key);
     if (kept !== undefined) return kept;
@@ -1049,7 +1092,7 @@ export class CrucibleChatService implements OnModuleDestroy {
    * for the rest of the run, said once in the log, and told to the task.
    */
   private async largestChoice(target: CrucibleTarget, server?: string, signal?: AbortSignal): Promise<EffectiveTarget> {
-    const scope = this.runs.getStore();
+    const scope = this.runs.getStore()?.scope;
     const venue = server ?? scope?.placed.get(target.model) ?? await this.venueFor(target);
     const key = `${venue}\n${target.model}`;
     const kept = scope?.mapped.get(key);
@@ -1379,7 +1422,7 @@ export class CrucibleChatService implements OnModuleDestroy {
   }
 
   private async ensureLocalOnce(server: string, model: string, signal?: AbortSignal, loadContext?: number): Promise<void> {
-    const scope = this.runs.getStore();
+    const scope = this.runs.getStore()?.scope;
     if (scope === undefined) {
       await this.makeResident(server, model, signal, loadContext).catch((err: unknown) => { throw this.asUnreachable(err, server); });
       return;
@@ -1427,6 +1470,24 @@ export class CrucibleChatService implements OnModuleDestroy {
     if (existing !== undefined && !existing.ended) return existing;
     if (existing !== undefined) this.stopSession(existing);
     throwIfAborted(signal);
+    scope.opening.add(server);
+    try {
+      // Crucible keeps one session per client on a server, and a second waits
+      // behind the first: a kept run holding this server gives it up first.
+      await this.yieldKeptRunsOn(server, scope, 'other Briefcase work wants Crucible');
+      return await this.openSession(scope, server, signal, opening);
+    } finally {
+      scope.opening.delete(server);
+    }
+  }
+
+  /** {@link sessionFor}'s open: asked for, waited for in Crucible's line, recorded, and touched from then on. */
+  private async openSession(
+    scope: RunScope,
+    server: string,
+    signal: AbortSignal | undefined,
+    opening: { act: string; model?: string },
+  ): Promise<OpenSession> {
     const client = await this.servers.clientFor(server);
     let waited = false;
     // The open is not aborted mid-request: a session the server opened after we
@@ -1726,7 +1787,7 @@ export class CrucibleChatService implements OnModuleDestroy {
   }
 
   private forgetHold(server: string, model: string): void {
-    const scope = this.runs.getStore();
+    const scope = this.runs.getStore()?.scope;
     const held = scope?.held.get(server);
     if (held !== undefined && held.model === model) held.lost = true;
   }

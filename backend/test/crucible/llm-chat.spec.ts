@@ -276,16 +276,19 @@ describe('CrucibleChatService: one server', () => {
     const kept = chat.keepRun({}, (reason) => reasons.push(reason));
     await kept.run(() => chat.withModel(undefined, 'qwen3.5-9b', async () => undefined));
     await chat.withRun(async () => {
-      // The kept run's session is gone before this one is asked for.
-      expect(fake.sessions.closed).toEqual([{ sessionId: 'ses-1', reason: 'client' }]);
+      // Nothing is given up until this run needs the server...
+      expect(kept.released).toBe(false);
       await chat.chat({ model: 'qwen3.5-4b', prompt: 'task' });
+      // ...and the kept run's session was closed before this one's was asked for.
+      expect(fake.sessions.closed).toEqual([{ sessionId: 'ses-1', reason: 'client' }]);
+      expect(fake.sessions.opened.map((x) => x.sessionId)).toEqual(['ses-1', 'ses-2']);
     });
     expect(kept.released).toBe(true);
     expect(reasons).toEqual(['other Briefcase work wants Crucible']);
     expect(fake.sessions.opened.map((x) => x.sessionId)).toEqual(['ses-1', 'ses-2']);
   });
 
-  it('a kept run with a call in flight yields as that call settles; the quit releases any left', async () => {
+  it('a kept run with a call in flight yields as that call settles (the new run\'s session waits behind it); the quit releases any left', async () => {
     await start();
     let release: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => { release = resolve; });
@@ -293,20 +296,58 @@ describe('CrucibleChatService: one server', () => {
     const inFlight = kept.run(() => chat.withModel(undefined, 'qwen3.5-9b', () => gate));
     await new Promise((r) => setTimeout(r, 50));
     expect(kept.busy).toBe(true);
-    const task = chat.withRun(async () => 'ran');
-    await expect(task).resolves.toBe('ran');
+    let ran = false;
+    const task = chat.withRun(async () => {
+      await chat.chat({ model: 'qwen3.5-4b', prompt: 'task' });
+      ran = true;
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    // Crucible keeps one session per client: the task's waits in line behind the kept run's.
+    expect(ran).toBe(false);
     expect(kept.released).toBe(false);
     release();
     await inFlight;
-    await new Promise((r) => setTimeout(r, 20));
+    await task;
     expect(kept.released).toBe(true);
-    expect(fake.sessions.closed.map((x) => x.sessionId)).toEqual(['ses-1']);
+    expect(fake.sessions.closed.map((x) => x.sessionId)).toEqual(['ses-1', 'ses-2']);
 
     const other = chat.keepRun();
     await other.run(() => chat.withModel(undefined, 'qwen3.5-9b', async () => undefined));
     chat.onModuleDestroy();
     expect(await chat.runsSettled(1_000)).toBe(true);
     expect(other.released).toBe(true);
+  });
+
+  it('a kept run is left alone by a run that opens no session on its server (a cloud model needs no card)', async () => {
+    await start();
+    const kept = chat.keepRun();
+    await kept.run(() => chat.withModel(undefined, 'qwen3.5-9b', async () => undefined));
+    await chat.withRun(() => chat.chat({ model: 'claude:claude-sonnet-5', prompt: 'cloud' }));
+    expect(kept.released).toBe(false);
+    expect(fake.sessions.closed).toEqual([]);
+    expect(chat.otherRunsOn('mac')).toEqual([{ model: 'qwen3.5-9b', yields: true }]);
+    await kept.release('done');
+  });
+
+  it('each call of a kept run brings its own heartbeat, ledger id and park state; the session and the loaded model are shared', async () => {
+    await start();
+    const kept = chat.keepRun();
+    const beats: string[] = [];
+    const task = (id: string) => kept.run(async () => {
+      await chat.withModel(undefined, 'qwen3.5-9b', () => chat.chat({ model: 'qwen3.5-9b', prompt: id }));
+      expect(chat.parksOnBusy()).toBe(true);
+      expect(chat.parkedInRun()).toBeNull();
+      if (id === 'one') chat.markParked('mac', 'chose to park');
+      return chat.parkedInRun();
+    }, { parkOnBusy: true, localId: id, onActivity: () => beats.push(id) });
+    expect(await task('one')).toEqual({ server: 'mac', reason: 'chose to park' });
+    // The first call's park is its own: the second starts with none.
+    expect(await task('two')).toBeNull();
+    expect(new Set(beats)).toEqual(new Set(['one', 'two']));
+    expect(fake.sessions.opened).toHaveLength(1);
+    expect(fake.jobs.map((j) => j.model)).toEqual(['qwen3.5-9b']);
+    await kept.release('done');
+    expect(fake.sessions.closed).toEqual([{ sessionId: 'ses-1', reason: 'client' }]);
   });
 
   it('an already-resident model is used in the session without a load', async () => {

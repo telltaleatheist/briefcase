@@ -235,6 +235,15 @@ export class StubLanes {
     if (line !== undefined) throw new CrucibleParkedError(admission.server, line);
     return fn();
   }
+  /** Every transcribe or align-words the queue ran on a lane, in order. */
+  readonly jobsAdmitted: Array<{ server: string; type: string }> = [];
+  async runJobAdmitted<T>(admission: { server: string; type: string; signal: AbortSignal }, fn: () => Promise<T>): Promise<T> {
+    this.jobsAdmitted.push({ server: admission.server, type: admission.type });
+    return fn();
+  }
+  /** What each admission pass said about the servers it placed AI work on. */
+  readonly passes: string[][] = [];
+  releaseIdleBatches(wanted: ReadonlySet<string>) { this.passes.push([...wanted].sort()); }
   async lanesStatus(running: LaneTaskView[]): Promise<LanesStatus> {
     return { lanes: running.length ? [] : [], timestamp: new Date().toISOString() };
   }

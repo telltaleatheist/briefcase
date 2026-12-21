@@ -1028,17 +1028,21 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
       // A lane task RESERVES first (load + lease on its server, §7.2 step 3)
       // and only then switches library and starts, so a task that parks at
       // the door never touched the shared DB connection. The reservation is
-      // held (heartbeaten) across the whole task and released when it settles.
-      const result = placement === undefined || jobOnLane
+      // held (heartbeaten) across the whole task; on a GPU lane it is kept
+      // for the next task there (the lanes' batch). A transcription or
+      // alignment there runs beside that batch, or after it lets go.
+      const result = placement === undefined
         ? await run()
-        : await this.lanes.runAdmitted({
-            ...placement,
-            signal: activeTask.abort!.signal,
-            localId: job.id,
-            onActivity: () => { activeTask.lastProgressAt = new Date(); },
-            // A load waiting in Crucible's queue says so on the task.
-            onWaiting: (message) => this.updateTaskProgress(job.id, activeTask.progress ?? 0, message, task.type),
-          }, run);
+        : jobOnLane
+          ? await this.lanes.runJobAdmitted({ server: placement.server, type: task.type, signal: activeTask.abort!.signal }, run)
+          : await this.lanes.runAdmitted({
+              ...placement,
+              signal: activeTask.abort!.signal,
+              localId: job.id,
+              onActivity: () => { activeTask.lastProgressAt = new Date(); },
+              // A load waiting in Crucible's queue says so on the task.
+              onWaiting: (message) => this.updateTaskProgress(job.id, activeTask.progress ?? 0, message, task.type),
+            }, run);
 
       // If the watchdog force-failed this task while we were awaiting, it has
       // already finalized the job and freed the slot. Don't double-finalize.
@@ -1305,7 +1309,11 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
     const lanes = this.lanes;
     const now = lanes.now();
     const candidates = this.laneCandidates(now);
-    if (candidates.length === 0) return;
+    if (candidates.length === 0) {
+      // No AI work waits: a GPU lane's batch held for its next task has none coming.
+      lanes.releaseIdleBatches(new Set());
+      return;
+    }
 
     // 1. Venue, once per model per pass.
     const decisions = new Map<string, ReturnType<CrucibleLanesService['place']>>();
@@ -1391,6 +1399,11 @@ export class QueueManagerService implements OnModuleDestroy, OnModuleInit {
         free--;
       }
     }
+
+    // 3. A GPU lane's batch held for its next task lets go now when this pass
+    //    placed nothing on its server; one with work placed there (started,
+    //    or waiting its turn) is kept, at most for its grace.
+    lanes.releaseIdleBatches(new Set([...byLane].filter(([lane]) => lane !== CLOUD_LANE).map(([, list]) => list[0].placement.server)));
   }
 
   /**

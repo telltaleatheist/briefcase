@@ -57,14 +57,16 @@
  *     of the open one (same-client membership). With the same model resident
  *     there the answer runs inside it, outside any run of its own (nothing to
  *     load or evict). With another model, the answer is
- *     refused `crucible_busy` rather than evict that run's model mid-task.
+ *     refused `crucible_busy` rather than evict that run's model mid-task;
+ *     the queue's batch held between two of its tasks is not mid-task, so it
+ *     gives the server up to the answer's own run instead;
  *
  * THE HOLD. That run is KEPT after the answer (CrucibleChatService.keepRun),
  * so the next question on the same model and server, in any conversation,
  * finds the model loaded instead of reloading it. It is released after
  * ASK_HOLD_IDLE_MS with no question, when a question needs another model or
  * server, when Briefcase quits, and AT ONCE when other Briefcase work (the
- * queue's task) starts a Crucible run: an open session holds the server for
+ * queue's task) opens a session on its server: an open session holds the server for
  * its client, so the queue never waits on an idle Ask. Its session asks for a
  * short idle_s (ASK_HOLD_SESSION_IDLE_S), so a backend that dies leaves the
  * card held for a minute and a half at most.
@@ -615,7 +617,10 @@ export class VideoChatService implements OnModuleDestroy {
     const others = this.chat.otherRunsOn(server);
     if (others.length === 0) return { kind: 'own-run', server, model };
     if (others.some((o) => o.model === chosen.target.model)) return { kind: 'queue-session', server };
-    const holding = others.find((o) => o.model !== null)?.model;
+    // The queue's batch between two of its tasks holds the card but is doing
+    // nothing: it gives the server up when this answer's session opens.
+    if (others.every((o) => o.yields)) return { kind: 'own-run', server, model };
+    const holding = others.find((o) => !o.yields && o.model !== null)?.model;
     throw new CrucibleBusyError(server,
       `Briefcase is already using it for ${holding ? holding : 'other AI work'} (a queued task, or another answer). Ask with ${holding ? `${holding} or ` : ''}a cloud model, or when that work is done`);
   }

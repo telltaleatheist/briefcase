@@ -566,13 +566,13 @@ suite('VideoChatService on a library database', () => {
     service.onModuleDestroy();
   });
 
-  it('the hold yields when the queue starts a Crucible run: let go at once, and the next question opens another', async () => {
+  it('the hold yields when the queue opens a session on its server: let go at once, and the next question opens another', async () => {
     const held = heldModels();
     const { service } = await setup(['One.', 'Two.'], held.extras);
     service.holdIdleMs = 30;
     const thread = service.createThread('v1', null);
     await service.ask(thread.id, 'Budget?', 'local:qwen3.5-9b');
-    // What CrucibleChatService.withRun does to an idle kept run before the queue's task starts.
+    // What CrucibleChatService does to an idle kept run before another run opens a session on its server.
     await held.kepts[0].kept.release('other Briefcase work wants Crucible');
     await new Promise((r) => setTimeout(r, 50));
     // Its idle clock was stopped with it: nothing is released twice.
@@ -612,6 +612,16 @@ suite('VideoChatService on a library database', () => {
     expect(busy).toMatchObject({ status: 503, code: 'crucible_busy' });
     expect(busy.message).toContain('qwen3.6-27b');
     expect(ran).toBe(false);
+  });
+
+  it('a local model on a server where only the queue\'s batch sits between two tasks: the answer runs in its own run (the batch gives the server up)', async () => {
+    const model = localModel(32768, 131072, { otherRunsOn: () => [{ model: 'qwen3.5-9b', yields: true }] });
+    const { service } = await setup(['There.'], model.extras);
+    const thread = service.createThread('v1', null);
+    const sent = await service.ask(thread.id, 'Budget?', 'local:qwen4-35b-a3b');
+    expect(sent.assistantMessage.content).toBe('There.');
+    // Loaded in its own run, which is what takes the server from the batch.
+    expect(model.held).toEqual([{ loadContext: undefined }]);
   });
 
   it('one answer at a time per thread: a second send while answering is 409 thread_busy', async () => {

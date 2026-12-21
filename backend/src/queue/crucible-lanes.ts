@@ -30,17 +30,44 @@
  *                            permission: the door decides (a 409 at the
  *                            reservation parks the task too).
  *   residentOn(server)       what is on the card, for the same-model preference
- *   runAdmitted(...)         the reservation: one Crucible run (withRun) that
- *                            opens a queue session on the chosen server (its
- *                            turn in Crucible's line) and loads the task's model
- *                            in it BEFORE the task's own work starts, holds it
- *                            (touched) across every call, and closes it when
- *                            the task settles. A busy card, a silent
+ *   runAdmitted(...)         the reservation: a Crucible run that opens a queue
+ *                            session on the chosen server (its turn in
+ *                            Crucible's line) and loads the task's model in it
+ *                            BEFORE the task's own work starts, and holds it
+ *                            (touched) across every call. A busy card, a silent
  *                            server or no server anywhere in the run throws
  *                            `CrucibleParkedError`, which the queue parks on.
+ *                            On the cloud lane the run is the task's own and
+ *                            closes when it settles; on a GPU lane it is the
+ *                            server's BATCH (below).
+ *   runJobAdmitted(...)      a transcribe or align-words on a GPU lane: beside
+ *                            the batch when its job can share the card with the
+ *                            held model, else after the batch lets go.
+ *   releaseIdleBatches(...)  the queue's word, after each admission pass, that
+ *                            no AI work waits for a server: its idle batch
+ *                            lets go at once.
  *   sweep(...)               in-flight-sweep.ts over the ledger, at startup
  *                            (awaited by the lanes, never by the main pool) and
  *                            at quit (8 s deadline).
+ *
+ * THE BATCH. Crucible unloads a model when the session that held it closes,
+ * so a session per task reloads the model per video (an 18 GB scorer model:
+ * 5–10 s of a ~60 s analysis, measured on the Mac 2026-12-20). The queue knows
+ * more videos are coming and Crucible does not, so the queue owns the hold: a
+ * GPU lane's analyses run in one kept run per server
+ * (CrucibleChatService.keepRun), one task at a time (the lane is one wide),
+ * and the next task with the same placed model runs inside it, finding its
+ * session open and its model loaded. Each task still brings its own
+ * heartbeat, waiting line, ledger id, signal and park state. The batch lets go
+ * (its session closes and Crucible settles the card):
+ *   - {@link BATCH_GRACE_MS} after its server's lane last had a task, or at
+ *     once when an admission pass places no AI work on that server;
+ *   - when a task on its lane needs another model, or a job that cannot share
+ *     the card with it starts there;
+ *   - when a task in it fails, parks or is stopped (cancel, stall, quit), so
+ *     nothing is held after a failure;
+ *   - when any other Briefcase run opens a session on its server (the Ask
+ *     chat's answer with another model, between two tasks), and at the quit.
  */
 import { BeforeApplicationShutdown, Inject, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import type { Activity } from '@crucible/client';
@@ -56,7 +83,7 @@ import {
   type SweepReport,
   type SweepTiming,
 } from '../crucible/in-flight-sweep';
-import { CrucibleChatService } from '../crucible/llm/crucible-chat.service';
+import { CrucibleChatService, type KeptRun, type RunOptions } from '../crucible/llm/crucible-chat.service';
 import { CrucibleBusyError, CrucibleChatError, CrucibleParkedError } from '../crucible/llm/errors';
 import { crucibleTargetOf, storedChoice, type CrucibleTarget } from '../crucible/llm/target';
 import { CrucibleProbeService } from '../crucible/probe';
@@ -82,6 +109,15 @@ export const STARVATION_MS = 10 * 60_000;
 /** §7.2 step 4: a parked task is asked again after 5 s, doubling to 60 s. */
 export const PARK_FIRST_MS = 5_000;
 export const PARK_MAX_MS = 60_000;
+/**
+ * How long a GPU lane's batch keeps its session (and so its model) with no
+ * task on the lane, for the queue to start the next one: on the Mac the next
+ * task starts well under a second after the last settles (2026-12-20 log).
+ */
+export const BATCH_GRACE_MS = 5_000;
+
+/** The backend whose memory is one pool (Crucible's `mlx-darwin`): see {@link CrucibleLanesService.jobSitsBeside}. */
+const UNIFIED_MEMORY_BACKEND = 'mlx-darwin';
 
 /** The task types that go to lanes: every task that needs Crucible. */
 export const LANE_TASK_TYPES: ReadonlySet<string> = new Set(['analyze', 'analyze-webpage', 'transcribe', 'align-words']);
@@ -136,6 +172,22 @@ export interface LanePlacement {
   lane: string;
   server: string;
   target: CrucibleTarget;
+}
+
+/** A GPU lane's batch (see the header): the kept run a server's analyses share. */
+interface Batch {
+  server: string;
+  /** The placed model every task in it was admitted with. */
+  model: string;
+  kept: KeptRun;
+  /** Lane tasks admitted into it and not yet settled (claimed before any await, so nothing lets it go under them). */
+  using: number;
+  grace: NodeJS.Timeout | null;
+}
+
+/** A task's result says it succeeded (media-ops turns errors into `success: false` results). */
+function succeeded(result: unknown): boolean {
+  return typeof result === 'object' && result !== null && (result as { success?: unknown }).success === true;
 }
 
 export type PlaceAnswer =
@@ -250,6 +302,10 @@ export class CrucibleLanesService implements OnModuleInit, BeforeApplicationShut
   quitDeadlineMs = QUIT_SWEEP_DEADLINE_MS;
   /** Of that deadline, how long the aborted runs may take to unwind before the sweep. */
   quitUnwindMs = QUIT_UNWIND_MS;
+  /** {@link BATCH_GRACE_MS}, replaceable by a spec. */
+  batchGraceMs = BATCH_GRACE_MS;
+  /** Each server's batch, while it holds one. */
+  private readonly batches = new Map<string, Batch>();
 
   constructor(
     private readonly servers: CrucibleServersService,
@@ -418,9 +474,9 @@ export class CrucibleLanesService implements OnModuleInit, BeforeApplicationShut
   }
 
   /**
-   * THE RESERVATION, then the task. One Crucible run: load + lease the
-   * target on `server` (a local model), pin the venue, run `fn` inside it,
-   * release in the run's finally. Anything that means "not now" becomes
+   * THE RESERVATION, then the task, in a Crucible run: on the cloud lane the
+   * task's own (closed when it settles), on a GPU lane its server's batch
+   * (see the header). Anything that means "not now" becomes
    * `CrucibleParkedError`: a busy card at the reservation, a server that stops
    * answering, and a park chosen by a call inside the task (which the task
    * reports as an unsuccessful result, since media-ops turns errors into
@@ -430,38 +486,199 @@ export class CrucibleLanesService implements OnModuleInit, BeforeApplicationShut
     admission: LanePlacement & { signal: AbortSignal; localId: string; onActivity: () => void; onWaiting?: (message: string) => void },
     fn: () => Promise<T>,
   ): Promise<T> {
-    const { server, target, signal } = admission;
-    return this.chat.withRun(async () => {
-      let reserved = false;
-      const held = async (): Promise<T> => {
-        reserved = true;
-        const result = await fn();
-        const parked = this.chat.parkedInRun();
-        const ok = typeof result === 'object' && result !== null && (result as { success?: unknown }).success === true;
-        if (parked !== null && !ok) throw new CrucibleParkedError(parked.server ?? server, parked.reason);
-        return result;
-      };
+    const { server, lane, target, signal } = admission;
+    const call: RunOptions = {
+      parkOnBusy: true,
+      onActivity: admission.onActivity,
+      localId: admission.localId,
+      ...(admission.onWaiting === undefined ? {} : { onWaiting: admission.onWaiting }),
+    };
+    // The cloud lane holds no card, so there is nothing to carry to the next task.
+    if (lane === CLOUD_LANE) return this.chat.withRun(() => this.reserve(admission, fn), call);
+    let parked = false;
+    const reserved = async (): Promise<T> => {
       try {
-        // TEMPORARY (claude-cli): the local Claude Code CLI has nothing to load or hold on a server.
-        if (isClaudeCliTarget(target)) return await held();
-        return await this.chat.withModel(server, target.model, held, {
-          signal,
-          // The analysis engine reads its decisions from this same model at
-          // SCORER_LOAD_CONTEXT. Reserved at its default window it is loaded
-          // twice, once here and again for the engine (measured on the PC,
-          // 2026-09-27: 1.5 minutes each); reserved at the engine's window, once.
-          ...(target.route === 'local' && target.model === SCORER_PREFERRED_MODEL ? { loadContext: SCORER_LOAD_CONTEXT } : {}),
-        });
-      } catch (err) {
-        if (!reserved && err instanceof CrucibleBusyError) throw new CrucibleParkedError(err.server, err.busyLine);
-        if (!reserved && err instanceof CrucibleChatError && err.code === 'unreachable') {
-          throw new CrucibleParkedError(server, `Crucible on ${server} isn't answering.`);
-        }
-        throw err;
+        return await this.reserve(admission, fn);
       } finally {
-        this.activityCache.delete(server);
+        parked = this.chat.parkedInRun() !== null;
       }
-    }, { parkOnBusy: true, onActivity: admission.onActivity, onWaiting: admission.onWaiting, localId: admission.localId });
+    };
+    // Claimed before anything is awaited, so nothing lets the batch go under the task.
+    const batch = this.batchFor(server, target.model);
+    return this.inBatch(batch, signal, () => batch.kept.run(reserved, call), (result) => !parked && succeeded(result));
+  }
+
+  /**
+   * A transcribe or align-words admitted to `server`'s GPU lane: run beside
+   * the server's batch (its job is an item of the batch's session, as every
+   * request from this client is) when it can share the card with the held
+   * model, so the next analysis finds the model still loaded; otherwise the
+   * batch lets go first. With no batch it simply runs.
+   */
+  async runJobAdmitted<T>(admission: { server: string; type: string; signal: AbortSignal }, fn: () => Promise<T>): Promise<T> {
+    const batch = this.batches.get(admission.server);
+    if (batch === undefined) return fn();
+    // Claimed before the probe is awaited, so the grace or an admission pass does not let it go meanwhile.
+    this.claim(batch);
+    const beside = await this.jobSitsBeside(admission.server, admission.type);
+    // Let go while the probe was read (another Briefcase run opened a session there): nothing to run beside.
+    if (!beside || batch.kept.released) {
+      batch.using -= 1;
+      // Closed before the job is sent, so its job never meets the held model.
+      if (!beside) await this.endBatch(batch, `a ${admission.type} on ${admission.server} needs the card`);
+      return fn();
+    }
+    return this.inBatch(batch, admission.signal, () => batch.kept.run(fn), succeeded);
+  }
+
+  /**
+   * The queue's admission pass placed AI work on the lanes of `wanted`
+   * servers only: a batch on any other server with no task in it lets go now,
+   * rather than holding the card through its grace for work that is not coming.
+   */
+  releaseIdleBatches(wanted: ReadonlySet<string>): void {
+    for (const batch of [...this.batches.values()]) {
+      if (batch.using === 0 && !wanted.has(batch.server)) void this.endBatch(batch, 'no AI work is waiting for it');
+    }
+  }
+
+  /**
+   * Whether a job task can run on `server` while the batch keeps its model on
+   * the card. A transcription can on a Mac: Crucible's `asr` job never touches
+   * the resident engine (Crucible docs/ARCHITECTURE.md §3.1;
+   * internals/asr-and-align.md, "Never evicts"), and on unified memory
+   * (`mlx-darwin`) it is weighed against the whole pool, so a held model
+   * neither refuses it nor narrows it. On a card (`cuda-linux`) it needs free
+   * card memory that the held model may be taking: it would be narrowed or
+   * refused `insufficient_memory`, so the batch lets go first. An alignment
+   * loads the aligner into the resident slot, which evicts the held model
+   * anyway: the batch lets go first everywhere. A server whose backend cannot
+   * be read is treated as a card.
+   */
+  private async jobSitsBeside(server: string, type: string): Promise<boolean> {
+    if (type !== 'transcribe') return false;
+    try {
+      const answer = await this.probes.reach(server);
+      return answer.probe.outcome === 'ok' && answer.probe.facts.backend === UNIFIED_MEMORY_BACKEND;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * The batch on `server` for a task placed with `model`: the open one when it
+   * was admitted with the same model and has no task in it, else a new one.
+   * One it cannot join (another model, or a task still unwinding in it after
+   * the stall watchdog freed the lane) lets go, at once or as that task
+   * settles; the new one's session waits behind it in Crucible's line.
+   * Synchronous, so the task is in the batch before anything is awaited.
+   */
+  private batchFor(server: string, model: string): Batch {
+    const current = this.batches.get(server);
+    if (current !== undefined && current.model === model && current.using === 0 && !current.kept.busy && !current.kept.released) {
+      this.claim(current);
+      return current;
+    }
+    if (current !== undefined) {
+      void this.endBatch(current, current.model !== model ? `the next task on ${server} runs ${model}` : 'its last task is still unwinding');
+    }
+    const batch: Batch = {
+      server,
+      model,
+      // However it ends (here, its grace, another run taking the server, the quit), the lanes forget it.
+      kept: this.chat.keepRun({}, (reason) => {
+        this.disarm(batch);
+        if (this.batches.get(server) === batch) this.batches.delete(server);
+        this.logger.log(`[${server}] batch of ${model} ended: ${reason}`);
+      }),
+      using: 0,
+      grace: null,
+    };
+    this.batches.set(server, batch);
+    this.claim(batch);
+    return batch;
+  }
+
+  /**
+   * Run one lane task's `work` in `batch` (already claimed). Kept for the next
+   * task only when `keepAfter` says the result succeeded and the task was not
+   * stopped; anything else lets the batch go before the task's result is
+   * reported, so nothing is held after a failure, a park or a cancel.
+   */
+  private async inBatch<T>(batch: Batch, signal: AbortSignal, work: () => Promise<T>, keepAfter: (result: T) => boolean): Promise<T> {
+    let keep = false;
+    try {
+      const result = await work();
+      keep = keepAfter(result) && !signal.aborted;
+      return result;
+    } finally {
+      batch.using -= 1;
+      if (!keep) await this.endBatch(batch, signal.aborted ? 'its task was stopped' : 'its task did not succeed');
+      else if (batch.using === 0) this.arm(batch);
+    }
+  }
+
+  /** A lane task is in `batch`: its grace stops. */
+  private claim(batch: Batch): void {
+    batch.using += 1;
+    this.disarm(batch);
+  }
+
+  /** No task in `batch`: it lets go after {@link batchGraceMs} unless the next one starts. */
+  private arm(batch: Batch): void {
+    this.disarm(batch);
+    if (batch.kept.released) return;
+    batch.grace = setTimeout(() => void this.endBatch(batch, `no AI task started on ${batch.server} for ${Math.round(this.batchGraceMs / 1000)} s`), this.batchGraceMs);
+    batch.grace.unref?.();
+  }
+
+  private disarm(batch: Batch): void {
+    if (batch.grace !== null) clearTimeout(batch.grace);
+    batch.grace = null;
+  }
+
+  /** Let `batch` go: at once when no call is in it, else as that call settles. */
+  private endBatch(batch: Batch, reason: string): Promise<void> {
+    this.disarm(batch);
+    if (this.batches.get(batch.server) === batch) this.batches.delete(batch.server);
+    return batch.kept.yieldTo(reason);
+  }
+
+  /**
+   * The reservation and the task inside the run the caller opened: load the
+   * target on `server` (a local model) in the run's session, pin the venue,
+   * run `fn`. "Not now" before the task starts parks it.
+   */
+  private async reserve<T>(admission: LanePlacement & { signal: AbortSignal }, fn: () => Promise<T>): Promise<T> {
+    const { server, target, signal } = admission;
+    let reserved = false;
+    const held = async (): Promise<T> => {
+      reserved = true;
+      const result = await fn();
+      const parked = this.chat.parkedInRun();
+      if (parked !== null && !succeeded(result)) throw new CrucibleParkedError(parked.server ?? server, parked.reason);
+      return result;
+    };
+    try {
+      // TEMPORARY (claude-cli): the local Claude Code CLI has nothing to load or hold on a server.
+      if (isClaudeCliTarget(target)) return await held();
+      return await this.chat.withModel(server, target.model, held, {
+        signal,
+        // The analysis engine reads its decisions from this same model at
+        // SCORER_LOAD_CONTEXT. Reserved at its default window it is loaded
+        // twice, once here and again for the engine (measured on the PC,
+        // 2026-09-27: 1.5 minutes each); reserved at the engine's window, once.
+        ...(target.route === 'local' && target.model === SCORER_PREFERRED_MODEL ? { loadContext: SCORER_LOAD_CONTEXT } : {}),
+      });
+    } catch (err) {
+      if (!reserved && err instanceof CrucibleBusyError) throw new CrucibleParkedError(err.server, err.busyLine);
+      if (!reserved && err instanceof CrucibleChatError && err.code === 'unreachable') {
+        throw new CrucibleParkedError(server, `Crucible on ${server} isn't answering.`);
+      }
+      throw err;
+    } finally {
+      this.activityCache.delete(server);
+    }
   }
 
   /** Give back what the ledger lists. Never throws. */
