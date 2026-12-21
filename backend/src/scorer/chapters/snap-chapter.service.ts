@@ -122,8 +122,31 @@ export interface BuildChaptersResult {
 }
 
 const DEFAULT_SWITCH_COST = 20;
-/** Chunks chaptered at once (their decides and outlines overlap; see runSnapChapters). */
-export const CHUNKS_IN_FLIGHT = 3;
+/**
+ * Chunks chaptered at once (see runSnapChapters). Two: one chunk's outline is
+ * written while another's questions are asked. More only adds long outline
+ * prompts read side by side (each holding its own ~14k tokens of working
+ * memory: the 9B's engine peaked at 50 GB with three, 2026-12-20) for no speed,
+ * since the engine answers one call at a time.
+ */
+export const CHUNKS_IN_FLIGHT = 2;
+
+/**
+ * Turns, one holder at a time, in the order asked. `take()` resolves to the
+ * function that gives the turn back.
+ */
+export function turns(): { take(): Promise<() => void> } {
+  let tail: Promise<void> = Promise.resolve();
+  return {
+    take() {
+      let give: () => void = () => undefined;
+      const mine = new Promise<void>((resolve) => { give = resolve; });
+      const ready = tail.then(() => give);
+      tail = tail.then(() => mine);
+      return ready;
+    },
+  };
+}
 
 /** Run `tasks` with at most `limit` at once; results in task order. The first failure rejects (the rest are not started). */
 export async function inFlight<T>(tasks: Array<() => Promise<T>>, limit: number): Promise<T[]> {
@@ -192,10 +215,14 @@ export async function runSnapChapters(
 
   // The chunks are independent until they are stitched (each has its own
   // outline, assignment and ad check), so CHUNKS_IN_FLIGHT of them run at
-  // once: on the Mac the engine still computes one call after another, but the
-  // gaps between calls (our prep, the network, the server's per-call work)
-  // overlap; on vLLM the calls are batched together (crucible-pc-1,
-  // 2026-10-01). Results are kept in chunk order.
+  // once: one chunk's outline is written while another's questions are asked.
+  // A chunk's questions (assign, then its ad checks) take ONE turn, so no
+  // other chunk's question lands between them: they all read the same state
+  // (the chunk's text), and the engine keeps only its last few states (~1 GB,
+  // about two 14k-token chunks). Interleaved, a 4-hour show's ad checks read
+  // their chunk again from scratch, 65 s each, 6 of 8 times (2026-12-20); back
+  // to back, a check reuses the read and takes ~1 s. Results stay in chunk order.
+  const decideTurns = turns();
   const chunkPass = async (k: number): Promise<{ result: ChunkResult; path: ChunkPath }> => {
     const chunk = chunks[k];
     const sents = texts.slice(chunk.start, chunk.end);
@@ -225,87 +252,93 @@ export async function runSnapChapters(
     if (detectAds) items = [...items, PLUG];
     const plug = detectAds ? items.length - 1 : -1;
 
-    // 2. assign
-    t = Date.now();
-    const options = assignOptions(items);
-    const prevBefore = chunk.start > 0 ? texts[chunk.start - 1] : (opts.prevBefore ?? START_OF_VIDEO);
-    const L: number[][] = [];
-    let floored = 0;
-    report('assign', k, W_OUTLINE);
-    if (opts.windows) {
-      // One question per window; every unit's row is the mean of its windows'.
-      const spans = timeWindows(units, chunk.start, chunk.end, opts.windows);
-      const probs: number[][] = [];
-      for (let b = 0; b < spans.length; b += batch) {
-        throwIfAborted(signal);
-        const end = Math.min(spans.length, b + batch);
-        const questions: ChoiceQuestion[] = [];
-        for (let w = b; w < end; w++) {
-          const [first, last] = spans[w];
-          questions.push({ type: 'choice', name: `w${w}`, instructions: assignWindowInstructions(texts.slice(first, last + 1)), options });
+    // 2-4 in one turn: see decideTurns.
+    const giveBack = await decideTurns.take();
+    try {
+      // 2. assign
+      t = Date.now();
+      const options = assignOptions(items);
+      const prevBefore = chunk.start > 0 ? texts[chunk.start - 1] : (opts.prevBefore ?? START_OF_VIDEO);
+      const L: number[][] = [];
+      let floored = 0;
+      report('assign', k, W_OUTLINE);
+      if (opts.windows) {
+        // One question per window; every unit's row is the mean of its windows'.
+        const spans = timeWindows(units, chunk.start, chunk.end, opts.windows);
+        const probs: number[][] = [];
+        for (let b = 0; b < spans.length; b += batch) {
+          throwIfAborted(signal);
+          const end = Math.min(spans.length, b + batch);
+          const questions: ChoiceQuestion[] = [];
+          for (let w = b; w < end; w++) {
+            const [first, last] = spans[w];
+            questions.push({ type: 'choice', name: `w${w}`, instructions: assignWindowInstructions(texts.slice(first, last + 1)), options });
+          }
+          const resp = await scorer.decide({ state: text, questions, missingLabels: 'floor' }, { signal });
+          for (let w = b; w < end; w++) {
+            const ans = resp.answers[`w${w}`] as ChoiceAnswer | undefined;
+            if (!ans) throw new ScorerError('engine_error', `decide returned no answer for w${w}`);
+            if (ans.missingLabels?.length) floored++;
+            probs.push(ans.logProbs.map((lp) => Math.exp(lp)));
+          }
+          unitsDone += spans[end - 1][1] + 1 - (b === 0 ? chunk.start : spans[b - 1][1] + 1);
+          report('assign', k, W_OUTLINE + W_ASSIGN * (end / spans.length));
         }
-        const resp = await scorer.decide({ state: text, questions, missingLabels: 'floor' }, { signal });
-        for (let w = b; w < end; w++) {
-          const ans = resp.answers[`w${w}`] as ChoiceAnswer | undefined;
-          if (!ans) throw new ScorerError('engine_error', `decide returned no answer for w${w}`);
-          if (ans.missingLabels?.length) floored++;
-          probs.push(ans.logProbs.map((lp) => Math.exp(lp)));
+        for (const row of unitMeans(chunk.start, chunk.end, spans, probs)) L.push(logRow(row.map((p) => Math.log(p))));
+        logger?.log(`[snap-chapters] chunk ${k}: ${spans.length} window questions for ${sents.length} sentences`);
+      } else {
+        for (let b = 0; b < sents.length; b += batch) {
+          throwIfAborted(signal);
+          const end = Math.min(sents.length, b + batch);
+          const questions = assignQuestions(sents, b, end, options, prevBefore);
+          const resp = await scorer.decide({ state: text, questions, missingLabels: 'floor' }, { signal });
+          for (let i = b; i < end; i++) {
+            const ans = resp.answers[`s${i}`] as ChoiceAnswer | undefined;
+            if (!ans) throw new ScorerError('engine_error', `decide returned no answer for s${i}`);
+            if (ans.missingLabels?.length) floored++;
+            L.push(logRow(ans.logProbs));
+          }
+          unitsDone += end - b;
+          report('assign', k, W_OUTLINE + W_ASSIGN * (end / sents.length));
         }
-        unitsDone += spans[end - 1][1] + 1 - (b === 0 ? chunk.start : spans[b - 1][1] + 1);
-        report('assign', k, W_OUTLINE + W_ASSIGN * (end / spans.length));
       }
-      for (const row of unitMeans(chunk.start, chunk.end, spans, probs)) L.push(logRow(row.map((p) => Math.log(p))));
-      logger?.log(`[snap-chapters] chunk ${k}: ${spans.length} window questions for ${sents.length} sentences`);
-    } else {
-      for (let b = 0; b < sents.length; b += batch) {
-        throwIfAborted(signal);
-        const end = Math.min(sents.length, b + batch);
-        const questions = assignQuestions(sents, b, end, options, prevBefore);
-        const resp = await scorer.decide({ state: text, questions, missingLabels: 'floor' }, { signal });
-        for (let i = b; i < end; i++) {
-          const ans = resp.answers[`s${i}`] as ChoiceAnswer | undefined;
-          if (!ans) throw new ScorerError('engine_error', `decide returned no answer for s${i}`);
-          if (ans.missingLabels?.length) floored++;
-          L.push(logRow(ans.logProbs));
-        }
-        unitsDone += end - b;
-        report('assign', k, W_OUTLINE + W_ASSIGN * (end / sents.length));
-      }
-    }
-    timings.assignMs += Date.now() - t;
-    if (floored) logger?.warn(`[snap-chapters] chunk ${k}: ${floored}/${sents.length} answers had a floored label`);
+      timings.assignMs += Date.now() - t;
+      if (floored) logger?.warn(`[snap-chapters] chunk ${k}: ${floored}/${sents.length} answers had a floored label`);
 
-    // 3 + 4. Viterbi, with ad confirmation
-    throwIfAborted(signal);
-    t = Date.now();
-    let path: number[];
-    let verdicts: PlugVerdict[] = [];
-    if (detectAds) {
-      report('ads', k, W_OUTLINE + W_ASSIGN);
-      const ask = async (a: number, b: number) => {
-        throwIfAborted(signal);
-        const resp = await scorer.decide(
-          { state: text, questions: [{ type: 'yesno', name: 'q', instructions: plugStatement(sents.slice(a, b)) }], missingLabels: 'floor' },
-          { signal },
-        );
-        return (resp.answers.q as YesNoAnswer).p;
+      // 3 + 4. Viterbi, with ad confirmation
+      throwIfAborted(signal);
+      t = Date.now();
+      let path: number[];
+      let verdicts: PlugVerdict[] = [];
+      if (detectAds) {
+        report('ads', k, W_OUTLINE + W_ASSIGN);
+        const ask = async (a: number, b: number) => {
+          throwIfAborted(signal);
+          const resp = await scorer.decide(
+            { state: text, questions: [{ type: 'yesno', name: 'q', instructions: plugStatement(sents.slice(a, b)) }], missingLabels: 'floor' },
+            { signal },
+          );
+          return (resp.answers.q as YesNoAnswer).p;
+        };
+        ({ path, verdicts } = await confirmPlugs(L, plug, switchCost, ask));
+        if (verdicts.length) {
+          logger?.log(
+            `[snap-chapters] chunk ${k}: ad verdicts ${verdicts.map((v) => `${v.start}-${v.end}:${v.p.toFixed(2)}`).join(' ')}`,
+          );
+        }
+      } else {
+        path = viterbi(L, switchCost);
+      }
+      timings.adsMs += Date.now() - t;
+      within[k] = 1;
+
+      return {
+        result: { ...chunk, items, logProbs: L, path, plugVerdicts: verdicts, flooredUnits: floored },
+        path: { chunk, path, items, plug },
       };
-      ({ path, verdicts } = await confirmPlugs(L, plug, switchCost, ask));
-      if (verdicts.length) {
-        logger?.log(
-          `[snap-chapters] chunk ${k}: ad verdicts ${verdicts.map((v) => `${v.start}-${v.end}:${v.p.toFixed(2)}`).join(' ')}`,
-        );
-      }
-    } else {
-      path = viterbi(L, switchCost);
+    } finally {
+      giveBack();
     }
-    timings.adsMs += Date.now() - t;
-    within[k] = 1;
-
-    return {
-      result: { ...chunk, items, logProbs: L, path, plugVerdicts: verdicts, flooredUnits: floored },
-      path: { chunk, path, items, plug },
-    };
   };
   const passes = await inFlight(chunks.map((_, k) => () => chunkPass(k)), opts.chunksInFlight ?? CHUNKS_IN_FLIGHT);
   const results: ChunkResult[] = passes.map((p) => p.result);

@@ -2,7 +2,8 @@ import { beforeAll, describe, expect, it } from '@jest/globals';
 import { Logger } from '@nestjs/common';
 
 import type { ChoiceAnswer, ChoiceQuestion, DecideResponse, GenerateResult } from '../scorer.types';
-import { inFlight, runSnapChapters, type ChapterScorer } from './snap-chapter.service';
+import { PLUG } from './snap-prompts';
+import { inFlight, runSnapChapters, turns, type ChapterScorer } from './snap-chapter.service';
 
 describe('inFlight', () => {
   it('runs at most `limit` at once and returns results in task order', async () => {
@@ -29,6 +30,22 @@ describe('inFlight', () => {
     });
     await expect(inFlight(tasks, 1)).rejects.toThrow('boom');
     expect(started).toEqual([0]);
+  });
+});
+
+describe('turns', () => {
+  it('one holder at a time, in the order asked', async () => {
+    const t = turns();
+    const log: string[] = [];
+    const hold = async (name: string, ms: number) => {
+      const giveBack = await t.take();
+      log.push(`${name} in`);
+      await new Promise((r) => setTimeout(r, ms));
+      log.push(`${name} out`);
+      giveBack();
+    };
+    await Promise.all([hold('a', 15), hold('b', 1), hold('c', 5)]);
+    expect(log).toEqual(['a in', 'a out', 'b in', 'b out', 'c in', 'c out']);
   });
 });
 
@@ -83,5 +100,44 @@ describe('chunks chaptered side by side', () => {
     expect(parallel.chunks.map((c) => c.start)).toEqual([0, 20, 40]);
     expect(fractions).toEqual([...fractions].sort((a, b) => a - b));
     expect(fractions[fractions.length - 1]).toBe(1);
+  });
+
+  it("a chunk's ad checks follow its assign with no other chunk's question between (they reuse its read)", async () => {
+    // Every chunk has a stretch the fake calls an ad, so each gets an ad check.
+    const adUnits = units.map((u, i) => (i % 20 >= 8 && i % 20 < 12 ? { ...u, text: `buy our sponsor now ${i}` } : u));
+    const order: string[] = [];
+    const s: ChapterScorer = {
+      generate: async (): Promise<GenerateResult> => {
+        await new Promise((r) => setTimeout(r, 2));
+        return { text: 'Cooking\nTravel', promptTokens: 0, completionTokens: 0, finishReason: 'stop', model: 'fake' };
+      },
+      decide: async (req) => {
+        order.push(req.state as string);
+        await new Promise((r) => setTimeout(r, 3));
+        const answers: DecideResponse['answers'] = {};
+        for (const q of req.questions) {
+          if (q.type === 'yesno') {
+            answers[q.name] = { type: 'yesno', p: 0.9, options: ['Yes', 'No'], probabilities: { Yes: 0.9, No: 0.1 }, logProbs: [Math.log(0.9), Math.log(0.1)], rawLogProbs: [Math.log(0.9), Math.log(0.1)], labelMass: 1, choice: 'Yes', confidence: 0.9 } as never;
+            continue;
+          }
+          const c = q as ChoiceQuestion;
+          const ad = /sponsor/.test(c.instructions);
+          const cooking = /cooking/.test(c.instructions);
+          const probs: number[] = c.options.map((o) => (o.description === PLUG ? (ad ? 0.998 : 1e-6) : o.description === 'Cooking' ? (ad ? 1e-3 : cooking ? 0.9 : 0.05) : ad ? 1e-3 : cooking ? 0.1 : 0.9));
+          const options = c.options.map((o) => o.name);
+          answers[q.name] = {
+            type: 'choice', options, probabilities: Object.fromEntries(options.map((o, i) => [o, probs[i]])),
+            logProbs: probs.map(Math.log), rawLogProbs: probs.map(Math.log), labelMass: 0.95, choice: options[probs.indexOf(Math.max(...probs))], confidence: Math.max(...probs),
+          } as ChoiceAnswer;
+        }
+        return { model: 'fake', answers, timingMs: { total: 1, perQuestion: {} }, tokens: { perQuestion: {}, images: 0 } };
+      },
+    };
+    await runSnapChapters(s, adUnits, { detectAds: true, chunkPlan });
+    // Each chunk's state (its text) appears as one unbroken run: assign, then its ad checks.
+    const runs = order.filter((state, i) => i === 0 || order[i - 1] !== state);
+    expect(runs.length).toBe(3);
+    expect(new Set(runs).size).toBe(3);
+    expect(order.length).toBeGreaterThan(3);
   });
 });
