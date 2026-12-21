@@ -174,6 +174,11 @@ export class MediaDisplayComponent implements OnChanges, AfterViewInit, OnDestro
     });
 
     video.addEventListener('error', () => {
+      // The browser's own reason, for the log: 2 network (the file stopped
+      // arriving), 3 decode (the decoder gave up, e.g. a GPU busy with AI
+      // work), 4 not supported.
+      const e = video.error;
+      console.warn(`[Player] video error ${e?.code ?? '?'}${e?.message ? `: ${e.message}` : ''} at ${video.currentTime.toFixed(1)}s`);
       this.reload = null;
       this.hasError = true;
       this.errorMessage = 'Failed to load video';

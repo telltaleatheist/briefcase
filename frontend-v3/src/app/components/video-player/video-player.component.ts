@@ -238,7 +238,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   private isRestoringTab = false; // Flag to ignore time updates during tab restore
   private pendingSeekTime: number | null = null; // Time to seek to after video loads
   private restoreTabTimeout?: ReturnType<typeof setTimeout>; // Fallback to clear isRestoringTab if the video never reports a duration (e.g. media error)
-  private lastErrorReloadAt = 0; // onVideoError reloads a video that died mid-playback at most once a minute
+  private errorReloads: number[] = []; // when onVideoError last reloaded the video (at most 3 in a minute)
 
   // Computed active tab - derives current state from tabs array
   activeTab = computed(() => {
@@ -3292,10 +3292,14 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   // Media failed to load — clear any in-flight tab-restore state so time updates
   // aren't dropped for later tabs. (Wire via (error) on <app-media-display>.)
   //
-  // A video that errors MID-PLAYBACK is most likely one whose file was just
-  // replaced under it (a processing task finished before its notice arrived),
-  // so it is reloaded once at the spot it reached. A second error within the
-  // minute is a real failure and is left on screen.
+  // A video that errors is reloaded at the spot it reached, up to three times
+  // in a minute; a fourth error within the minute is a real failure and is
+  // left on screen. Two causes it recovers from: a file replaced under it (a
+  // processing task finished before its notice arrived), and the decoder
+  // giving up while AI work holds the GPU (Owen, 2026-12-20, on air: "it
+  // worked again for about 5 minutes, now its broken again" while a 4-hour
+  // analysis ran on this Mac's GPU; quitting and reopening was the cure).
+  // Each reload waits a moment longer, so a busy GPU gets a breath.
   onVideoError(_message?: string) {
     if (this.restoreTabTimeout) {
       clearTimeout(this.restoreTabTimeout);
@@ -3306,11 +3310,15 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
 
     const videoId = this.videoId();
     const now = Date.now();
-    if (videoId && this.editorState().currentTime > 0 && now - this.lastErrorReloadAt > 60_000) {
-      this.lastErrorReloadAt = now;
-      console.warn('[Editor] The video stopped mid-playback; reloading it where it was');
-      this.reloadInPlace(`${this.API_BASE}/database/videos/${videoId}/stream?t=${now}`);
-    }
+    this.errorReloads = this.errorReloads.filter((t) => now - t < 60_000);
+    if (!videoId || this.errorReloads.length >= 3) return;
+    this.errorReloads.push(now);
+    const tries = this.errorReloads.length;
+    console.warn(`[Editor] The video stopped; reloading it where it was (try ${tries} of 3)`);
+    setTimeout(() => {
+      if (this.videoId() !== videoId) return; // moved on to another video meanwhile
+      this.reloadInPlace(`${this.API_BASE}/database/videos/${videoId}/stream?t=${Date.now()}`);
+    }, 500 * tries);
   }
 
   /**
