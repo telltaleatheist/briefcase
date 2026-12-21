@@ -177,9 +177,22 @@ ipcRenderer.on('backend-restarted', () => {
   window.dispatchEvent(new CustomEvent('electron-backend-restarted'));
 });
 
-// Listen for add-editor-tab events from main process (when opening videos in existing editor)
-ipcRenderer.on('add-editor-tab', (_, videoData: { videoId: string; videoPath?: string; videoTitle: string; startSeconds?: number }) => {
+// Listen for add-editor-tab events from main process (when opening videos in existing editor).
+// Opening several videos with no editor open creates the window for the first and sends the
+// rest at once, while the page is still loading: they wait here until the editor says it is
+// listening ('electron-editor-tabs-listening'), instead of being dispatched to nobody.
+type EditorTabData = { videoId: string; videoPath?: string; videoTitle: string; startSeconds?: number };
+let editorTabsListening = false;
+const pendingEditorTabs: EditorTabData[] = [];
+const dispatchEditorTab = (videoData: EditorTabData) =>
   window.dispatchEvent(new CustomEvent('electron-add-editor-tab', { detail: videoData }));
+ipcRenderer.on('add-editor-tab', (_, videoData: EditorTabData) => {
+  if (editorTabsListening) dispatchEditorTab(videoData);
+  else pendingEditorTabs.push(videoData);
+});
+window.addEventListener('electron-editor-tabs-listening', () => {
+  editorTabsListening = true;
+  for (const videoData of pendingEditorTabs.splice(0)) dispatchEditorTab(videoData);
 });
 
 // Listen for receive-tab events (when a tab is moved from another window)

@@ -1315,6 +1315,8 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
     window.addEventListener('electron-receive-tab', this.handleReceiveTabEvent);
     window.addEventListener('electron-request-all-tabs', this.handleRequestAllTabsEvent);
     window.addEventListener('electron-restore-tab-state', this.handleRestoreTabStateEvent);
+    // Tabs sent while this window was loading (several videos opened at once) come now.
+    window.dispatchEvent(new Event('electron-editor-tabs-listening'));
 
     // Fetch current group number
     this.fetchCurrentGroupNumber();
