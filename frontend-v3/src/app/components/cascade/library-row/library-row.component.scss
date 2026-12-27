@@ -127,18 +127,19 @@
 .sub-edit {
   flex-shrink: 0;
   padding: 0 6px;
-  border: 1px solid var(--hairline-strong);
+  border: 1px solid var(--accent);
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--ink-faint);
+  // Orange so a suggested title waiting for a look stands out (Owen, 2026-12-27).
+  color: var(--accent-ink);
   font: inherit;
   font-size: var(--text-xs);
   line-height: 16px;
   cursor: pointer;
 
   &:hover {
-    color: var(--ink);
-    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--ink-on-accent);
   }
 }
 
