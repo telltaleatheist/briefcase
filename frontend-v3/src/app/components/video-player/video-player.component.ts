@@ -280,6 +280,20 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
       return;
     }
 
+    // Delete, Backspace or Cmd+X: remove the selected marker (clicked on the
+    // timeline or in the list) from this video's highlights, as the list's own
+    // delete button does. The video is untouched, and Cmd+Z brings it back.
+    const cut = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'x';
+    if (event.key === 'Delete' || event.key === 'Backspace' || cut) {
+      const selected = this.editorState().selectedSection;
+      if (selected && this.sections().some(section => section.id === selected.id)) {
+        event.preventDefault();
+        this.editorState.update(state => ({ ...state, selectedSection: undefined }));
+        void this.onMarkerDelete(selected.id);
+      }
+      return;
+    }
+
     if (event.code === 'Space') {
       event.preventDefault();
       this.togglePlayPause();
