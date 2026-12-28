@@ -110,6 +110,8 @@
           <ui-icon name="next" [size]="16" />
         </button>
         <span class="bigtc">{{ clock() }} <em>/ {{ formatHms(projectLength()) }}</em></span>
+        <ui-segmented-control class="speed" [options]="speedOptions" [value]="'' + speed()" (valueChange)="onSpeed($event)"
+                              title="Playback speed (L speeds it up further while playing)" />
         <span class="grow"></span>
       </div>
     </section>

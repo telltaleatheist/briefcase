@@ -13,6 +13,8 @@ import { ElectronService } from '../../services/electron.service';
 import { MenuOverlayService } from '../../ui/menu/menu-overlay.service';
 import { MenuEntry } from '../../ui/menu/menu-entry';
 import { UiIconComponent } from '../../ui/icon/ui-icon.component';
+import { SegmentOption, UiSegmentedControlComponent } from '../../ui';
+import { formatSpeed } from '../video-player/transport/transport';
 import { ConfirmDialogService } from '../../ui/confirm/confirm-dialog.service';
 import {
   ClipFraming, ConnectedClip, FULL_VIDEO_ID, PROJECT_SHAPES, ProjectShape, canReplaceSource, isPlainFraming, setFraming, setShape, shapeRatio, withFullVideo,
@@ -52,6 +54,8 @@ export interface CutRoomEdit {
 const SKIP_SECONDS = 5;
 /** L pressed again while playing: these speeds in turn. */
 const L_RATES = [1, 2, 4];
+/** The speeds the transport's switch offers (as in Scout's strip, plus 3×). L multiplies the chosen one. */
+const SPEEDS: readonly number[] = [1, 1.5, 2, 3];
 /** How far a highlight is dragged before it is a drag onto the timeline. */
 const DRAG_THRESHOLD_PX = 5;
 /** How many clip colours a project's mini strip shows. */
@@ -121,7 +125,7 @@ function textHasKeys(target: EventTarget | null): boolean {
 @Component({
   selector: 'app-cut-room',
   standalone: true,
-  imports: [CutTimelineComponent, ProjectsPanelComponent, HighlightsPanelComponent, TransitionsPanelComponent, UiIconComponent],
+  imports: [CutTimelineComponent, ProjectsPanelComponent, HighlightsPanelComponent, TransitionsPanelComponent, UiIconComponent, UiSegmentedControlComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './cut-room.component.html',
   styleUrls: ['./cut-room.component.scss'],
@@ -204,6 +208,24 @@ export class CutRoomComponent {
   readonly exporting = signal(false);
 
   private rateIndex = 0;
+  /** The speed picked on the transport's switch: kept across pauses (L's boost is not). */
+  readonly speed = signal(1);
+  protected readonly speedOptions: SegmentOption[] = SPEEDS.map(r => ({ value: String(r), label: formatSpeed(r) }));
+  /** What the preview plays at: the picked speed, times L's boost while playing. */
+  private playRate(): number {
+    return this.speed() * L_RATES[this.rateIndex];
+  }
+
+  /** The speed switch: takes effect at once, on the preview and every connected clip's video. */
+  onSpeed(value: string): void {
+    const rate = Number(value);
+    if (!Number.isFinite(rate) || rate === this.speed()) return;
+    this.speed.set(rate);
+    if (!this.playing()) return;
+    const video = this.previewRef?.nativeElement;
+    if (video) video.playbackRate = this.playRate();
+    for (const m of this.laneMedia.values()) m.el.playbackRate = this.playRate();
+  }
   /** The clip of the layout the preview is playing. */
   private piece = -1;
   private raf = 0;
@@ -615,6 +637,9 @@ export class CutRoomComponent {
     const next = pickKeys(order, base, anchor, e.id, { additive: e.additive || e.range, range: e.range });
     this.pickedIds.set(next.selected);
     this.pickAnchor = next.anchor;
+    // Picking projects moves Delete / Backspace / Cmd-X to the project list: no clip or transition stays selected under it.
+    this.selectedClips.set(new Set());
+    this.selectedJoin.set(null);
   }
 
   clearPicked(): void {
@@ -650,6 +675,20 @@ export class CutRoomComponent {
     if (!projects.length) return;
     this.commit(deleteProjects(this.state(), projects.map(p => p.id)), projects.length === 1 ? `Delete "${projects[0].name}"` : `Delete ${projects.length} projects`);
     this.pickedIds.set(new Set());
+  }
+
+  /**
+   * Delete, Backspace and Cmd-X go to the project list when projects are picked there and no
+   * clip or transition is selected (selecting one after picking takes the keys back to it).
+   */
+  private projectsPickedForKeys(): boolean {
+    return this.pickedIds().size > 0 && this.selectedIds().size === 0 && !this.selectedJoinId();
+  }
+
+  /** The picked projects go (the Full video project stays); Cmd-Z brings them back. */
+  private deletePickedProjects(): void {
+    const picked = this.pickedIds();
+    this.deleteProjectsOf(this.state().projects.filter(p => picked.has(p.id) && !p.full));
   }
 
   onProjectMenu(e: { id: string; x: number; y: number }): void {
@@ -1320,7 +1359,7 @@ export class CutRoomComponent {
     // would play the whole clip at the skim's speed, stretched (Owen, 2026-12-13: it sounded "like
     // the person is cramming the mic up to their mouth").
     if (video.paused) this.startVideo(video);
-    else video.playbackRate = L_RATES[this.rateIndex];
+    else video.playbackRate = this.playRate();
   }
 
   /** The preview's video has loaded: make the seek (and play) that was waiting for it. */
@@ -1343,7 +1382,7 @@ export class CutRoomComponent {
   }
 
   private startVideo(video: HTMLVideoElement): void {
-    video.playbackRate = L_RATES[this.rateIndex];
+    video.playbackRate = this.playRate();
     video.play().catch(error => {
       // A new source or a pause interrupting play is not a failure.
       if ((error as DOMException)?.name === 'AbortError') return;
@@ -1601,7 +1640,7 @@ export class CutRoomComponent {
       // Paused or skimming: one seek at a time (each landing re-syncs, below); playing: put back when it drifts.
       if (!(active && playing) ? drift > 0.04 && !m.el.seeking : drift > LANE_DRIFT_SECONDS) m.el.currentTime = at;
       if (active && playing) {
-        m.el.playbackRate = L_RATES[this.rateIndex];
+        m.el.playbackRate = this.playRate();
         if (m.el.paused) m.el.play().catch(error => {
           if ((error as DOMException)?.name !== 'AbortError') console.warn('Cut Room preview: a connected clip did not play:', error);
         });
@@ -1834,6 +1873,11 @@ export class CutRoomComponent {
     // on the page, or nothing to copy or paste, they are left alone for the Edit menu to do.
     if (meta && !event.altKey && !event.shiftKey && (key === 'c' || key === 'x' || key === 'v')) {
       if (textHasKeys(event.target)) return;
+      if (key === 'x' && this.projectsPickedForKeys()) {
+        event.preventDefault();
+        this.deletePickedProjects();
+        return;
+      }
       const has = key === 'v' ? hasCopied(this.clipboard.clips()) && !!this.project() : this.selectedIds().size > 0;
       if (!has) return;
       event.preventDefault();
@@ -1901,8 +1945,8 @@ export class CutRoomComponent {
       if (this.playing()) {
         this.rateIndex = Math.min(L_RATES.length - 1, this.rateIndex + 1);
         const video = this.previewRef?.nativeElement;
-        if (video) video.playbackRate = L_RATES[this.rateIndex];
-        for (const m of this.laneMedia.values()) m.el.playbackRate = L_RATES[this.rateIndex];
+        if (video) video.playbackRate = this.playRate();
+        for (const m of this.laneMedia.values()) m.el.playbackRate = this.playRate();
       } else {
         this.play();
       }
@@ -1923,7 +1967,8 @@ export class CutRoomComponent {
       this.openProjectById([...this.pickedIds()][0]);
     } else if (event.key === 'Delete' || event.key === 'Backspace') {
       event.preventDefault();
-      this.removeSelected();
+      if (this.projectsPickedForKeys()) this.deletePickedProjects();
+      else this.removeSelected();
     } else if (event.key === 'Escape') {
       this.endTransitionDrag();
       this.clearSelection();
