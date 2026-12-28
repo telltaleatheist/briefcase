@@ -56,6 +56,10 @@
   <div class="editor-main" [class.under-cut-room]="cutRoomOpen()">
     <div class="stage">
       <div class="viewer">
+        <!-- Which video this is: the whole file name, above the picture (not in fullscreen) -->
+        @if (!isFullscreen() && fileName()) {
+          <div class="viewer-name" [title]="fileName()">{{ fileName() }}</div>
+        }
         <div class="viewer-frame">
           <div class="video-player-area" #videoPlayerArea>
             <!-- Orange border overlay - dimensions calculated by ResizeObserver -->

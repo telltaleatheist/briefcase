@@ -44,6 +44,18 @@
   background: var(--surface-window);
 }
 
+// The video's file name over the picture, whole (it wraps rather than cut off)
+.viewer-name {
+  flex: none;
+  padding: 8px 16px 0;
+  font-size: var(--text-lg);
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 // The picture, inset in the window's charcoal like the mockup's viewer
 .viewer-frame {
   flex: 1 1 auto;

@@ -544,6 +544,8 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
   videoId = signal<string | null>(null);
   private videoPath = signal<string | null>(null);
   private videoTitle = signal<string>('Untitled Video');
+  /** The video's file name, shown whole above the picture (metadata.filename becomes the suggested title once analyzed). */
+  readonly fileName = signal('');
 
   // True when opened in a separate popout window
   isPopoutMode = false;
@@ -1390,6 +1392,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
       this.isLoading.set(true);
       this.errorMessage.set(null);
       this.sidebarUserOverride = false; // new video → re-evaluate sidebar default
+      this.fileName.set('');
 
       // Load video details with timeout protection
       const timeoutId = setTimeout(() => {
@@ -1409,6 +1412,7 @@ export class VideoPlayerComponent implements OnInit, OnDestroy {
               filename: video.name,
               fileSize: video.size || 0
             }));
+            this.fileName.set(video.name || '');
 
             // Its words with their times, for Snap to words (read again on each open: they may be new)
             void this.wordSnap.load(videoId);
